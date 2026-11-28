@@ -1,0 +1,16 @@
+.venv/
+config/
+dev/config/
+dev/matter-data/
+.env
+*.har
+*.log
+.coverage
+__pycache__/
+secrets.yaml
+.storage/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+coverage.xml
+htmlcov/
