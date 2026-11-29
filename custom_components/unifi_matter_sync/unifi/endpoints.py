@@ -20,6 +20,8 @@ ACTIVE_CLIENTS: Final = (
     + "/v2/api/site/{site}/clients/active?includeMatterThreadClients=true"
 )
 MATTER_NODES: Final = NETWORK_PREFIX + "/v2/api/site/{site}/matter/nodes"
+# Read only: Thread network name, channel, device count and border routers.
+THREAD_NETWORKS: Final = NETWORK_PREFIX + "/v2/api/site/{site}/thread-networks"
 
 # The only methods the client can send at all.
 ALLOWED_METHODS: Final[frozenset[str]] = frozenset({"GET", "POST"})
@@ -37,6 +39,7 @@ ALLOWED_REQUESTS: Final[frozenset[tuple[str, str]]] = frozenset(
         ("GET", SYSINFO),
         ("GET", ACTIVE_CLIENTS),
         ("GET", MATTER_NODES),
+        ("GET", THREAD_NETWORKS),
         *MUTATING_REQUESTS,
     }
 )

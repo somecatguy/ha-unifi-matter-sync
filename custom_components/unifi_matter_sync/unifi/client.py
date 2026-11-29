@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 import logging
+import re
 import ssl
 import time
 from typing import Any
@@ -37,6 +38,9 @@ from .api import (
     AddStatus,
     MatterNode,
     MatterShareCode,
+    ParentKind,
+    ThreadBorderRouter,
+    ThreadNetwork,
     UnifiAddInProgress,
     UnifiAddOutcomeUnknown,
     UnifiAuthError,
@@ -181,6 +185,70 @@ def _as_opt_int(value: Any) -> int | None:
     return None
 
 
+_MAC = re.compile(r"[0-9A-Fa-f]{2}([:-]?)(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}")
+# Plausible Thread signal range in dBm; anything else is treated as missing.
+_SIGNAL_MIN, _SIGNAL_MAX = -150, 20
+# Epoch values above this are milliseconds.
+_EPOCH_MS_THRESHOLD = 10**11
+_EPOCH_MAX_SECONDS = 10**10
+
+
+def _first(record: Mapping[str, Any], *keys: str) -> Any:
+    """Return the first present, non None value among keys."""
+    for key in keys:
+        value = record.get(key)
+        if value is not None:
+            return value
+    return None
+
+
+def _as_signal(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    if value != value or not _SIGNAL_MIN <= value <= _SIGNAL_MAX:  # NaN check
+        return None
+    return round(value)
+
+
+def _as_datetime(value: Any) -> datetime | None:
+    """Return a UTC datetime from epoch seconds, epoch ms or ISO text."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        if value != value or value <= 0:
+            return None
+        seconds = value / 1000 if value >= _EPOCH_MS_THRESHOLD else value
+        if seconds >= _EPOCH_MAX_SECONDS:
+            return None
+        return datetime.fromtimestamp(seconds, UTC)
+    if isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return None
+
+
+def _as_count(value: Any) -> int | None:
+    if isinstance(value, list):
+        return len(value)
+    count = _as_opt_int(value)
+    return count if count is not None and count >= 0 else None
+
+
+def _parent_kind(record: Mapping[str, Any], parent_id: str | None) -> ParentKind | None:
+    """Return whether the parent is a border router or another Thread device."""
+    if parent_id is None:
+        return None
+    tbr = _as_opt_str(_first(record, "uplink_tbr_mac", "border_router_mac"))
+    if (tbr is not None and parent_id.casefold() == tbr.casefold()) or _MAC.fullmatch(
+        parent_id
+    ):
+        return ParentKind.BORDER_ROUTER
+    return ParentKind.THREAD_DEVICE
+
+
 def normalize_manual_code(value: object) -> str:
     """Return the 11 digit manual pairing code without spaces or dashes.
 
@@ -280,6 +348,10 @@ def parse_thread_client(record: Mapping[str, Any]) -> UnifiThreadClient | None:
         record.get("border_router_name")
     )
     raw = {k: record[k] for k in _RAW_ALLOWLIST if k in record}
+    parent_ref = _first(record, "uplink_id", "parent_id", "uplink_mac")
+    if isinstance(parent_ref, int) and not isinstance(parent_ref, bool):
+        parent_ref = str(parent_ref)
+    parent_id = _as_opt_str(parent_ref)
     return UnifiThreadClient(
         thread_client_id=client_id,
         name=name,
@@ -293,6 +365,64 @@ def parse_thread_client(record: Mapping[str, Any]) -> UnifiThreadClient | None:
         border_router=border_router,
         parent_chain=(parent,) if parent else (),
         raw=raw,
+        signal_dbm=_as_signal(_first(record, "signal", "signal_dbm", "last_rssi")),
+        last_seen=_as_datetime(record.get("last_seen")),
+        parent_kind=_parent_kind(record, parent_id),
+        parent_id=parent_id,
+        network_name=_as_opt_str(_first(record, "network_name", "thread_network_name")),
+    )
+
+
+def parse_border_router(record: object) -> ThreadBorderRouter | None:
+    """Map one border router record. Returns None for an unusable element.
+
+    MAC, IP and extended address keys are never read.
+    """
+    if not isinstance(record, Mapping):
+        return None
+    name = _as_opt_str(
+        _first(record, "name", "display_name", "hostname", "host_name", "model_name")
+    )
+    if name is None:
+        return None
+    fresh = _first(record, "fresh", "is_fresh")
+    return ThreadBorderRouter(
+        name=name,
+        model_name=_as_opt_str(_first(record, "model_name", "model")),
+        host_name=_as_opt_str(_first(record, "hostname", "host_name")),
+        fresh=fresh if isinstance(fresh, bool) else None,
+        last_seen=_as_datetime(record.get("last_seen")),
+    )
+
+
+def parse_thread_network(record: object) -> ThreadNetwork | None:
+    """Map one thread-networks record. Returns None for an unusable element.
+
+    Only the name, channel, device count and border routers are read; the
+    extended PAN id, network key, mesh local prefix and addresses are not.
+    """
+    if not isinstance(record, Mapping):
+        return None
+    name = _as_opt_str(_first(record, "name", "network_name"))
+    if name is None:
+        return None
+    routers_raw = _first(record, "border_routers", "borderRouters", "tbrs")
+    routers = (
+        tuple(r for item in routers_raw if (r := parse_border_router(item)))
+        if isinstance(routers_raw, list)
+        else ()
+    )
+    channel_raw = record.get("channel")
+    if isinstance(channel_raw, str) and channel_raw.strip().isdigit():
+        channel_raw = int(channel_raw.strip())
+    channel = _as_opt_int(channel_raw)
+    return ThreadNetwork(
+        name=name,
+        channel=channel if channel is not None and 11 <= channel <= 26 else None,
+        device_count=_as_count(
+            _first(record, "device_count", "num_devices", "devices", "clients")
+        ),
+        border_routers=routers,
     )
 
 
@@ -478,6 +608,21 @@ class UnifiClient:
             if isinstance(record, Mapping) and (client := parse_thread_client(record)):
                 result.append(client)
         _LOGGER.debug("UniFi returned %s thread clients", len(result))
+        return result
+
+    async def async_list_thread_networks(self) -> list[ThreadNetwork]:
+        """Return the Thread networks from the V2 thread-networks list (GET).
+
+        A bad element is skipped, never raised on; only a payload that is not
+        a list (or a mapping holding one under data) raises.
+        """
+        data = await self._get(endpoints.THREAD_NETWORKS)
+        if isinstance(data, Mapping):
+            data = data.get("data")
+        if not isinstance(data, list):
+            raise UnifiConnectionError("unexpected thread networks payload")
+        result = [n for record in data if (n := parse_thread_network(record))]
+        _LOGGER.debug("UniFi returned %s thread networks", len(result))
         return result
 
     async def async_list_matter_nodes(self) -> list[MatterNode]:

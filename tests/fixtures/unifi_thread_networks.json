@@ -1,0 +1,52 @@
+{
+  "data": [
+    {
+      "name": "ExampleThread",
+      "channel": 15,
+      "pan_id": "0xface",
+      "extended_pan_id": "fd00db8000000001",
+      "mesh_local_prefix": "fd00:db8:1::/64",
+      "network_key": "FAKE-NETWORK-KEY-NOT-REAL",
+      "device_count": 5,
+      "border_routers": [
+        {
+          "name": "Example Border Router",
+          "model_name": "Example TBR One",
+          "hostname": "example-tbr-one",
+          "mac": "02:00:5e:00:10:01",
+          "extended_address": "fd00db80000010aa",
+          "ip": "192.0.2.10",
+          "ipv6_addresses": ["fd00:db8::10:1"],
+          "fresh": true,
+          "last_seen": 1767312000
+        },
+        {
+          "name": "Example Hub Router",
+          "model_name": "Example TBR Two",
+          "hostname": "example-tbr-two",
+          "mac": "02:00:5e:00:10:02",
+          "fresh": false,
+          "last_seen": 1767225600000
+        }
+      ]
+    },
+    {
+      "network_name": "ExampleGuestThread",
+      "channel": "20",
+      "extended_pan_id": "fd00db8000000002",
+      "devices": [{"id": "1000099"}, {"id": "1000098"}],
+      "borderRouters": [
+        {"display_name": "Example Attic Router", "model": "Example TBR Three", "fresh": true}
+      ]
+    },
+    "not a network",
+    {"channel": 11, "device_count": 1},
+    {"name": "", "channel": 25},
+    {
+      "name": "ExampleBrokenThread",
+      "channel": 99,
+      "device_count": -3,
+      "border_routers": "not a list"
+    }
+  ]
+}

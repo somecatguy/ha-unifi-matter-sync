@@ -76,7 +76,9 @@
           "clear_add_records": "Clear add records for these devices",
           "auto_sync": "Automatic sync",
           "auto_sync_interval": "Automatic sync interval",
-          "notify_service": "Notify service for new missing devices"
+          "notify_service": "Notify service for new missing devices",
+          "health_polling": "Thread health polling",
+          "health_interval_minutes": "Thread health interval"
         },
         "data_description": {
           "ignored_devices": "These Matter nodes are never reported.",
@@ -88,7 +90,9 @@
           "auto_sync": "Off by default. When on, a sync runs 5 minutes after it is switched on or after Home Assistant starts, then every chosen interval. With write mode api it adds at most one confirmed missing device per run; otherwise it only runs the report. After any failed automatic add, automatic adds pause themselves and a repair issue explains why; reports keep running. While paused this toggle shows off: switch it on again to resume.",
           "auto_sync_interval": "How often the automatic sync runs. Only used when automatic sync is on.",
           "clear_add_records": "A device added by this integration, or with a stored mapping, is never added again automatically. Pick only devices you have checked in the UniFi UI. Mappings whose UniFi client is still listed are kept. UniFi usually lists devices added this way as Node N, so a cleared device is not matched by name again; map it manually if it is still in UniFi.",
-          "notify_service": "Optional. A notify service such as notify.mobile_app_phone, called when more devices become missing in UniFi. The message lists device names only. Leave empty to turn it off."
+          "notify_service": "Optional. A notify service such as notify.mobile_app_phone, called when more devices become missing in UniFi. The message lists device names only. Leave empty to turn it off.",
+          "health_polling": "On by default. Reads signal, connectivity, parent and last seen of matched Thread devices and the Thread network from UniFi, read only. One pair of GET requests per poll. Turn off to stop all polling; the health entities then show unavailable.",
+          "health_interval_minutes": "Minutes between polls, 1 to 60. Default 5. After errors the wait doubles, up to four times this value."
         }
       },
       "map_node": {
@@ -114,7 +118,17 @@
       "invalid_notify_service": "Use the form notify.service_name, for example notify.mobile_app_phone."
     }
   },
+  "device": {
+    "thread_network": {
+      "name": "Thread network"
+    }
+  },
   "entity": {
+    "binary_sensor": {
+      "thread_connectivity": {
+        "name": "Thread connectivity"
+      }
+    },
     "button": {
       "dry_run": {
         "name": "Run report (dry run)"
@@ -126,6 +140,24 @@
       },
       "last_auto_sync": {
         "name": "Last automatic sync"
+      },
+      "thread_signal": {
+        "name": "Thread signal"
+      },
+      "thread_parent": {
+        "name": "Thread parent"
+      },
+      "thread_last_seen": {
+        "name": "Thread last seen"
+      },
+      "thread_channel": {
+        "name": "Channel"
+      },
+      "thread_device_count": {
+        "name": "Devices"
+      },
+      "thread_border_routers_online": {
+        "name": "Border routers online"
       }
     }
   },

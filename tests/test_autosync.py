@@ -30,6 +30,7 @@ from custom_components.unifi_matter_sync.const import (
     NOTIFICATION_ID,
     OPT_AUTO_SYNC,
     OPT_AUTO_SYNC_INTERVAL,
+    OPT_HEALTH_POLLING,
     OPT_IGNORED_DEVICES,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
@@ -111,6 +112,9 @@ async def test_off_by_default_schedules_nothing(
     fake_unifi: FakeUnifiClient,
     freezer: FrozenDateTimeFactory,
 ) -> None:
+    # Thread health polling has its own schedule and tests; off here so that
+    # any UniFi call would come from automatic sync.
+    await _set(hass, setup_integration, **{OPT_HEALTH_POLLING: False})
     assert _auto(setup_integration).scheduled is False
     await _advance(hass, freezer, timedelta(days=2))
     assert fake_unifi.calls == ["login"]
@@ -186,7 +190,10 @@ async def test_toggling_off_cancels(
     fake_unifi: FakeUnifiClient,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    await _set(hass, setup_integration, **{OPT_AUTO_SYNC: True})
+    # Health polling off, so every UniFi call here is automatic sync.
+    await _set(
+        hass, setup_integration, **{OPT_AUTO_SYNC: True, OPT_HEALTH_POLLING: False}
+    )
     await _advance(hass, freezer, FIVE)
     calls = len(fake_unifi.calls)
     await _set(hass, setup_integration, **{OPT_AUTO_SYNC: False})

@@ -23,6 +23,8 @@ from custom_components.unifi_matter_sync.const import (
     DOMAIN,
     OPT_ALLOW_UNTESTED_VERSION,
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
+    OPT_HEALTH_INTERVAL,
+    OPT_HEALTH_POLLING,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_NOTIFY_SERVICE,
@@ -323,6 +325,8 @@ async def test_options_settings(
         # v0.4.0: automatic sync, off by default.
         "auto_sync": False,
         "auto_sync_interval": "60",
+        OPT_HEALTH_POLLING: True,
+        OPT_HEALTH_INTERVAL: 5,
     }
 
 

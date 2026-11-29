@@ -50,6 +50,7 @@ Version 0.4 adds an optional **automatic sync**, off by default. See
 - There is **no polling by default**. Reports and writes only run when you
   press the button or call the service, unless you switch on the optional
   automatic sync (off by default).
+- Exception: the read only [Thread health sensors](docs/thread-health.md) poll two GET requests (clients, Thread networks) every 5 minutes by default.
 - **Thread only.** Wi-Fi and Ethernet Matter devices are skipped.
 - No renaming of devices, in UniFi or anywhere else.
 - It never adds a device reported as ambiguous, skipped, `present_offline` or

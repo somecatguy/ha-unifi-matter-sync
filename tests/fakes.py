@@ -20,6 +20,7 @@ from custom_components.unifi_matter_sync.unifi.api import (
     AddStatus,
     MatterNode,
     MatterShareCode,
+    ThreadNetwork,
     UnifiAddOutcomeUnknown,
     UnifiCommissioningFailed,
     UnifiControllerInfo,
@@ -28,6 +29,7 @@ from custom_components.unifi_matter_sync.unifi.api import (
 from custom_components.unifi_matter_sync.unifi.client import (
     parse_matter_node,
     parse_thread_client,
+    parse_thread_network,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -91,6 +93,12 @@ def fixture_thread_clients() -> list[UnifiThreadClient]:
     return result
 
 
+def fixture_thread_networks() -> list[ThreadNetwork]:
+    """Return Thread networks parsed from the synthetic thread-networks fixture."""
+    records = load_fixture("unifi_thread_networks.json")["data"]
+    return [n for r in records if (n := parse_thread_network(r)) is not None]
+
+
 def fixture_matter_nodes() -> list[MatterNode]:
     """Return Matter nodes parsed from the synthetic matter/nodes fixture."""
     return [parse_matter_node(r) for r in load_fixture("unifi_matter_nodes.json")]
@@ -131,6 +139,8 @@ class FakeUnifiClient:
         self.list_exc: Exception | None = None
         self.nodes_exc: Exception | None = None
         self.matter_nodes: list[MatterNode] = []
+        self.thread_networks: list[ThreadNetwork] = []
+        self.networks_exc: Exception | None = None
         # Queue of AddResult or exceptions; empty means "commission it".
         self.add_outcomes: list[AddResult | BaseException | FakeAdd] = []
         self.add_codes: list[str] = []
@@ -167,6 +177,12 @@ class FakeUnifiClient:
         if self.nodes_exc:
             raise self.nodes_exc
         return list(self.matter_nodes)
+
+    async def async_list_thread_networks(self) -> list[ThreadNetwork]:
+        self.calls.append("networks")
+        if self.networks_exc:
+            raise self.networks_exc
+        return list(self.thread_networks)
 
     async def async_probe_write_support(self) -> bool:
         self.calls.append("probe")

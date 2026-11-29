@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -26,6 +27,9 @@ from .unifi.api import (
     UnifiError,
 )
 
+if TYPE_CHECKING:
+    from .health import ThreadHealthCoordinator
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -38,6 +42,7 @@ class UnifiMatterSyncData:
     sync_manager: SyncManager
     coordinator: UnifiMatterSyncCoordinator
     auto_sync: AutoSync
+    health: ThreadHealthCoordinator
 
 
 type UnifiMatterSyncConfigEntry = ConfigEntry[UnifiMatterSyncData]
