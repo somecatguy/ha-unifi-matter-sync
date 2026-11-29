@@ -15,14 +15,47 @@ because the device refuses a second fabric from the same controller.
 
 ## How the integration detects it
 
-On every report the integration reads the OperationalCredentials Fabrics
-attribute (path `0/62/1`) that Home Assistant's Matter server already holds
-for each node. It keeps only two things per node: whether UniFi's fabric is
-in the table, and how many entries the table has. UniFi's fabric is
-recognised by its vendor id, 5587 (Ubiquiti Inc.). Only when an entry has no
-readable vendor id does a label containing "UniFi" or "Ubiquiti" count.
-Fabric ids, root public keys, node ids and labels are never stored, logged
-or shown.
+The integration asks Home Assistant's Matter server for each node's fabric
+table with the same client call that sits behind Home Assistant's Manage
+fabrics dialog (`get_matter_fabrics`). It keeps only two things per node:
+whether UniFi's fabric is in the table, and how many entries the table has.
+UniFi's fabric is recognised by its vendor id, 5587 (Ubiquiti Inc.). Only
+when an entry has no readable vendor id does a label or vendor name
+containing "UniFi" or "Ubiquiti" count. Fabric ids, root public keys, node
+ids, labels and vendor names are never stored, logged or shown.
+
+### Why not the cached node data
+
+Version 0.5.0 read the OperationalCredentials Fabrics attribute (path
+`0/62/1`) from the node data the Matter server keeps in memory. That list is
+fabric scoped, and the Matter server keeps it up to date through a fabric
+filtered subscription, so the cached copy only ever holds Home Assistant's
+own entry. On a real system the report then said "UniFi fabric present on
+0" although several devices were in UniFi. `get_matter_fabrics` reads the
+attribute from the device again without fabric filtering, which returns
+every controller's entry.
+
+### Load and safety
+
+`get_matter_fabrics` sends a read to the device, so:
+
+- each read has an 8 second timeout, and at most 3 run at the same time;
+- a result is cached in memory for 30 minutes (a fabric table rarely
+  changes); the cache is never stored and is cleared when the integration
+  unloads;
+- only nodes that can end up missing are read: sleepy and unavailable nodes,
+  bridges, non Thread, test and ignored nodes are skipped. A sleepy device
+  is read on demand when you target it. An unavailable device is never read,
+  because the Matter server would only return the filtered cache for it;
+- right before a commissioning window would be opened, the target node is
+  always read again without the cache;
+- a read that fails, times out or returns something that cannot be parsed
+  is unknown: it is not cached and changes nothing, the device is treated as
+  before. There is no fallback to the cached attribute in that case, because
+  the filtered cache would wrongly say that UniFi's fabric is absent.
+
+The cached attribute is used only when the Matter client has no
+`get_matter_fabrics` at all.
 
 A device that would otherwise be reported as **missing** (also
 `missing_unconfirmed`) and whose fabric table holds UniFi's fabric is
@@ -41,7 +74,7 @@ cannot be parsed, the device is treated exactly as before.
 The integration **never removes a fabric itself**. That stays a manual
 action.
 
-## Is the attribute readable on my server?
+## Is the fabric table readable on my server?
 
 The report notification and the `sync` response show a line such as:
 
@@ -49,10 +82,14 @@ The report notification and the `sync` response show a line such as:
 > 9, stale UniFi fabric on 1.
 
 The same counts are in `fabric_evidence` in the `sync` response and in the
-diagnostics. Devices UniFi already has should show UniFi's fabric present.
-If "UniFi fabric present" is 0 while UniFi lists several of your devices,
-Home Assistant does not expose other controllers' fabrics on your setup and
-this check has no effect (behaviour is then the same as before).
+diagnostics. This line is the live proof that the read works: "UniFi fabric
+present on N" must be at least the number of your devices that UniFi lists
+(matched and present offline rows), because each of them holds UniFi's
+fabric. "Readable" counts only the nodes that were read (sleepy, unavailable
+and other skipped nodes are not). If "UniFi fabric present" is still 0 while
+UniFi lists several of your devices, the reads fail or the Matter server does
+not return other controllers' fabrics on your setup, and this check has no
+effect (behaviour is then the same as before).
 
 ## The manual fix in Home Assistant
 

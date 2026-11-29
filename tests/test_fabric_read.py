@@ -22,6 +22,7 @@ from custom_components.unifi_matter_sync.const import (
     CONF_WRITE_MODE,
     DOMAIN,
     NOTIFICATION_ID,
+    OPT_IGNORED_DEVICES,
     WRITE_MODE_API,
 )
 from custom_components.unifi_matter_sync.diagnostics import (
@@ -35,6 +36,7 @@ from custom_components.unifi_matter_sync.matter_source import (
     parse_fabric_data,
 )
 
+from .conftest import add_ha_nodes
 from .fakes import (
     FAKE_FABRIC_ID,
     FAKE_LABEL,
@@ -159,9 +161,10 @@ async def test_report_uses_the_call_not_the_filtered_cache(
     setup_integration: MockConfigEntry,
     fake_matter_client: FabricMatterClient,
 ) -> None:
-    # The cached attribute shows Home Assistant's fabric only (filtered).
-    for node_id in REPORT_NODES:
-        _attr(fake_matter_client, node_id, [fabric(HA_VENDOR)])
+    # The cached attribute shows Home Assistant's fabric only (filtered), on
+    # every node, also the ones that are never read: those stay unknown.
+    for raw in fake_matter_client.nodes:
+        _attr(fake_matter_client, raw.node_id, [fabric(HA_VENDOR)])
     fake_matter_client.fabric_tables = {GLOBE: UNIFI_TABLE, PLUGG: UNIFI_TABLE}
     response = await _call(hass)
     assert _states(response)["Globe lamp"] == "stale_unifi_fabric"
@@ -321,6 +324,75 @@ async def test_sleepy_unavailable_and_skipped_kinds_are_not_read(
     await _call(hass)
     for node_id in (SLEEPY, UNAVAILABLE, NOT_THREAD, BRIDGE):
         assert node_id not in fake_matter_client.fabric_calls
+
+
+async def test_ignored_node_is_not_read(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    fake_matter_client: FabricMatterClient,
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration, options={OPT_IGNORED_DEVICES: [str(GLOBE)]}
+    )
+    await hass.async_block_till_done()
+    await _call(hass)
+    assert GLOBE not in fake_matter_client.fabric_calls
+
+
+async def test_targeted_sleepy_report_reads_on_demand(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    ha_nodes: dict[int, str],
+    fake_matter_client: FabricMatterClient,
+) -> None:
+    fake_matter_client.fabric_tables = {SLEEPY: UNIFI_TABLE}
+    response = await _call(hass, device_id=ha_nodes[SLEEPY])
+    assert _states(response) == {"Remote": "stale_unifi_fabric"}
+    assert SLEEPY in fake_matter_client.fabric_calls
+    assert UNAVAILABLE not in fake_matter_client.fabric_calls
+
+
+async def test_stale_in_the_fresh_read_does_not_abort_the_run(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    api_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: FabricMatterClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    add_ha_nodes(
+        hass,
+        matter_entry,
+        fake_matter_client,
+        [
+            {
+                "node_id": 11,
+                "name": "Second plug",
+                "vendor": "Example Plug Co",
+                "model": "SECOND PLUG EXAMPLE",
+            }
+        ],
+    )
+    freezer.tick(timedelta(hours=1))
+    reads = 0
+    original = fake_matter_client.get_matter_fabrics
+
+    async def changing(node_id: int) -> Any:
+        nonlocal reads
+        if node_id == GLOBE:
+            reads += 1
+            # Clean in the plan, UniFi's fabric in the fresh read.
+            fake_matter_client.fabric_tables[GLOBE] = (
+                [fabric_data()] if reads == 1 else UNIFI_TABLE
+            )
+        return await original(node_id)
+
+    fake_matter_client.get_matter_fabrics = changing  # type: ignore[method-assign]
+    response = await _call(hass, dry_run=False, confirm=True, max_devices=10)
+    outcomes = {r["name"]: r["outcome"] for r in response["results"]}
+    assert outcomes == {"Globe lamp": "stale_unifi_fabric", "Second plug": "added"}
+    assert response["aborted"] is False
+    assert [node_id for node_id, _ in fake_matter_client.open_calls] == [11]
 
 
 async def test_targeted_sleepy_is_read_on_demand_and_never_added(
