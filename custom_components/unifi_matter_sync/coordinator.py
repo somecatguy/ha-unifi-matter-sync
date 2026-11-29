@@ -1,4 +1,7 @@
-"""Coordinator holding the latest SyncReport. It never polls on its own."""
+"""Coordinator holding the latest SyncReport. It never polls on its own.
+
+Scheduled runs only happen through the optional AutoSync (off by default).
+"""
 
 from __future__ import annotations
 
@@ -11,6 +14,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .autosync import AutoSync
 from .const import DOMAIN, ISSUE_CERTIFICATE_CHANGED
 from .models import SyncReport
 from .store import MappingStore
@@ -33,6 +37,7 @@ class UnifiMatterSyncData:
     store: MappingStore
     sync_manager: SyncManager
     coordinator: UnifiMatterSyncCoordinator
+    auto_sync: AutoSync
 
 
 type UnifiMatterSyncConfigEntry = ConfigEntry[UnifiMatterSyncData]

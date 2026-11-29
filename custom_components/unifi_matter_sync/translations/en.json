@@ -73,7 +73,9 @@
           "allow_untested_version": "Allow reports on an untested UniFi Network version",
           "clear_pending": "Clear pending add attempts for these devices",
           "allow_untested_version_write": "Allow writes on an untested UniFi Network version",
-          "clear_add_records": "Clear add records for these devices"
+          "clear_add_records": "Clear add records for these devices",
+          "auto_sync": "Automatic sync",
+          "auto_sync_interval": "Automatic sync interval"
         },
         "data_description": {
           "ignored_devices": "These Matter nodes are never reported.",
@@ -82,6 +84,8 @@
           "write_mode": "report_only never writes. api allows guarded adds through the sync service. Choosing api again after write mode was switched off by an error retries once more.",
           "clear_pending": "A failed add blocks that device for 30 minutes, and an add whose outcome is unknown blocks it until a later run finds it in UniFi. Pick only devices you have checked in the UniFi UI. Other devices stay blocked.",
           "allow_untested_version_write": "Lets write mode add devices on an untested version. It is bound to the first untested version it is used on and switches itself off when the detected version changes. Off by default.",
+          "auto_sync": "Off by default. When on, a sync runs 5 minutes after it is switched on or after Home Assistant starts, then every chosen interval. With write mode api it adds at most one confirmed missing device per run; otherwise it only runs the report. After any failed automatic add, automatic adds pause themselves and a repair issue explains why; reports keep running. While paused this toggle shows off: switch it on again to resume.",
+          "auto_sync_interval": "How often the automatic sync runs. Only used when automatic sync is on.",
           "clear_add_records": "A device added by this integration, or with a stored mapping, is never added again automatically. Pick only devices you have checked in the UniFi UI. Mappings whose UniFi client is still listed are kept. UniFi usually lists devices added this way as Node N, so a cleared device is not matched by name again; map it manually if it is still in UniFi."
         }
       },
@@ -114,6 +118,9 @@
     "sensor": {
       "missing_in_unifi": {
         "name": "Missing in UniFi"
+      },
+      "last_auto_sync": {
+        "name": "Last automatic sync"
       }
     }
   },
@@ -234,12 +241,24 @@
       "title": "UniFi write mode switched off",
       "description": "Write mode is switched off for this entry ({reason}, UniFi Network {version}). Reasons: http_403, http_404 or http_405 (UniFi refused the add), unexpected_response or unknown_status followed by the status name (UniFi answered in a way this version does not understand), store_reset (the local add records are gone, so a device could be added twice). The integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After checking the cause, choose write mode api in the options to try again."
     },
+    "auto_sync_paused": {
+      "title": "Automatic adds paused",
+      "description": "An automatic add ended with {reason} (code {code}), so automatic adds are paused. Automatic reports keep running and nothing else changes; a failed device also stays blocked by the usual pending rules. Check the device and the UniFi Network UI. To resume, open the integration options, Settings, and switch Automatic sync on again (it shows off while paused), or choose write mode api again."
+    },
     "untested_version_write": {
       "title": "Writes paused on untested UniFi Network version",
       "description": "UniFi Network {version} has not been tested with write mode (tested: {tested}). No device is added until you enable 'allow writes on an untested UniFi Network version' in the options. The toggle switches itself off when the detected version changes."
     }
   },
   "selector": {
+    "auto_sync_interval": {
+      "options": {
+        "15": "15 minutes",
+        "60": "1 hour",
+        "360": "6 hours",
+        "1440": "24 hours"
+      }
+    },
     "write_mode": {
       "options": {
         "report_only": "Report only (never writes)",

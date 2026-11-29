@@ -47,9 +47,17 @@ class AddRecord:
     version: str | None
 
 
+class AutoPause(TypedDict):
+    """Why automatic adds paused: the outcome keyword and a sanitized code."""
+
+    reason: str
+    code: str | None
+
+
 class _StoreData(TypedDict):
     mappings: dict[str, str]
     write_latch: NotRequired[WriteLatch | None]
+    auto_pause: NotRequired[AutoPause | None]
     pending: NotRequired[dict[str, dict[str, Any]]]
     added: NotRequired[dict[str, dict[str, Any]]]
     write_history: NotRequired[bool]
@@ -78,6 +86,7 @@ class MappingStore:
         )
         self._mappings: dict[str, str] = {}
         self._write_latch: WriteLatch | None = None
+        self._auto_pause: AutoPause | None = None
         self._pending: dict[str, PendingAttempt] = {}
         self._added: dict[str, AddRecord] = {}
         self._write_history = False
@@ -97,6 +106,13 @@ class MappingStore:
             self._write_latch = WriteLatch(
                 reason=str(latch.get("reason", "unknown")),
                 version=str(latch.get("version", "unknown")),
+            )
+        pause = data.get("auto_pause")
+        if isinstance(pause, dict):
+            code = pause.get("code")
+            self._auto_pause = AutoPause(
+                reason=str(pause.get("reason", "unknown")),
+                code=code if isinstance(code, str) else None,
             )
         pending = data.get("pending")
         if isinstance(pending, dict):
@@ -133,6 +149,7 @@ class MappingStore:
             {
                 "mappings": dict(self._mappings),
                 "write_latch": self._write_latch,
+                "auto_pause": self._auto_pause,
                 "pending": {
                     k: {
                         "since": v.since.isoformat(),
@@ -211,6 +228,26 @@ class MappingStore:
                 changed = True
         if changed:
             await self._async_save()
+
+    # ------------------------------------------------------------ auto pause
+
+    @property
+    def auto_pause(self) -> AutoPause | None:
+        """Return why automatic adds are paused, or None."""
+        return self._auto_pause
+
+    async def async_pause_auto(self, reason: str, code: str | None) -> None:
+        """Pause automatic adds (persisted, survives restarts)."""
+        self._auto_pause = AutoPause(reason=reason, code=code)
+        await self._async_save()
+
+    async def async_clear_auto_pause(self) -> bool:
+        """Resume automatic adds. Returns True when they were paused."""
+        if self._auto_pause is None:
+            return False
+        self._auto_pause = None
+        await self._async_save()
+        return True
 
     # ---------------------------------------------------------------- latch
 

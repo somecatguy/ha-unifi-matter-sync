@@ -13,6 +13,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
+from .autosync import AutoSync
 from .const import (
     DOMAIN,
     ISSUE_CERTIFICATE_CHANGED,
@@ -94,11 +95,19 @@ async def async_setup_entry(
         # device could be added twice, so write mode waits for the user.
         await sync_manager.async_latch(LATCH_STORE_RESET, None)
     coordinator = UnifiMatterSyncCoordinator(hass, entry, sync_manager)
+    auto_sync = AutoSync(hass, entry)
     entry.runtime_data = UnifiMatterSyncData(
-        client=client, store=store, sync_manager=sync_manager, coordinator=coordinator
+        client=client,
+        store=store,
+        sync_manager=sync_manager,
+        coordinator=coordinator,
+        auto_sync=auto_sync,
     )
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Off by default; when on, the first run is AUTO_SYNC_FIRST_DELAY away.
+    auto_sync.async_configure(entry.options)
+    entry.async_on_unload(auto_sync.async_cancel)
     return True
 
 
@@ -107,6 +116,8 @@ async def _async_options_updated(
 ) -> None:
     """Use new options on the next report without reloading."""
     entry.runtime_data.sync_manager.update_options(entry.options)
+    # Reschedules only when the toggle or the interval changed.
+    entry.runtime_data.auto_sync.async_configure(entry.options)
 
 
 async def async_unload_entry(
