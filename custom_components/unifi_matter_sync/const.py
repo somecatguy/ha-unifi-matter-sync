@@ -33,6 +33,19 @@ OPT_WRITE_HISTORY: Final = "write_history"
 # Not stored: one shot toggles in the settings step.
 OPT_CLEAR_PENDING: Final = "clear_pending"
 OPT_CLEAR_ADD_RECORDS: Final = "clear_add_records"
+# Automatic sync (off by default). The interval is stored as minutes text.
+OPT_AUTO_SYNC: Final = "auto_sync"
+OPT_AUTO_SYNC_INTERVAL: Final = "auto_sync_interval"
+AUTO_SYNC_INTERVALS: Final[dict[str, timedelta]] = {
+    "15": timedelta(minutes=15),
+    "60": timedelta(hours=1),
+    "360": timedelta(hours=6),
+    "1440": timedelta(hours=24),
+}
+AUTO_SYNC_INTERVAL_DEFAULT: Final = "60"
+# First automatic run after setup or after enabling, so Matter and UniFi
+# are ready. Never applied to manual runs.
+AUTO_SYNC_FIRST_DELAY: Final = timedelta(minutes=5)
 
 DEFAULT_SLEEPY_MODELS: Final[tuple[str, ...]] = ("BILRESA", "HEIMAN Smoke")
 
@@ -61,6 +74,7 @@ ATTR_MAX_DEVICES: Final = "max_devices"
 
 # Notification
 NOTIFICATION_ID: Final = "unifi_matter_sync_report"
+AUTO_NOTIFICATION_ID: Final = "unifi_matter_sync_auto_add"
 
 # Repair issue ids
 ISSUE_MATTER_UNAVAILABLE: Final = "matter_unavailable"
@@ -68,6 +82,7 @@ ISSUE_CERTIFICATE_CHANGED: Final = "certificate_changed"
 ISSUE_UNTESTED_VERSION: Final = "untested_version"
 ISSUE_WRITE_UNSUPPORTED: Final = "write_unsupported"
 ISSUE_UNTESTED_VERSION_WRITE: Final = "untested_version_write"
+ISSUE_AUTO_SYNC_PAUSED: Final = "auto_sync_paused"
 LATCH_STORE_RESET: Final = "store_reset"
 
 # Storage

@@ -1,0 +1,283 @@
+"""Optional automatic sync, off by default.
+
+When the auto_sync option is on, a run starts AUTO_SYNC_FIRST_DELAY after
+setup (or after enabling it, or after changing the interval) and then every
+chosen interval, each in a background task so the timer is never blocked.
+Runs never overlap and a failing run never cancels the schedule.
+
+A run is a guarded write (the normal apply path, one device at most) only
+when write mode is api, write mode is not latched and automatic adds are not
+paused; otherwise it is the plain read-only report. Any non-success outcome
+of an automatic add pauses automatic adds (persisted) and raises the
+auto_sync_paused repair issue; read-only reports keep running. Only class
+names are logged. Notifications and the sensor hold only names, outcome
+keywords, sanitized codes and counts, never a pairing code or an address.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import logging
+import re
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.components import persistent_notification
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    AUTO_NOTIFICATION_ID,
+    AUTO_SYNC_FIRST_DELAY,
+    AUTO_SYNC_INTERVAL_DEFAULT,
+    AUTO_SYNC_INTERVALS,
+    DOMAIN,
+    ISSUE_AUTO_SYNC_PAUSED,
+    OPT_AUTO_SYNC,
+    OPT_AUTO_SYNC_INTERVAL,
+)
+from .models import ApplyOutcome, ApplyReport, MatchState, SyncReport
+from .unifi.api import UnifiAuthError, UnifiCertificateChanged
+
+if TYPE_CHECKING:
+    from .coordinator import UnifiMatterSyncConfigEntry
+
+_LOGGER = logging.getLogger(__name__)
+
+# Non-success terminal outcomes of an add: automatic adds pause after any of
+# them. in_progress_elsewhere is not a failure; the next run retries.
+PAUSE_OUTCOMES = frozenset(
+    {
+        ApplyOutcome.FAILED,
+        ApplyOutcome.WINDOW_FAILED,
+        ApplyOutcome.OUTCOME_UNKNOWN,
+        ApplyOutcome.TIMEOUT,
+        ApplyOutcome.ERROR,
+        ApplyOutcome.WRITE_UNSUPPORTED,
+    }
+)
+AUTO_TITLE = "UniFi Matter Sync automatic add"
+# UniFi error codes and latch reasons (http_403, unknown_status:X) only.
+_CODE = re.compile(r"[A-Za-z0-9_:]{1,64}")
+
+
+def sanitize_code(value: object) -> str | None:
+    """Return a short code or reason keyword, OTHER for anything else."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and _CODE.fullmatch(value):
+        return value
+    return "OTHER"
+
+
+def auto_interval(options: Mapping[str, Any]) -> timedelta:
+    """Return the configured interval, the default for unknown values."""
+    key = str(options.get(OPT_AUTO_SYNC_INTERVAL, AUTO_SYNC_INTERVAL_DEFAULT))
+    return AUTO_SYNC_INTERVALS.get(key, AUTO_SYNC_INTERVALS[AUTO_SYNC_INTERVAL_DEFAULT])
+
+
+@dataclass
+class AutoRunState:
+    """What the last automatic run did. Counts and keywords only."""
+
+    last_run: datetime | None = None
+    result: str | None = None
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+def _counts(report: SyncReport) -> dict[str, int]:
+    return {
+        "missing": report.count(MatchState.MISSING),
+        "matched": report.count(MatchState.MATCHED),
+        "ambiguous": report.count(MatchState.AMBIGUOUS),
+        "present_offline": report.count(MatchState.PRESENT_OFFLINE),
+        "skipped": report.count(MatchState.SKIPPED),
+    }
+
+
+class AutoSync:
+    """Schedules and runs automatic syncs for one config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry) -> None:
+        """Initialize; nothing is scheduled until async_configure."""
+        self._hass = hass
+        self._entry = entry
+        self._config: tuple[bool, timedelta] | None = None
+        self._unsub_first: CALLBACK_TYPE | None = None
+        self._unsub_interval: CALLBACK_TYPE | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._listeners: list[Callable[[], None]] = []
+        self.state = AutoRunState()
+
+    @property
+    def scheduled(self) -> bool:
+        """Return True while a first run or an interval is scheduled."""
+        return self._unsub_first is not None or self._unsub_interval is not None
+
+    @callback
+    def async_add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        """Call listener after every automatic run."""
+        self._listeners.append(listener)
+
+        def remove() -> None:
+            self._listeners.remove(listener)
+
+        return remove
+
+    @callback
+    def async_configure(self, options: Mapping[str, Any]) -> None:
+        """Apply the options. Reschedules only when toggle or interval change."""
+        config = (bool(options.get(OPT_AUTO_SYNC, False)), auto_interval(options))
+        if config == self._config:
+            return
+        self.async_cancel()
+        self._config = config
+        enabled, _ = config
+        if enabled:
+            self._unsub_first = async_call_later(
+                self._hass, AUTO_SYNC_FIRST_DELAY, self._on_first
+            )
+
+    @callback
+    def async_cancel(self) -> None:
+        """Cancel the schedule. A run in progress finishes (unload cancels it)."""
+        if self._unsub_first is not None:
+            self._unsub_first()
+            self._unsub_first = None
+        if self._unsub_interval is not None:
+            self._unsub_interval()
+            self._unsub_interval = None
+        self._config = None
+
+    @callback
+    def _on_first(self, _now: datetime) -> None:
+        self._unsub_first = None
+        if self._config is None:
+            return
+        self._unsub_interval = async_track_time_interval(
+            self._hass, self._on_interval, self._config[1]
+        )
+        self._start()
+
+    @callback
+    def _on_interval(self, _now: datetime) -> None:
+        self._start()
+
+    @callback
+    def _start(self) -> None:
+        if self._task is not None and not self._task.done():
+            # Never overlap and never queue up runs.
+            return
+        self._task = self._entry.async_create_background_task(
+            self._hass, self.async_run(), f"{DOMAIN} automatic sync"
+        )
+
+    def _adds_allowed(self) -> bool:
+        data = self._entry.runtime_data
+        return (
+            bool(self._entry.options.get(OPT_AUTO_SYNC, False))
+            # Write mode api (options win over the setup data) and not latched.
+            and data.sync_manager.write_enabled
+            and data.store.auto_pause is None
+        )
+
+    async def async_run(self) -> None:
+        """Run one automatic sync. Never raises (except cancellation)."""
+        data = self._entry.runtime_data
+        manager = data.sync_manager
+        if manager.busy:
+            # A manual run or a share is active: skip quietly.
+            return
+        try:
+            if self._adds_allowed():
+                applied = await manager.async_apply(None, max_devices=1, confirm=True)
+                data.coordinator.async_set_updated_data(applied.report)
+                result = await self._async_after_apply(applied)
+                report = applied.report
+            else:
+                report = await manager.async_plan()
+                data.coordinator.async_set_updated_data(report)
+                result = "report"
+        except ServiceValidationError:
+            # Lost the race for the lock: skip quietly.
+            return
+        except UnifiCertificateChanged:
+            self._reauth("certificate_changed")
+            self._finish("error", None)
+            return
+        except UnifiAuthError:
+            self._reauth("invalid_auth")
+            self._finish("error", None)
+            return
+        except Exception as err:  # noqa: BLE001 - a run must never break the timer
+            _LOGGER.warning("Automatic sync run failed: %s", type(err).__name__)
+            self._finish("error", None)
+            return
+        self._finish(result, report)
+
+    def _reauth(self, reason: str) -> None:
+        if reason == "certificate_changed":
+            from .coordinator import async_create_certificate_issue  # noqa: PLC0415
+
+            async_create_certificate_issue(self._hass)
+        self._entry.async_start_reauth(self._hass)
+
+    async def _async_after_apply(self, applied: ApplyReport) -> str:
+        if applied.reauth_reason:
+            self._reauth(applied.reauth_reason)
+        attempted = [
+            d
+            for d in applied.devices
+            if d.outcome is ApplyOutcome.ADDED or d.outcome in PAUSE_OUTCOMES
+        ]
+        if applied.report.blocked_reason:
+            return "blocked"
+        if not attempted:
+            return "nothing_added"
+        device = attempted[0]
+        code = sanitize_code(device.error_code)
+        self._notify_add(device.node.name, device.outcome, code)
+        if device.outcome in PAUSE_OUTCOMES:
+            await self._async_pause(device.outcome.value, code)
+            return device.outcome.value
+        return "added"
+
+    async def _async_pause(self, reason: str, code: str | None) -> None:
+        await self._entry.runtime_data.store.async_pause_auto(reason, code)
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            ISSUE_AUTO_SYNC_PAUSED,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_AUTO_SYNC_PAUSED,
+            translation_placeholders={"reason": reason, "code": code or "none"},
+        )
+        _LOGGER.warning("Automatic adds paused: %s", reason)
+
+    def _notify_add(self, name: str, outcome: ApplyOutcome, code: str | None) -> None:
+        text = f"{name}: {outcome.value}"
+        if code:
+            text += f" ({code})"
+        if outcome is not ApplyOutcome.ADDED:
+            text += (
+                ". Automatic adds are paused; see the repair issue. Reports keep "
+                "running."
+            )
+        persistent_notification.async_create(
+            self._hass, text, title=AUTO_TITLE, notification_id=AUTO_NOTIFICATION_ID
+        )
+
+    def _finish(self, result: str, report: SyncReport | None) -> None:
+        self.state = AutoRunState(
+            last_run=dt_util.utcnow(),
+            result=result,
+            counts=_counts(report) if report is not None else {},
+        )
+        for listener in list(self._listeners):
+            listener()

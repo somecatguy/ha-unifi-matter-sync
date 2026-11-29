@@ -34,6 +34,8 @@ import probatio
 
 from . import matter_source
 from .const import (
+    AUTO_SYNC_INTERVAL_DEFAULT,
+    AUTO_SYNC_INTERVALS,
     CONF_FINGERPRINT,
     CONF_SITE,
     CONF_WRITE_MODE,
@@ -41,10 +43,13 @@ from .const import (
     DEFAULT_SITE,
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
+    ISSUE_AUTO_SYNC_PAUSED,
     ISSUE_WRITE_UNSUPPORTED,
     MATTER_DOMAIN,
     OPT_ALLOW_UNTESTED_VERSION,
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
+    OPT_AUTO_SYNC,
+    OPT_AUTO_SYNC_INTERVAL,
     OPT_CLEAR_ADD_RECORDS,
     OPT_CLEAR_PENDING,
     OPT_IGNORED_DEVICES,
@@ -82,6 +87,14 @@ WRITE_MODE_SELECTOR = SelectSelector(
     SelectSelectorConfig(
         options=list(WRITE_MODES),
         translation_key=CONF_WRITE_MODE,
+        mode=SelectSelectorMode.DROPDOWN,
+    )
+)
+
+AUTO_SYNC_INTERVAL_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=list(AUTO_SYNC_INTERVALS),
+        translation_key=OPT_AUTO_SYNC_INTERVAL,
         mode=SelectSelectorMode.DROPDOWN,
     )
 )
@@ -379,6 +392,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             else None
         )
         latched = runtime is not None and runtime.store.write_latch is not None
+        paused = runtime is not None and runtime.store.auto_pause is not None
         if user_input is not None:
             write_mode = str(user_input.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY))
             if runtime is not None:
@@ -389,6 +403,11 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                         # Re-armed after a store reset: history starts again.
                         await runtime.store.async_mark_write_history()
                     ir.async_delete_issue(self.hass, DOMAIN, ISSUE_WRITE_UNSUPPORTED)
+                if paused:
+                    # The form showed auto sync off while adds were paused, so
+                    # saving it on again is the explicit request to resume.
+                    await runtime.store.async_clear_auto_pause()
+                    ir.async_delete_issue(self.hass, DOMAIN, ISSUE_AUTO_SYNC_PAUSED)
                 # Both clears are per device: other devices stay blocked.
                 pending_keys = [str(k) for k in user_input.get(OPT_CLEAR_PENDING, [])]
                 if pending_keys:
@@ -411,6 +430,11 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 OPT_ALLOW_UNTESTED_VERSION_WRITE: bool(
                     user_input.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
                 ),
+                OPT_AUTO_SYNC: bool(user_input.get(OPT_AUTO_SYNC, False)),
+                OPT_AUTO_SYNC_INTERVAL: interval
+                if (interval := str(user_input.get(OPT_AUTO_SYNC_INTERVAL, "")))
+                in AUTO_SYNC_INTERVALS
+                else AUTO_SYNC_INTERVAL_DEFAULT,
             }
             if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE] or not options.get(
                 OPT_ALLOW_UNTESTED_VERSION_WRITE
@@ -463,6 +487,18 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                     OPT_ALLOW_UNTESTED_VERSION_WRITE,
                     default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)),
                 ): BooleanSelector(),
+                probatio.Optional(
+                    OPT_AUTO_SYNC,
+                    # Shown off while automatic adds are paused: saving it on
+                    # resumes them.
+                    default=bool(options.get(OPT_AUTO_SYNC, False)) and not paused,
+                ): BooleanSelector(),
+                probatio.Optional(
+                    OPT_AUTO_SYNC_INTERVAL,
+                    default=str(
+                        options.get(OPT_AUTO_SYNC_INTERVAL, AUTO_SYNC_INTERVAL_DEFAULT)
+                    ),
+                ): AUTO_SYNC_INTERVAL_SELECTOR,
                 probatio.Optional(OPT_CLEAR_PENDING, default=[]): SelectSelector(
                     SelectSelectorConfig(
                         options=_store_key_options(

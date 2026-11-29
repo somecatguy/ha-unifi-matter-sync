@@ -8,7 +8,14 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_FINGERPRINT, OPT_IGNORED_DEVICES, OPT_MANUAL_MAPPINGS
+from .const import (
+    AUTO_SYNC_INTERVAL_DEFAULT,
+    CONF_FINGERPRINT,
+    OPT_AUTO_SYNC,
+    OPT_AUTO_SYNC_INTERVAL,
+    OPT_IGNORED_DEVICES,
+    OPT_MANUAL_MAPPINGS,
+)
 from .coordinator import UnifiMatterSyncConfigEntry
 from .models import MatchState
 
@@ -114,6 +121,21 @@ async def async_get_config_entry_diagnostics(
                 "write_history": data.store.has_write_history,
             },
             "report": report_dict,
+            "auto_sync": {
+                "enabled": bool(entry.options.get(OPT_AUTO_SYNC, False)),
+                "interval": str(
+                    entry.options.get(
+                        OPT_AUTO_SYNC_INTERVAL, AUTO_SYNC_INTERVAL_DEFAULT
+                    )
+                ),
+                "scheduled": data.auto_sync.scheduled,
+                "last_run": data.auto_sync.state.last_run.isoformat()
+                if data.auto_sync.state.last_run
+                else None,
+                "last_result": data.auto_sync.state.result,
+                "last_counts": dict(data.auto_sync.state.counts),
+                "pause": dict(pause) if (pause := data.store.auto_pause) else None,
+            },
         },
         TO_REDACT,
     )
