@@ -238,6 +238,49 @@ def _default_fake_add(outcome: AddResult | BaseException) -> FakeAdd:
     return FakeAdd(outcome)
 
 
+UNIFI_VENDOR = 5587
+HA_VENDOR = 0xFFF1  # a test vendor id standing in for Home Assistant
+OTHER_VENDOR = 0xFFF2
+# Synthetic, distinctive values that tests search for to prove no leak.
+FAKE_ROOT_KEY = "BFAKEROOTPUBLICKEYNOTREAL0000000000000000"
+FAKE_FABRIC_ID = 0x5EED5EED5EED5EED
+FAKE_FABRIC_NODE_ID = 0x0DDBA11C0FFEE001
+FAKE_LABEL = "SyntheticUniFiLabelXYZ"
+
+
+def fabric(
+    vendor: Any = HA_VENDOR,
+    label: Any = "",
+    *,
+    index: int = 1,
+    keys: str = "numeric",
+) -> dict[Any, Any]:
+    """Build one synthetic FabricDescriptorStruct in the chosen key style."""
+    fields: dict[int, Any] = {
+        1: FAKE_ROOT_KEY,
+        2: vendor,
+        3: FAKE_FABRIC_ID,
+        4: FAKE_FABRIC_NODE_ID,
+        5: label,
+        254: index,
+    }
+    if vendor is None:
+        del fields[2]
+    if keys == "int":
+        return dict(fields)
+    if keys == "numeric":
+        return {str(k): v for k, v in fields.items()}
+    names = {
+        1: "rootPublicKey",
+        2: "vendorId" if keys == "camel" else "VendorID",
+        3: "fabricId",
+        4: "nodeId",
+        5: "label" if keys == "camel" else "Label",
+        254: "fabricIndex",
+    }
+    return {names[k]: v for k, v in fields.items()}
+
+
 def make_matter_node(
     node_id: int,
     *,
@@ -250,6 +293,7 @@ def make_matter_node(
     label: str = "",
     fabrics: tuple[int, int] | None = None,
     interfaces: Any = None,
+    fabric_table: Any = None,
 ) -> SimpleNamespace:
     """Build an object shaped like matter_server MatterNode."""
     attributes: dict[str, Any] = {}
@@ -261,6 +305,9 @@ def make_matter_node(
     if interfaces is not None:
         # GeneralDiagnostics NetworkInterfaces, synthetic addresses only.
         attributes["0/51/0"] = interfaces
+    if fabric_table is not None:
+        # OperationalCredentials Fabrics, synthetic ids, keys and labels only.
+        attributes["0/62/1"] = fabric_table
     return SimpleNamespace(
         node_id=node_id,
         available=available,

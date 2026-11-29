@@ -13,7 +13,8 @@ from .unifi.api import UnifiThreadClient
 class HaMatterNode:
     """One Matter node as known to Home Assistant (one per node, not device)."""
 
-    node_id: int
+    # Identifiers are hidden from repr so a logged node never exposes them.
+    node_id: int = field(repr=False)
     name: str
     vendor: str
     model: str
@@ -22,7 +23,7 @@ class HaMatterNode:
     is_bridge: bool
     is_thread: bool
     is_test_node: bool
-    ha_device_id: str | None
+    ha_device_id: str | None = field(repr=False)
     added_at: datetime | None = None
     # True only when the NetworkCommissioning feature map says Thread. The
     # report treats an unknown transport as Thread; write mode never does.
@@ -36,6 +37,12 @@ class HaMatterNode:
     # text. Link-local, RLOC and other unstable forms are excluded. Empty when
     # nothing could be read. Matching evidence only: never logged or shown.
     ipv6_addresses: tuple[str, ...] = field(default=(), repr=False)
+    # OperationalCredentials Fabrics (0/62/1): True when the node's fabric
+    # table holds UniFi's fabric, False when it is readable without it, None
+    # when it could not be read. Only this boolean and the number of entries
+    # are kept, never a fabric id, key, node id or label.
+    unifi_fabric: bool | None = None
+    fabric_count: int | None = None
 
     @property
     def fabrics_full(self) -> bool:
@@ -60,6 +67,10 @@ class MatchState(StrEnum):
     # client: the device is probably known to UniFi. Never added.
     PRESENT_OFFLINE = "present_offline"
     MISSING = "missing"
+    # Would be MISSING, but the device's own fabric table still holds UniFi's
+    # fabric. Never added and no window is opened; the user removes the stale
+    # fabric by hand. The integration never removes a fabric itself.
+    STALE_UNIFI_FABRIC = "stale_unifi_fabric"
     AMBIGUOUS = "ambiguous"
     SKIPPED = "skipped"
 
@@ -128,6 +139,34 @@ class Ipv6Evidence:
 
 
 @dataclass(frozen=True, slots=True)
+class FabricEvidence:
+    """How many nodes had a readable fabric table. Counts only."""
+
+    readable: int = 0
+    nodes_total: int = 0
+    unifi_present: int = 0
+    stale: int = 0
+
+    def summary(self) -> str:
+        """Return the one line text used in the report and the response."""
+        return (
+            f"Fabric table readable on {self.readable} of {self.nodes_total} "
+            f"Matter nodes, UniFi fabric present on {self.unifi_present}, "
+            f"stale UniFi fabric on {self.stale}"
+        )
+
+    def as_dict(self) -> dict[str, int | str]:
+        """Return the counts for the service response and diagnostics."""
+        return {
+            "readable": self.readable,
+            "matter_nodes_total": self.nodes_total,
+            "unifi_fabric_present": self.unifi_present,
+            "stale_unifi_fabric": self.stale,
+            "summary": self.summary(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class MatchOutcome:
     """Full matching output."""
 
@@ -136,6 +175,7 @@ class MatchOutcome:
     ipv6_evidence: Ipv6Evidence = field(default_factory=Ipv6Evidence)
     # Commissioned UniFi nodes without a live Thread client (count only).
     orphan_nodes: int = 0
+    fabric_evidence: FabricEvidence = field(default_factory=FabricEvidence)
 
     def by_state(self, state: MatchState) -> list[MatchResult]:
         """Return results with the given state."""
@@ -158,6 +198,7 @@ class SyncReport:
     orphan_nodes: int = 0
     # False when the UniFi Matter node list could not be read for this plan.
     node_list_available: bool = True
+    fabric_evidence: FabricEvidence | None = None
 
     def count(self, state: MatchState) -> int:
         """Return how many results have the given state."""
@@ -178,6 +219,7 @@ class ApplyOutcome(StrEnum):
     MAPPED_CLIENT_ABSENT = "mapped_client_absent"
     THREAD_NOT_CONFIRMED = "thread_not_confirmed"
     FABRICS_FULL = "fabrics_full"
+    STALE_UNIFI_FABRIC = "stale_unifi_fabric"
     OUTCOME_UNKNOWN = "outcome_unknown"
     NOT_MISSING = "not_missing"
     PENDING_RETRY = "pending_retry"
