@@ -20,6 +20,7 @@ from custom_components.unifi_matter_sync.models import (
     MatchStrength,
     SkipReason,
 )
+from custom_components.unifi_matter_sync.notify import _reason
 from custom_components.unifi_matter_sync.unifi.api import UnifiThreadClient
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
@@ -208,6 +209,27 @@ def test_unavailable_alone_in_bucket_can_name_match() -> None:
     clients = [client("1000001", name="A")]
     _, res = run(nodes, clients)
     assert res[1].state is MatchState.MATCHED
+
+
+def test_unavailable_alone_without_unifi_counterpart_is_skipped_not_missing() -> None:
+    # Regression: a lone unavailable node cannot be commissioned, so it must
+    # not be reported as missing.
+    _, res = run([node(1, "Globe", model="GLOBE 1521lm", available=False)], [])
+    assert res[1].state is MatchState.SKIPPED
+    assert res[1].reason is SkipReason.UNAVAILABLE
+
+
+def test_unavailable_alone_with_unrelated_unifi_clients_is_skipped() -> None:
+    nodes = [node(1, "Lamp", available=False)]
+    clients = [client("1000001", name="Other name")]
+    _, res = run(nodes, clients)
+    assert res[1].state is MatchState.SKIPPED
+    assert res[1].reason is SkipReason.UNAVAILABLE
+
+
+def test_sleepy_report_reason_has_no_repeated_word() -> None:
+    _, res = run([node(1, is_sleepy=True)], [])
+    assert _reason(res[1]) == "sleepy; use manual share"
 
 
 @pytest.mark.parametrize(

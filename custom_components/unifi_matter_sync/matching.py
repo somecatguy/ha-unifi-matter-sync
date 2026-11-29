@@ -206,7 +206,7 @@ def match_nodes(
                     node,
                     MatchState.SKIPPED,
                     reason=SkipReason.SLEEPY,
-                    message="sleepy, use manual share",
+                    message="use manual share",
                 )
             )
         else:
@@ -222,12 +222,13 @@ def match_nodes(
             unifi_buckets[bucket_key(client.vendor, client.model)] += 1
 
     for bkey, group in ha_buckets.items():
-        if any(n.available for n in group):
-            for node in [n for n in group if not n.available]:
-                done(
-                    MatchResult(node, MatchState.SKIPPED, reason=SkipReason.UNAVAILABLE)
-                )
-            group = [n for n in group if n.available]
+        # An unavailable node cannot be commissioned, so it is never reported as
+        # missing or ambiguous, even when it is the only node of its model.
+        for node in [n for n in group if not n.available]:
+            done(MatchResult(node, MatchState.SKIPPED, reason=SkipReason.UNAVAILABLE))
+        group = [n for n in group if n.available]
+        if not group:
+            continue
         unifi_count = unifi_buckets.get(bkey, 0)
         ha_count = len(group)
         if unifi_count == 0:
