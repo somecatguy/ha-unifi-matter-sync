@@ -379,6 +379,78 @@ class FakeMatterClient:
             await self.revoke_wait.wait()
 
 
+@dataclass
+class FakeFabricData:
+    """Shaped like matter_server MatterFabricData. Synthetic values only."""
+
+    fabric_id: int
+    vendor_id: Any
+    fabric_index: int
+    fabric_label: str | None = None
+    vendor_name: str | None = None
+
+
+def fabric_data(
+    vendor_id: Any = HA_VENDOR,
+    vendor_name: str | None = None,
+    label: str | None = None,
+    *,
+    index: int = 1,
+    shape: str = "dataclass",
+) -> Any:
+    """Build one get_matter_fabrics entry as a dataclass or a dict."""
+    entry = FakeFabricData(FAKE_FABRIC_ID, vendor_id, index, label, vendor_name)
+    if shape == "dataclass":
+        return entry
+    if shape == "snake":
+        return {
+            "fabric_id": entry.fabric_id,
+            "vendor_id": vendor_id,
+            "fabric_index": index,
+            "fabric_label": label,
+            "vendor_name": vendor_name,
+        }
+    return {
+        "fabricId": entry.fabric_id,
+        "vendorId": vendor_id,
+        "fabricIndex": index,
+        "label": label,
+        "vendorName": vendor_name,
+    }
+
+
+@dataclass
+class FabricMatterClient(FakeMatterClient):
+    """A FakeMatterClient that also has get_matter_fabrics.
+
+    `fabric_tables` maps a node id to a list of entries, an exception to
+    raise, or anything else to return as is. Unlisted nodes return Home
+    Assistant's fabric only. `fabric_wait` makes every call hang.
+    """
+
+    fabric_tables: dict[int, Any] = field(default_factory=dict)
+    fabric_calls: list[int] = field(default_factory=list)
+    fabric_wait: asyncio.Event | None = None
+    in_flight: int = 0
+    max_in_flight: int = 0
+
+    async def get_matter_fabrics(self, node_id: int) -> Any:
+        self.fabric_calls.append(node_id)
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            for _ in range(5):
+                await asyncio.sleep(0)
+            if self.fabric_wait is not None:
+                await self.fabric_wait.wait()
+            table = self.fabric_tables.get(node_id, [fabric_data()])
+            if isinstance(table, BaseException):
+                raise table
+            return table
+        finally:
+            self.in_flight -= 1
+
+
 # ---------------------------------------------------------------- aiohttp fakes
 
 

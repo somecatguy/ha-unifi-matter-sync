@@ -107,6 +107,9 @@ _LOGGER = logging.getLogger(__name__)
 _CONTINUE = frozenset(
     {ApplyOutcome.ADDED, ApplyOutcome.ALREADY_PRESENT, ApplyOutcome.NOT_MISSING}
 )
+# A stale fabric found by the fresh read before the window skips that device
+# without a window and lets the run go on; it does not count as a change.
+_NEXT_DEVICE = _CONTINUE | {ApplyOutcome.STALE_UNIFI_FABRIC}
 # Only name matches are persisted. IPv6 matches are derived again every run,
 # so a wrong or stale pairing never becomes a permanent mapping.
 _LEARNED = frozenset({MatchStrength.NAME})
@@ -644,7 +647,7 @@ class SyncManager:
             attempts.append(outcome)
             if self._store.write_latch is not None:
                 latched = self._store.write_latch["reason"]
-            if outcome.outcome not in _CONTINUE or latched is not None:
+            if outcome.outcome not in _NEXT_DEVICE or latched is not None:
                 aborted = True
                 break
         devices.extend(
