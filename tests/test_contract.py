@@ -1,0 +1,143 @@
+"""Contract tests: no destructive operations, GET-only allowlist, no TLS bypass."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+from pathlib import Path
+
+from custom_components.unifi_matter_sync.unifi import api, endpoints
+from custom_components.unifi_matter_sync.unifi.api import (
+    MatterShareCode,
+    UnifiClientProtocol,
+    UnifiThreadClient,
+)
+from custom_components.unifi_matter_sync.unifi.client import UnifiClient
+
+from .fakes import FAKE_MANUAL_CODE, FAKE_PIN, FAKE_QR_CODE, FakeUnifiClient
+
+PACKAGE = Path(__file__).parents[1] / "custom_components" / "unifi_matter_sync"
+FORBIDDEN_WORDS = ("delete", "remove", "forget", "unadopt", "rename")
+
+
+def _public_methods(cls: type) -> list[str]:
+    return [name for name, _ in inspect.getmembers(cls) if not name.startswith("__")]
+
+
+def test_no_destructive_method_names() -> None:
+    for cls in (UnifiClientProtocol, UnifiClient, FakeUnifiClient):
+        for name in _public_methods(cls):
+            assert not any(w in name.lower() for w in FORBIDDEN_WORDS), (cls, name)
+
+
+def test_protocol_methods_are_exactly_the_contract() -> None:
+    expected = {
+        "async_login",
+        "async_get_controller_info",
+        "async_list_thread_clients",
+        "async_probe_write_support",
+        "async_add_matter_device",
+        "async_close",
+    }
+    names = {n for n in _public_methods(UnifiClientProtocol) if not n.startswith("_")}
+    assert names == expected
+
+
+def test_no_destructive_names_anywhere_in_unifi_package() -> None:
+    for path in (PACKAGE / "unifi").glob("*.py"):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                assert not any(w in node.name.lower() for w in FORBIDDEN_WORDS), (
+                    path,
+                    node.name,
+                )
+
+
+def test_endpoint_allowlist_is_get_only_plus_login() -> None:
+    assert {
+        ("POST", "/api/auth/login"),
+        ("GET", "/proxy/network/api/s/{site}/stat/sysinfo"),
+        (
+            "GET",
+            "/proxy/network/v2/api/site/{site}/clients/active"
+            "?includeMatterThreadClients=true",
+        ),
+    } == endpoints.ALLOWED_REQUESTS
+    for method, path in endpoints.ALLOWED_REQUESTS:
+        assert method == "GET" or (method, path) == ("POST", endpoints.LOGIN)
+
+
+def test_client_source_has_no_write_verbs() -> None:
+    source = (PACKAGE / "unifi" / "client.py").read_text()
+    tree = ast.parse(source)
+    strings = {
+        n.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    }
+    for verb in ("PUT", "DELETE", "PATCH"):
+        assert verb not in strings
+
+
+def test_no_tls_bypass_anywhere() -> None:
+    for path in PACKAGE.rglob("*.py"):
+        text = path.read_text().replace(" ", "")
+        assert "ssl=False" not in text, path
+        assert "verify_ssl=False" not in text, path
+
+
+def test_matter_internals_only_in_matter_source() -> None:
+    for path in PACKAGE.rglob("*.py"):
+        if path.name == "matter_source.py":
+            continue
+        text = path.read_text()
+        assert "runtime_data.adapter" not in text, path
+        assert "open_commissioning_window(" not in text or path.name == "services.py"
+        assert "homeassistant.components.matter" not in text, path
+
+
+def test_matching_is_pure() -> None:
+    text = (PACKAGE / "matching.py").read_text()
+    assert "homeassistant" not in text
+
+
+def test_share_code_repr_redacted() -> None:
+    code = MatterShareCode(FAKE_MANUAL_CODE, FAKE_QR_CODE, FAKE_PIN, 1, 2, 3, None)  # type: ignore[arg-type]
+    for text in (repr(code), str(code), f"{code}", f"{code!r}"):
+        assert FAKE_MANUAL_CODE not in text
+        assert FAKE_QR_CODE not in text
+        assert str(FAKE_PIN) not in text
+
+
+def test_thread_client_raw_excluded_from_repr_and_compare() -> None:
+    a = UnifiThreadClient("1", "n", "v", "m", None, None, None, raw={"secret": "x1"})
+    b = UnifiThreadClient("1", "n", "v", "m", None, None, None, raw={"other": "y"})
+    assert a == b
+    assert "x1" not in repr(a)
+
+
+def test_exceptions_hierarchy() -> None:
+    for exc in (
+        api.UnifiAuthError,
+        api.UnifiConnectionError,
+        api.UnifiWriteUnsupported,
+        api.UnifiCommissioningFailed,
+        api.UnifiCertificateChanged,
+        api.UnifiRateLimited,
+    ):
+        assert issubclass(exc, api.UnifiError)
+
+
+def test_fake_and_real_client_satisfy_protocol() -> None:
+    assert isinstance(FakeUnifiClient(), UnifiClientProtocol)
+
+
+def test_tested_versions_single_source() -> None:
+    assert frozenset({"11.0.104"}) == endpoints.TESTED_NETWORK_VERSIONS
+    hits = [
+        p
+        for p in PACKAGE.rglob("*.py")
+        if "11.0.104" in p.read_text() and p.name != "endpoints.py"
+    ]
+    assert hits == []

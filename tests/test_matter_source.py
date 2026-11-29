@@ -1,0 +1,167 @@
+"""matter_source: fail closed, node mapping, heuristics. Fakes only."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.unifi_matter_sync import matter_source
+from custom_components.unifi_matter_sync.const import DOMAIN, ISSUE_MATTER_UNAVAILABLE
+
+from .conftest import add_ha_nodes
+from .fakes import FAKE_MANUAL_CODE, FakeMatterClient, make_matter_node
+
+
+async def test_no_matter_entry_fails_closed(hass: HomeAssistant) -> None:
+    with pytest.raises(HomeAssistantError) as err:
+        matter_source.get_matter_client(hass)
+    assert err.value.translation_key == "matter_unavailable"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MATTER_UNAVAILABLE)
+
+
+@pytest.mark.parametrize(
+    "runtime_data",
+    [
+        SimpleNamespace(),
+        SimpleNamespace(adapter=SimpleNamespace()),
+        SimpleNamespace(adapter=SimpleNamespace(matter_client=None)),
+        SimpleNamespace(adapter=SimpleNamespace(matter_client=object())),
+    ],
+)
+async def test_missing_runtime_pieces_fail_closed(
+    hass: HomeAssistant, matter_entry: MockConfigEntry, runtime_data: object
+) -> None:
+    matter_entry.runtime_data = runtime_data
+    with pytest.raises(HomeAssistantError):
+        matter_source.get_matter_client(hass)
+
+
+async def test_nodes_mapping_and_heuristics(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    add_ha_nodes(
+        hass,
+        matter_entry,
+        fake_matter_client,
+        [
+            {"node_id": 1, "name": "A", "vendor": "V", "model": "M"},
+            {
+                "node_id": 2,
+                "name": "Smoke",
+                "vendor": "HEIMAN",
+                "model": "Smoke Sensor",
+            },
+            {"node_id": 3, "vendor": "V", "model": "Wifi", "feature_map": 1},
+            {"node_id": 4, "vendor": "V", "model": "Unknown", "feature_map": None},
+            {"node_id": 5, "vendor": "V", "model": "Bat", "battery": True},
+        ],
+    )
+    # A node without an HA device and a test node.
+    fake_matter_client.nodes.append(
+        make_matter_node(0xFFFFFFFE00000001, vendor="T", model="Test", label="Lbl")
+    )
+    fake_matter_client.nodes.append(SimpleNamespace(node_id="bad"))
+    icd = make_matter_node(6, vendor="V", model="Icd")
+    icd.node_data.attributes["0/70/0"] = 1
+    icd.node_data.attributes["bogus"] = 1
+    icd.node_data.attributes["0/x/1"] = 1
+    fake_matter_client.nodes.append(icd)
+    nodes = {n.node_id: n for n in await matter_source.async_get_nodes(hass)}
+    assert nodes[1].name == "A" and nodes[1].ha_device_id
+    assert nodes[1].is_thread and not nodes[1].is_sleepy
+    assert nodes[2].is_sleepy
+    assert not nodes[3].is_thread
+    assert nodes[4].is_thread
+    assert nodes[5].is_sleepy
+    assert nodes[6].is_sleepy and nodes[6].ha_device_id is None
+    test_node = nodes[0xFFFFFFFE00000001]
+    assert test_node.is_test_node and test_node.name == "Lbl"
+    assert "bad" not in nodes
+
+
+def test_model_is_sleepy() -> None:
+    assert matter_source.model_is_sleepy(
+        "IKEA of Sweden", "BILRESA remote", ["BILRESA"]
+    )
+    assert matter_source.model_is_sleepy("HEIMAN", "Smoke Sensor", ["HEIMAN Smoke"])
+    assert not matter_source.model_is_sleepy("HEIMAN", "Plug", ["HEIMAN Smoke"])
+    assert not matter_source.model_is_sleepy("X", "Y", ["", "  "])
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"), [(None, 180), (1, 120), (999, 300), (200, 200)]
+)
+def test_clamp_timeout(given: int | None, expected: int) -> None:
+    assert matter_source.clamp_timeout(given) == expected
+
+
+async def test_open_window_maps_share_code(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    code = await matter_source.async_open_commissioning_window(hass, 1, 5000)
+    assert fake_matter_client.open_calls == [(1, 300)]
+    assert code.manual_code == FAKE_MANUAL_CODE
+    assert code.discriminator is None
+    assert FAKE_MANUAL_CODE not in repr(code)
+
+
+async def test_revoke_paths(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    fake_matter_client: FakeMatterClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("INFO")
+    assert await matter_source.async_revoke_commissioning(hass, 1) is True
+    assert "revoked" in caplog.text
+
+    class NoRevoke:
+        def get_nodes(self) -> list[object]:
+            return []
+
+    matter_entry.runtime_data = SimpleNamespace(
+        adapter=SimpleNamespace(matter_client=NoRevoke())
+    )
+    assert await matter_source.async_revoke_commissioning(hass, 1) is False
+    assert "revoke unsupported" in caplog.text
+
+    sent: list[tuple[object, ...]] = []
+
+    class SendOnly(NoRevoke):
+        async def send_device_command(self, *args: object, **kwargs: object) -> None:
+            sent.append(args)
+
+    matter_entry.runtime_data = SimpleNamespace(
+        adapter=SimpleNamespace(matter_client=SendOnly())
+    )
+    with patch.object(matter_source, "_build_revoke_command", return_value="cmd"):
+        assert await matter_source.async_revoke_commissioning(hass, 7) is True
+    assert sent == [(7, 0, "cmd")]
+
+    class Broken(NoRevoke):
+        async def revoke_commissioning(self, node_id: int) -> None:
+            raise RuntimeError("x")
+
+    matter_entry.runtime_data = SimpleNamespace(
+        adapter=SimpleNamespace(matter_client=Broken())
+    )
+    assert await matter_source.async_revoke_commissioning(hass, 1) is False
+
+
+def test_build_revoke_command_without_chip() -> None:
+    assert matter_source._build_revoke_command() is None
+
+
+async def test_node_id_for_device_unknown(hass: HomeAssistant) -> None:
+    with pytest.raises(HomeAssistantError):
+        matter_source.node_id_for_device(hass, "missing")

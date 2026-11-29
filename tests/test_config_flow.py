@@ -1,0 +1,393 @@
+"""Config flow, reauth and options flow tests."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from unittest.mock import AsyncMock, patch
+
+from homeassistant import config_entries
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    MockModule,
+    mock_integration,
+)
+
+from custom_components.unifi_matter_sync.const import (
+    CONF_FINGERPRINT,
+    CONF_SITE,
+    CONF_WRITE_MODE,
+    DOMAIN,
+    OPT_ALLOW_UNTESTED_VERSION,
+    OPT_IGNORED_DEVICES,
+    OPT_MANUAL_MAPPINGS,
+    OPT_SLEEPY_MODELS,
+    WRITE_MODE_REPORT_ONLY,
+)
+from custom_components.unifi_matter_sync.unifi.api import (
+    UnifiAuthError,
+    UnifiCertificateChanged,
+    UnifiConnectionError,
+)
+
+from .conftest import CONTROLLER_ID
+from .fakes import (
+    FAKE_FINGERPRINT,
+    FAKE_PASSWORD,
+    OTHER_FINGERPRINT,
+    FakeMatterClient,
+    FakeUnifiClient,
+    fixture_thread_clients,
+)
+
+USER_INPUT = {
+    CONF_HOST: "192.0.2.1",
+    CONF_PORT: 443,
+    CONF_USERNAME: "ha-matter-sync",
+    CONF_PASSWORD: FAKE_PASSWORD,
+    CONF_SITE: "default",
+}
+FLOW = "custom_components.unifi_matter_sync.config_flow"
+
+
+@pytest.fixture
+def flow_unifi() -> Iterator[FakeUnifiClient]:
+    client = FakeUnifiClient(fixture_thread_clients())
+    with patch(f"{FLOW}.async_create_unifi_client", return_value=client):
+        yield client
+
+
+@pytest.fixture
+def fetch_fp() -> Iterator[AsyncMock]:
+    with patch(
+        f"{FLOW}.async_fetch_fingerprint", AsyncMock(return_value=FAKE_FINGERPRINT)
+    ) as mock:
+        yield mock
+
+
+async def _start(hass: HomeAssistant) -> dict:  # type: ignore[type-arg]
+    return await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+
+async def test_matter_not_loaded_aborts(hass: HomeAssistant) -> None:
+    mock_integration(hass, MockModule("matter"))
+    result = await _start(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "matter_not_loaded"
+
+
+async def test_full_success(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+    fetch_fp: AsyncMock,
+) -> None:
+    result = await _start(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["description_placeholders"] == {"write_mode": WRITE_MODE_REPORT_ONLY}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["step_id"] == "fingerprint"
+    assert result["description_placeholders"]["fingerprint"].startswith("AB:AB:")
+    # Not confirming keeps the form open and never logs in.
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"confirm_fingerprint": False}
+    )
+    assert result["errors"] == {"base": "fingerprint_not_confirmed"}
+    assert flow_unifi.calls == []
+    with patch(
+        "custom_components.unifi_matter_sync.async_create_unifi_client",
+        return_value=FakeUnifiClient(),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"confirm_fingerprint": True}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == CONTROLLER_ID
+    assert result["data"] == {
+        **USER_INPUT,
+        CONF_WRITE_MODE: WRITE_MODE_REPORT_ONLY,
+        CONF_FINGERPRINT: FAKE_FINGERPRINT,
+    }
+    assert flow_unifi.calls == ["login", "info", "list", "close"]
+
+
+async def test_already_configured(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    config_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+    fetch_fp: AsyncMock,
+) -> None:
+    config_entry.add_to_hass(hass)
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"confirm_fingerprint": True}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    ("exc", "error"),
+    [
+        (UnifiAuthError(), "invalid_auth"),
+        (UnifiConnectionError(), "cannot_connect"),
+        (UnifiCertificateChanged(), "certificate_mismatch"),
+        (RuntimeError(), "unknown"),
+    ],
+)
+async def test_validation_errors(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+    fetch_fp: AsyncMock,
+    exc: Exception,
+    error: str,
+) -> None:
+    flow_unifi.login_exc = exc
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"confirm_fingerprint": True}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": error}
+    assert flow_unifi.closed
+
+
+@pytest.mark.parametrize(
+    ("exc", "error"),
+    [(UnifiConnectionError(), "cannot_connect"), (RuntimeError(), "unknown")],
+)
+async def test_fingerprint_fetch_errors(
+    hass: HomeAssistant, matter_entry: MockConfigEntry, exc: Exception, error: str
+) -> None:
+    with patch(f"{FLOW}.async_fetch_fingerprint", AsyncMock(side_effect=exc)):
+        result = await _start(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], USER_INPUT
+        )
+    assert result["errors"] == {"base": error}
+
+
+async def _start_reauth(hass: HomeAssistant, entry: MockConfigEntry) -> dict:  # type: ignore[type-arg]
+    result = await entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+    return result
+
+
+async def test_reauth_same_fingerprint(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    config_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+    fetch_fp: AsyncMock,
+) -> None:
+    config_entry.add_to_hass(hass)
+    result = await _start_reauth(hass, config_entry)
+    with patch(
+        "custom_components.unifi_matter_sync.async_create_unifi_client",
+        return_value=FakeUnifiClient(),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: "ha-matter-sync", CONF_PASSWORD: "new-fake"},
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.data[CONF_PASSWORD] == "new-fake"
+
+
+async def test_reauth_fingerprint_changed_requires_confirmation(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    config_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+) -> None:
+    config_entry.add_to_hass(hass)
+    result = await _start_reauth(hass, config_entry)
+    with patch(
+        f"{FLOW}.async_fetch_fingerprint", AsyncMock(return_value=OTHER_FINGERPRINT)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: "ha-matter-sync", CONF_PASSWORD: FAKE_PASSWORD},
+        )
+    assert result["step_id"] == "reauth_fingerprint"
+    assert result["description_placeholders"]["old_fingerprint"].startswith("AB:")
+    assert result["description_placeholders"]["fingerprint"].startswith("CD:")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"confirm_fingerprint": False}
+    )
+    assert result["errors"] == {"base": "fingerprint_not_confirmed"}
+    assert config_entry.data[CONF_FINGERPRINT] == FAKE_FINGERPRINT
+    with patch(
+        "custom_components.unifi_matter_sync.async_create_unifi_client",
+        return_value=FakeUnifiClient(),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"confirm_fingerprint": True}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.data[CONF_FINGERPRINT] == OTHER_FINGERPRINT
+
+
+async def test_reauth_invalid_auth_and_cannot_connect(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    config_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+) -> None:
+    config_entry.add_to_hass(hass)
+    result = await _start_reauth(hass, config_entry)
+    with patch(
+        f"{FLOW}.async_fetch_fingerprint", AsyncMock(side_effect=UnifiConnectionError())
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_USERNAME: "u", CONF_PASSWORD: "p"}
+        )
+    assert result["errors"] == {"base": "cannot_connect"}
+    flow_unifi.login_exc = UnifiAuthError()
+    with patch(
+        f"{FLOW}.async_fetch_fingerprint", AsyncMock(return_value=FAKE_FINGERPRINT)
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_USERNAME: "u", CONF_PASSWORD: "p"}
+        )
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "invalid_auth"}
+
+
+async def test_reauth_wrong_controller(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    config_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+    fetch_fp: AsyncMock,
+) -> None:
+    config_entry.add_to_hass(hass)
+    flow_unifi.controller_id = "00000000-0000-4000-8000-0000000000ff"
+    result = await _start_reauth(hass, config_entry)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "u", CONF_PASSWORD: "p"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_controller"
+
+
+async def test_options_settings(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
+    assert result["step_id"] == "settings"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            OPT_IGNORED_DEVICES: ["6"],
+            OPT_SLEEPY_MODELS: ["BILRESA"],
+            OPT_ALLOW_UNTESTED_VERSION: True,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options == {
+        OPT_IGNORED_DEVICES: ["6"],
+        OPT_SLEEPY_MODELS: ["BILRESA"],
+        OPT_ALLOW_UNTESTED_VERSION: True,
+    }
+
+
+async def test_options_manual_mapping_then_clear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, fake_unifi: FakeUnifiClient
+) -> None:
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "map_node"}
+    )
+    assert result["step_id"] == "map_node"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"node": "3"}
+    )
+    assert result["step_id"] == "map_client"
+    assert "list" in fake_unifi.calls
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"thread_client": "1000002"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[OPT_MANUAL_MAPPINGS] == {"3": "1000002"}
+
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "map_node"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"node": "3"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"thread_client": "__unmapped__"}
+    )
+    assert setup_integration.options[OPT_MANUAL_MAPPINGS] == {}
+
+
+async def test_options_mapping_unifi_error(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, fake_unifi: FakeUnifiClient
+) -> None:
+    fake_unifi.list_exc = UnifiConnectionError()
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "map_node"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"node": "1"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+
+
+@pytest.mark.parametrize("step", ["settings", "map_node"])
+async def test_options_matter_unavailable(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    fake_matter_client: FakeMatterClient,
+    step: str,
+) -> None:
+    fake_matter_client.get_nodes_exc = RuntimeError("down")
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": step}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "matter_unavailable"
+
+
+async def test_options_no_nodes(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    fake_matter_client.nodes = []
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "map_node"}
+    )
+    assert result["reason"] == "no_nodes"

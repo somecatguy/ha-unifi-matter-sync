@@ -1,0 +1,12 @@
+[
+  {"node_id": 1, "name": "Hall lamp", "vendor": "IKEA of Sweden", "model": "LAMPA G95 806lm", "available": true, "feature_map": 2},
+  {"node_id": 2, "name": "Desk lamp", "vendor": "IKEA of Sweden", "model": "LAMPA G95 806lm", "available": true, "feature_map": 2},
+  {"node_id": 3, "name": "Reading lamp", "vendor": "IKEA of Sweden", "model": "LAMPA G95 806lm", "available": true, "feature_map": 2},
+  {"node_id": 4, "name": "PLUGG smart plug", "vendor": "IKEA of Sweden", "model": "PLUGG smart plug", "available": true, "feature_map": 2},
+  {"node_id": 5, "name": "Porch lamp", "vendor": "IKEA of Sweden", "model": "LAMPA G60 470lm", "available": true, "feature_map": 2},
+  {"node_id": 6, "name": "Globe lamp", "vendor": "IKEA of Sweden", "model": "LAMPA Globe 1521lm", "available": true, "feature_map": 2},
+  {"node_id": 7, "name": "Remote", "vendor": "IKEA of Sweden", "model": "BILRESA remote", "available": true, "feature_map": 2, "battery": true},
+  {"node_id": 8, "name": "Smoke detector", "vendor": "HEIMAN", "model": "Smoke Sensor", "available": false, "feature_map": 2, "battery": true},
+  {"node_id": 9, "name": "Outdoor plug", "vendor": "Example Plug Co", "model": "Outdoor Plug Example", "available": true, "feature_map": 1},
+  {"node_id": 10, "name": "Bridge", "vendor": "Example Bridge Co", "model": "Bridge Example", "available": true, "feature_map": 4, "bridge": true}
+]

@@ -1,0 +1,96 @@
+[
+  {
+    "type": "WIRELESS",
+    "id": "9000001",
+    "name": "Example Laptop",
+    "mac": "02:00:5e:00:00:01",
+    "ip": "192.0.2.50",
+    "status": "online"
+  },
+  {
+    "type": "MATTER_THREAD",
+    "id": "1000001",
+    "display_name": "LAMPA G95 806lm",
+    "model_name": "LAMPA G95 806lm",
+    "status": "online",
+    "first_seen": 1767225600,
+    "last_seen": 1767312000,
+    "ipv6_address": ["fd00:db8::1:1", "fd00:db8::1:2", "fd00:db8::1:3", "fd00:db8::1:4"],
+    "network_name": "ExampleThread",
+    "network_id": "fake-thread-net-01",
+    "channel": 15,
+    "signal": -62,
+    "uplink_id": "02:00:5e:00:10:01",
+    "uplink_name": "Example Border Router",
+    "uplink_tbr_mac": "02:00:5e:00:10:01",
+    "uplink_tbr_name": "Example Border Router",
+    "matter": {
+      "status": "COMMISSIONED",
+      "setup_code": "FAKE-SETUP-CODE",
+      "basic_info": {"vendor_name": "IKEA of Sweden", "product_name": "LAMPA G95 806lm"}
+    }
+  },
+  {
+    "type": "MATTER_THREAD",
+    "id": "1000002",
+    "display_name": "LAMPA G95 806lm",
+    "model_name": "LAMPA G95 806lm",
+    "status": "online",
+    "first_seen": 1767225700,
+    "ipv6_address": ["fd00:db8::2:1", "fd00:db8::2:2", "fd00:db8::2:3", "fd00:db8::2:4"],
+    "network_name": "ExampleThread",
+    "channel": 15,
+    "last_rssi": -70,
+    "uplink_id": "1000003",
+    "uplink_name": "PLUGG smart plug",
+    "uplink_tbr_mac": "02:00:5e:00:10:01",
+    "uplink_tbr_name": "Example Border Router",
+    "matter": {
+      "status": "COMMISSIONED",
+      "basic_info": {"vendor_name": "IKEA of Sweden", "product_name": "LAMPA G95 806lm"}
+    }
+  },
+  {
+    "type": "MATTER_THREAD",
+    "id": "1000003",
+    "name": "PLUGG smart plug",
+    "status": "online",
+    "ipv6_address": ["fd00:db8::3:1"],
+    "uplink_name": "Example Border Router",
+    "uplink_tbr_name": "Example Border Router",
+    "matter": {
+      "status": "COMMISSIONED",
+      "basic_info": {"vendor_name": "IKEA of Sweden", "product_name": "PLUGG smart plug"}
+    }
+  },
+  {
+    "type": "MATTER_THREAD",
+    "thread_client_id": "1000004",
+    "name": "LAMPA G60 470lm",
+    "model": "LAMPA G60 470lm",
+    "vendor": "IKEA",
+    "connection_type": "THREAD",
+    "status": "online",
+    "matter_status": "COMMISSIONED",
+    "ipv6_addresses": ["fd00:db8::4:1", "fd00:db8::4:2"],
+    "thread_network_name": "ExampleThread",
+    "signal_dbm": -58,
+    "parent_name": "Example Border Router",
+    "border_router_name": "Example Border Router"
+  },
+  {
+    "type": "MATTER_THREAD",
+    "id": "1000005",
+    "display_name": "Example Sensor",
+    "model_name": "Example Air Sensor",
+    "status": "online",
+    "matter": {
+      "status": "COMMISSIONED",
+      "basic_info": {"vendor_name": "Example Vendor", "product_name": "Example Air Sensor"}
+    }
+  },
+  {
+    "type": "MATTER_THREAD",
+    "name": "record without id is dropped"
+  }
+]

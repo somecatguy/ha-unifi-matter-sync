@@ -1,0 +1,11 @@
+{
+  "meta": {"rc": "ok"},
+  "data": [
+    {
+      "version": "11.0.104",
+      "anonymous_controller_id": "00000000-0000-4000-8000-000000000001",
+      "name": "Example Console",
+      "hostname": "unifi.example.invalid"
+    }
+  ]
+}

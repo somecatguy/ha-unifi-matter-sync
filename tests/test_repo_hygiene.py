@@ -1,0 +1,161 @@
+"""Repository hygiene: fixture secret scan, JSON/YAML validity, dash scan."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).parents[1]
+FIXTURES = Path(__file__).parent / "fixtures"
+COMPONENT = ROOT / "custom_components" / "unifi_matter_sync"
+SKIP_DIRS = {
+    ".venv",
+    ".git",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    "__pycache__",
+}
+
+MAC = re.compile(r"\b([0-9A-Fa-f]{2})(?::[0-9A-Fa-f]{2}){5}\b")
+IPV4 = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b")
+FORBIDDEN_PATTERNS = {
+    "matter qr payload": re.compile(r"MT:[0-9A-Z.\-]{10,}"),
+    "jwt": re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+"),
+    "11 digit run": re.compile(r"(?<!\d)\d{11}(?!\d)"),
+    "homelab range a": re.compile(r"172\.25\."),
+    "homelab range b": re.compile(r"10\.10\.10\."),
+}
+
+
+def _files(base: Path) -> list[Path]:
+    return [
+        p
+        for p in base.rglob("*")
+        if p.is_file() and not (SKIP_DIRS & set(p.relative_to(ROOT).parts))
+    ]
+
+
+@pytest.mark.parametrize("path", sorted(FIXTURES.rglob("*")), ids=lambda p: p.name)
+def test_fixture_secret_scan(path: Path) -> None:
+    text = path.read_text()
+    for label, pattern in FORBIDDEN_PATTERNS.items():
+        assert not pattern.search(text), f"{label} in {path.name}"
+    for match in MAC.finditer(text):
+        first_octet = int(match.group(1), 16)
+        assert first_octet & 0x02, f"non locally administered MAC in {path.name}"
+    for match in IPV4.finditer(text):
+        octets = [int(x) for x in match.groups()]
+        assert octets[:3] in ([192, 0, 2], [198, 51, 100], [203, 0, 113]), (
+            f"non RFC 5737 IPv4 in {path.name}"
+        )
+
+
+def test_no_em_or_en_dashes_in_repo() -> None:
+    bad = []
+    for path in _files(ROOT):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if chr(0x2014) in text or chr(0x2013) in text:
+            bad.append(str(path.relative_to(ROOT)))
+    assert bad == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        COMPONENT / "manifest.json",
+        COMPONENT / "strings.json",
+        COMPONENT / "translations" / "en.json",
+        ROOT / "hacs.json",
+    ],
+    ids=lambda p: p.name,
+)
+def test_json_valid(path: Path) -> None:
+    json.loads(path.read_text())
+
+
+def test_yaml_valid() -> None:
+    paths = [
+        COMPONENT / "services.yaml",
+        *(ROOT / ".github" / "workflows").glob("*.yml"),
+    ]
+    assert len(paths) >= 4
+    for path in paths:
+        assert yaml.safe_load(path.read_text()) is not None, path
+
+
+def test_strings_match_translations() -> None:
+    assert json.loads((COMPONENT / "strings.json").read_text()) == json.loads(
+        (COMPONENT / "translations" / "en.json").read_text()
+    )
+
+
+def test_manifest_and_hacs() -> None:
+    manifest = json.loads((COMPONENT / "manifest.json").read_text())
+    assert manifest["domain"] == "unifi_matter_sync"
+    assert manifest["dependencies"] == ["matter"]
+    assert manifest["requirements"] == []
+    assert manifest["version"] == "0.1.0"
+    hacs = json.loads((ROOT / "hacs.json").read_text())
+    assert hacs == {
+        "name": "UniFi Matter Sync",
+        "homeassistant": "2026.10.0",
+        "render_readme": True,
+    }
+
+
+def test_services_yaml_matches_strings() -> None:
+    services = yaml.safe_load((COMPONENT / "services.yaml").read_text())
+    strings = json.loads((COMPONENT / "strings.json").read_text())["services"]
+    assert set(services) == set(strings)
+    for name, spec in services.items():
+        assert set(spec["fields"]) == set(strings[name]["fields"])
+
+
+def test_workflows_least_privilege() -> None:
+    for path in (ROOT / ".github" / "workflows").glob("*.yml"):
+        data = yaml.safe_load(path.read_text())
+        assert data["permissions"] == {"contents": "read"}, path
+
+
+def test_single_integration_and_hacs_layout() -> None:
+    integrations = [
+        p
+        for p in (ROOT / "custom_components").iterdir()
+        if p.is_dir() and p.name != "__pycache__"
+    ]
+    assert [p.name for p in integrations] == ["unifi_matter_sync"]
+    for name in ("README.md", "LICENSE", "hacs.json"):
+        assert (ROOT / name).is_file(), name
+    manifest = json.loads((COMPONENT / "manifest.json").read_text())
+    for key in (
+        "domain",
+        "name",
+        "version",
+        "documentation",
+        "issue_tracker",
+        "codeowners",
+        "dependencies",
+        "requirements",
+        "config_flow",
+    ):
+        assert key in manifest, key
+
+
+@pytest.mark.parametrize(
+    ("name", "size"),
+    [("icon.png", 256), ("icon@2x.png", 512), ("logo.png", 256), ("logo@2x.png", 512)],
+)
+def test_brand_images(name: str, size: int) -> None:
+    from PIL import Image
+
+    with Image.open(COMPONENT / "brand" / name) as img:
+        assert img.format == "PNG"
+        assert img.size == (size, size)
