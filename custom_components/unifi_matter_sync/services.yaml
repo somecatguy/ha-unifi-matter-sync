@@ -1,0 +1,40 @@
+sync:
+  fields:
+    dry_run:
+      required: false
+      default: true
+      selector:
+        boolean:
+    confirm:
+      required: false
+      default: false
+      selector:
+        boolean:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: matter
+
+generate_share_code:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: matter
+    confirm:
+      required: true
+      default: false
+      selector:
+        boolean:
+    timeout:
+      required: false
+      default: 180
+      selector:
+        number:
+          min: 120
+          max: 300
+          step: 1
+          unit_of_measurement: s
+          mode: box

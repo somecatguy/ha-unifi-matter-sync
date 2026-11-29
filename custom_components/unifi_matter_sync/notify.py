@@ -1,0 +1,72 @@
+"""Report notification. Contains no share codes, addresses or serials."""
+
+from __future__ import annotations
+
+from homeassistant.components import persistent_notification
+from homeassistant.core import HomeAssistant
+
+from .const import NOTIFICATION_ID
+from .models import MatchResult, MatchState, MatchStrength, SyncReport
+
+TITLE = "UniFi Matter Sync report"
+
+
+def _cell(value: str) -> str:
+    text = " ".join(value.split())
+    return text.replace("|", "/") or "-"
+
+
+def _reason(result: MatchResult) -> str:
+    parts: list[str] = []
+    if result.reason is not None:
+        parts.append(result.reason.value)
+    if result.strength is MatchStrength.MANUAL:
+        # Name and stored matches render identically so reports stay stable
+        # once a name match has been learned.
+        parts.append("via manual mapping")
+    if result.message:
+        parts.append(result.message)
+    return "; ".join(parts)
+
+
+def render_report(report: SyncReport) -> str:
+    """Render a report as Markdown."""
+    lines: list[str] = []
+    if report.blocked_reason:
+        lines.append(f"Report not run: {report.blocked_reason}")
+        return "\n".join(lines)
+    lines.append(
+        f"Missing in UniFi: {report.count(MatchState.MISSING)}, "
+        f"ambiguous: {report.count(MatchState.AMBIGUOUS)}, "
+        f"matched: {report.count(MatchState.MATCHED)}, "
+        f"skipped: {report.count(MatchState.SKIPPED)}."
+    )
+    lines.append("")
+    lines.append("This is a report only. Nothing was changed in UniFi or Matter.")
+    lines.append("")
+    lines.append("| Device | Vendor / Model | State | Reason |")
+    lines.append("|---|---|---|---|")
+    for result in report.results:
+        node = result.node
+        lines.append(
+            f"| {_cell(node.name)} | {_cell(f'{node.vendor} / {node.model}')} "
+            f"| {result.state.value} | {_cell(_reason(result))} |"
+        )
+    if report.only_in_unifi:
+        lines.append("")
+        lines.append("Only in UniFi (no action):")
+        lines.extend(
+            f"- {_cell(c.name)} ({_cell(f'{c.vendor} / {c.model}')})"
+            for c in report.only_in_unifi
+        )
+    for warning in report.warnings:
+        lines.append("")
+        lines.append(f"Note: {warning}")
+    return "\n".join(lines)
+
+
+def async_publish_report(hass: HomeAssistant, report: SyncReport) -> None:
+    """Create or update the single report notification."""
+    persistent_notification.async_create(
+        hass, render_report(report), title=TITLE, notification_id=NOTIFICATION_ID
+    )

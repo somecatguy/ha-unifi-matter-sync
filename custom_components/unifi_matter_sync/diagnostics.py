@@ -1,0 +1,93 @@
+"""Diagnostics with aggressive redaction."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import HomeAssistant
+
+from .const import CONF_FINGERPRINT, OPT_IGNORED_DEVICES, OPT_MANUAL_MAPPINGS
+from .coordinator import UnifiMatterSyncConfigEntry
+
+TO_REDACT = {
+    CONF_HOST,
+    CONF_USERNAME,
+    CONF_PASSWORD,
+    CONF_FINGERPRINT,
+    OPT_MANUAL_MAPPINGS,
+    OPT_IGNORED_DEVICES,
+    "manual_code",
+    "qr_code",
+    "setup_pin_code",
+    "mac",
+    "macs",
+    "ipv6_addresses",
+    "serial",
+    "serial_number",
+    "unique_id",
+    "thread_client_id",
+    "node_id",
+    "ha_device_id",
+    "parent_chain",
+    "border_router",
+    "mappings",
+}
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry
+) -> dict[str, Any]:
+    """Return redacted diagnostics for a config entry."""
+    data = entry.runtime_data
+    report = data.coordinator.data
+    report_dict: dict[str, Any] | None = None
+    if report is not None:
+        report_dict = {
+            "created_at": report.created_at.isoformat(),
+            "controller_version": report.controller_version,
+            "blocked_reason": report.blocked_reason,
+            "results": [
+                {
+                    "node_id": r.node.node_id,
+                    "ha_device_id": r.node.ha_device_id,
+                    "vendor": r.node.vendor,
+                    "model": r.node.model,
+                    "available": r.node.available,
+                    "is_sleepy": r.node.is_sleepy,
+                    "state": r.state.value,
+                    "reason": r.reason.value if r.reason else None,
+                    "strength": r.strength.value if r.strength else None,
+                    "thread_client_id": r.thread_client_id,
+                    "message": r.message,
+                }
+                for r in report.results
+            ],
+            "only_in_unifi": [
+                {
+                    "thread_client_id": c.thread_client_id,
+                    "vendor": c.vendor,
+                    "model": c.model,
+                    "status": c.status,
+                    "matter_status": c.matter_status,
+                    "ipv6_addresses": list(c.ipv6_addresses),
+                    "border_router": c.border_router,
+                    "parent_chain": list(c.parent_chain),
+                }
+                for c in report.only_in_unifi
+            ],
+        }
+    return async_redact_data(
+        {
+            "entry": {
+                "title": "redacted",
+                "data": dict(entry.data),
+                "options": dict(entry.options),
+                "unique_id": entry.unique_id,
+            },
+            "stored_mapping_count": len(data.store.mappings),
+            "report": report_dict,
+        },
+        TO_REDACT,
+    )

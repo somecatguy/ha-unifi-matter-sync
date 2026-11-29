@@ -1,0 +1,198 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to UniFi Network",
+        "description": "Use a dedicated local UniFi account (for example ha-matter-sync with the View Only role). Write mode: {write_mode}. Version 0.1 only reports and never changes anything in UniFi.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password",
+          "site": "Site"
+        },
+        "data_description": {
+          "host": "Address of the UniFi console, for example 192.0.2.1.",
+          "site": "UniFi site name, usually default."
+        }
+      },
+      "fingerprint": {
+        "title": "Confirm the console certificate",
+        "description": "The console at {host} presented a certificate with this SHA-256 fingerprint:\n\n{fingerprint}\n\nOpen the console URL in your browser, view its certificate and compare the SHA-256 fingerprint character by character. Only confirm if they are identical. The fingerprint is pinned and every later connection must match it.",
+        "data": {
+          "confirm_fingerprint": "The fingerprint matches what my browser shows"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate with UniFi",
+        "description": "Enter the credentials for the dedicated UniFi account again.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reauth_fingerprint": {
+        "title": "The console certificate changed",
+        "description": "The certificate of the console at {host} changed.\n\nPinned fingerprint:\n{old_fingerprint}\n\nNew fingerprint:\n{fingerprint}\n\nOnly confirm if you replaced the certificate yourself and the new fingerprint matches what your browser shows for the console URL. If you did not expect this change, do not confirm.",
+        "data": {
+          "confirm_fingerprint": "The new fingerprint matches what my browser shows"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect",
+      "invalid_auth": "Invalid authentication",
+      "unknown": "Unexpected error",
+      "certificate_mismatch": "The certificate changed while connecting. Start again and compare the fingerprint.",
+      "fingerprint_not_confirmed": "You must confirm the fingerprint to continue."
+    },
+    "abort": {
+      "already_configured": "This UniFi console is already configured",
+      "matter_not_loaded": "The Matter integration must be set up and loaded first.",
+      "reauth_successful": "Re-authentication was successful",
+      "wrong_controller": "The credentials belong to a different UniFi console."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "UniFi Matter Sync options",
+        "menu_options": {
+          "settings": "Settings",
+          "map_node": "Map a device manually"
+        }
+      },
+      "settings": {
+        "title": "Settings",
+        "data": {
+          "ignored_devices": "Ignored devices",
+          "sleepy_models": "Sleepy models",
+          "allow_untested_version": "Allow untested UniFi Network version"
+        },
+        "data_description": {
+          "ignored_devices": "These Matter nodes are never reported.",
+          "sleepy_models": "Battery devices matching these vendor or model words are skipped from bulk reports.",
+          "allow_untested_version": "Run the report on a UniFi Network version that has not been tested. Off by default."
+        }
+      },
+      "map_node": {
+        "title": "Pick a Home Assistant device",
+        "data": {
+          "node": "Matter device"
+        }
+      },
+      "map_client": {
+        "title": "Pick the matching UniFi Thread client",
+        "data": {
+          "thread_client": "UniFi Thread client"
+        }
+      }
+    },
+    "abort": {
+      "matter_unavailable": "The Matter integration is not available.",
+      "cannot_connect": "Failed to connect to UniFi.",
+      "not_loaded": "The integration must be loaded to list UniFi clients.",
+      "no_nodes": "No Matter devices found."
+    }
+  },
+  "entity": {
+    "button": {
+      "dry_run": {
+        "name": "Run report (dry run)"
+      }
+    },
+    "sensor": {
+      "missing_in_unifi": {
+        "name": "Missing in UniFi"
+      }
+    }
+  },
+  "services": {
+    "sync": {
+      "name": "Sync report",
+      "description": "Compares Matter Thread devices in Home Assistant with UniFi and reports what is missing. Version 0.1 only reports.",
+      "fields": {
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only report. Must stay true in version 0.1."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Reserved for write mode in a later version."
+        },
+        "device_id": {
+          "name": "Device",
+          "description": "Report on a single Matter device. Sleepy devices are included when targeted."
+        }
+      }
+    },
+    "generate_share_code": {
+      "name": "Generate share code",
+      "description": "Opens a Matter commissioning window on one device and returns the pairing code in the response only.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The Matter device to share."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Must be true to open the commissioning window."
+        },
+        "timeout": {
+          "name": "Timeout",
+          "description": "How long the window stays open, 120 to 300 seconds."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "matter_unavailable": {
+      "message": "The Matter integration or its client is not available."
+    },
+    "write_mode_not_available_in_v0_1": {
+      "message": "Write mode is not available in version 0.1. Use dry_run: true."
+    },
+    "confirm_required": {
+      "message": "Set confirm to true to open a commissioning window."
+    },
+    "device_not_matter": {
+      "message": "The selected device is not a Matter node device."
+    },
+    "commissioning_window_failed": {
+      "message": "Opening the commissioning window failed."
+    },
+    "report_failed": {
+      "message": "The report could not be created. Check the repairs and the log."
+    },
+    "not_loaded": {
+      "message": "UniFi Matter Sync is not loaded."
+    },
+    "certificate_changed": {
+      "message": "The UniFi console certificate does not match the pinned fingerprint."
+    },
+    "invalid_auth": {
+      "message": "UniFi rejected the credentials."
+    },
+    "cannot_connect": {
+      "message": "Could not connect to UniFi."
+    }
+  },
+  "issues": {
+    "matter_unavailable": {
+      "title": "Matter integration not available",
+      "description": "UniFi Matter Sync could not reach the Matter client of the Matter integration. It stays in report-only mode and does nothing until Matter is available again."
+    },
+    "certificate_changed": {
+      "title": "UniFi console certificate changed",
+      "description": "The certificate of the UniFi console no longer matches the pinned fingerprint. No connection is made. Re-authenticate the integration and compare the new fingerprint with your browser before confirming it."
+    },
+    "untested_version": {
+      "title": "Untested UniFi Network version",
+      "description": "UniFi Network {version} has not been tested with this integration (tested: {tested}). Reports are paused until you enable 'allow untested version' in the options."
+    },
+    "write_unsupported": {
+      "title": "Write mode is not available",
+      "description": "A sync with dry_run false was requested. Version 0.1 only reports and never adds, changes or deletes anything in UniFi."
+    }
+  }
+}

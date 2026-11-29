@@ -1,0 +1,90 @@
+"""UniFi Matter Sync: report Matter Thread devices missing in UniFi (v0.1)."""
+
+from __future__ import annotations
+
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.typing import ConfigType
+
+from .const import DOMAIN, ISSUE_CERTIFICATE_CHANGED
+from .coordinator import (
+    UnifiMatterSyncConfigEntry,
+    UnifiMatterSyncCoordinator,
+    UnifiMatterSyncData,
+    async_create_certificate_issue,
+)
+from .services import async_setup_services
+from .store import MappingStore
+from .sync import SyncManager
+from .unifi import async_create_unifi_client
+from .unifi.api import (
+    UnifiAuthError,
+    UnifiCertificateChanged,
+    UnifiError,
+)
+
+PLATFORMS: list[Platform] = [Platform.BUTTON, Platform.SENSOR]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register services once."""
+    async_setup_services(hass)
+    return True
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry
+) -> bool:
+    """Set up from a config entry. Only logs in; no report runs at startup."""
+    client = async_create_unifi_client(hass, entry.data)
+    try:
+        await client.async_login()
+    except UnifiCertificateChanged as err:
+        await client.async_close()
+        async_create_certificate_issue(hass)
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="certificate_changed"
+        ) from err
+    except UnifiAuthError as err:
+        await client.async_close()
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="invalid_auth"
+        ) from err
+    except UnifiError as err:
+        await client.async_close()
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key="cannot_connect"
+        ) from err
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_CERTIFICATE_CHANGED)
+
+    store = MappingStore(hass, entry.entry_id)
+    await store.async_load()
+    sync_manager = SyncManager(hass, client, store, entry.options)
+    coordinator = UnifiMatterSyncCoordinator(hass, entry, sync_manager)
+    entry.runtime_data = UnifiMatterSyncData(
+        client=client, store=store, sync_manager=sync_manager, coordinator=coordinator
+    )
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def _async_options_updated(
+    hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry
+) -> None:
+    """Use new options on the next report without reloading."""
+    entry.runtime_data.sync_manager.update_options(entry.options)
+
+
+async def async_unload_entry(
+    hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry
+) -> bool:
+    """Unload a config entry."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.client.async_close()
+    return unloaded

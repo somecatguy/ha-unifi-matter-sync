@@ -1,0 +1,446 @@
+"""Config flow for UniFi Matter Sync: user, fingerprint confirm, reauth, options."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import logging
+from typing import Any
+
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+import probatio
+
+from . import matter_source
+from .const import (
+    CONF_FINGERPRINT,
+    CONF_SITE,
+    CONF_WRITE_MODE,
+    DEFAULT_PORT,
+    DEFAULT_SITE,
+    DEFAULT_SLEEPY_MODELS,
+    DOMAIN,
+    MATTER_DOMAIN,
+    OPT_ALLOW_UNTESTED_VERSION,
+    OPT_IGNORED_DEVICES,
+    OPT_MANUAL_MAPPINGS,
+    OPT_SLEEPY_MODELS,
+    WRITE_MODE_REPORT_ONLY,
+)
+from .models import HaMatterNode
+from .unifi import async_create_unifi_client
+from .unifi.api import (
+    UnifiAuthError,
+    UnifiCertificateChanged,
+    UnifiConnectionError,
+    UnifiControllerInfo,
+    UnifiError,
+)
+from .unifi.client import (
+    async_fetch_fingerprint,
+    format_fingerprint,
+    normalize_fingerprint,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+CONF_CONFIRM_FINGERPRINT = "confirm_fingerprint"
+CONF_NODE = "node"
+CONF_THREAD_CLIENT = "thread_client"
+UNMAPPED = "__unmapped__"
+
+USER_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_HOST): TextSelector(),
+        probatio.Required(CONF_PORT, default=DEFAULT_PORT): NumberSelector(
+            NumberSelectorConfig(min=1, max=65535, mode=NumberSelectorMode.BOX)
+        ),
+        probatio.Required(CONF_USERNAME): TextSelector(),
+        probatio.Required(CONF_PASSWORD): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
+        probatio.Required(CONF_SITE, default=DEFAULT_SITE): TextSelector(),
+    }
+)
+
+FINGERPRINT_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_CONFIRM_FINGERPRINT, default=False): BooleanSelector()}
+)
+
+
+async def _async_validate(
+    hass: HomeAssistant, data: Mapping[str, Any]
+) -> UnifiControllerInfo:
+    """Log in, read controller info and the Thread client list."""
+    client = async_create_unifi_client(hass, data)
+    try:
+        await client.async_login()
+        info = await client.async_get_controller_info()
+        await client.async_list_thread_clients()
+    finally:
+        await client.async_close()
+    return info
+
+
+def _error_key(err: BaseException) -> str:
+    if isinstance(err, UnifiAuthError):
+        return "invalid_auth"
+    if isinstance(err, UnifiCertificateChanged):
+        return "certificate_mismatch"
+    if isinstance(err, UnifiError):
+        return "cannot_connect"
+    return "unknown"
+
+
+class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle the config flow."""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        """Initialize flow state."""
+        self._pending: dict[str, Any] = {}
+        self._fingerprint: str | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options flow."""
+        return UnifiMatterSyncOptionsFlow()
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the console address and a dedicated local account."""
+        if not self.hass.config_entries.async_loaded_entries(MATTER_DOMAIN):
+            return self.async_abort(reason="matter_not_loaded")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = {**user_input, CONF_PORT: int(user_input[CONF_PORT])}
+            try:
+                fingerprint = await async_fetch_fingerprint(
+                    data[CONF_HOST], data[CONF_PORT]
+                )
+            except UnifiConnectionError:
+                errors["base"] = "cannot_connect"
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Unexpected error: %s", type(err).__name__)
+                errors["base"] = "unknown"
+            else:
+                self._pending = {**data, CONF_WRITE_MODE: WRITE_MODE_REPORT_ONLY}
+                self._fingerprint = fingerprint
+                return await self.async_step_fingerprint()
+        suggested = {k: v for k, v in (user_input or {}).items() if k != CONF_PASSWORD}
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, suggested),
+            errors=errors,
+            description_placeholders={"write_mode": WRITE_MODE_REPORT_ONLY},
+        )
+
+    async def async_step_fingerprint(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the certificate fingerprint for out of band comparison."""
+        assert self._fingerprint is not None
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not user_input.get(CONF_CONFIRM_FINGERPRINT):
+                errors["base"] = "fingerprint_not_confirmed"
+            else:
+                data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
+                try:
+                    info = await _async_validate(self.hass, data)
+                except Exception as err:  # noqa: BLE001
+                    key = _error_key(err)
+                    if key == "unknown":
+                        _LOGGER.debug("Unexpected error: %s", type(err).__name__)
+                    return self.async_show_form(
+                        step_id="user",
+                        data_schema=self.add_suggested_values_to_schema(
+                            USER_SCHEMA,
+                            {
+                                k: v
+                                for k, v in self._pending.items()
+                                if k in (CONF_HOST, CONF_PORT, CONF_USERNAME, CONF_SITE)
+                            },
+                        ),
+                        errors={"base": key},
+                        description_placeholders={"write_mode": WRITE_MODE_REPORT_ONLY},
+                    )
+                await self.async_set_unique_id(info.controller_id)
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(title="UniFi Matter Sync", data=data)
+        return self.async_show_form(
+            step_id="fingerprint",
+            data_schema=FINGERPRINT_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "fingerprint": format_fingerprint(self._fingerprint),
+                "host": str(self._pending.get(CONF_HOST, "")),
+            },
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauth after an auth failure or certificate change."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for credentials again and re-check the certificate."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                fingerprint = await async_fetch_fingerprint(
+                    entry.data[CONF_HOST], int(entry.data[CONF_PORT])
+                )
+            except UnifiConnectionError:
+                errors["base"] = "cannot_connect"
+            else:
+                self._pending = {
+                    **entry.data,
+                    CONF_USERNAME: user_input[CONF_USERNAME],
+                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                }
+                self._fingerprint = fingerprint
+                if normalize_fingerprint(fingerprint) != normalize_fingerprint(
+                    entry.data[CONF_FINGERPRINT]
+                ):
+                    return await self.async_step_reauth_fingerprint()
+                return await self._async_finish_reauth()
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_USERNAME, default=entry.data.get(CONF_USERNAME, "")
+                    ): TextSelector(),
+                    probatio.Required(CONF_PASSWORD): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reauth_fingerprint(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Require an explicit new confirmation after a certificate change."""
+        assert self._fingerprint is not None
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get(CONF_CONFIRM_FINGERPRINT):
+                return await self._async_finish_reauth()
+            errors["base"] = "fingerprint_not_confirmed"
+        return self.async_show_form(
+            step_id="reauth_fingerprint",
+            data_schema=FINGERPRINT_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "old_fingerprint": format_fingerprint(entry.data[CONF_FINGERPRINT]),
+                "fingerprint": format_fingerprint(self._fingerprint),
+                "host": str(entry.data.get(CONF_HOST, "")),
+            },
+        )
+
+    async def _async_finish_reauth(self) -> ConfigFlowResult:
+        assert self._fingerprint is not None
+        entry = self._get_reauth_entry()
+        data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
+        try:
+            info = await _async_validate(self.hass, data)
+        except Exception as err:  # noqa: BLE001
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                data_schema=probatio.Schema(
+                    {
+                        probatio.Required(
+                            CONF_USERNAME, default=data.get(CONF_USERNAME, "")
+                        ): TextSelector(),
+                        probatio.Required(CONF_PASSWORD): TextSelector(
+                            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                        ),
+                    }
+                ),
+                errors={"base": _error_key(err)},
+            )
+        await self.async_set_unique_id(info.controller_id)
+        self._abort_if_unique_id_mismatch(reason="wrong_controller")
+        return self.async_update_reload_and_abort(entry, data=data)
+
+
+def _node_label(node: HaMatterNode) -> str:
+    return f"{node.name} ({node.vendor} {node.model}) node {node.node_id}"
+
+
+class UnifiMatterSyncOptionsFlow(OptionsFlow):
+    """Options: ignored devices, manual mappings, sleepy models, version gate."""
+
+    def __init__(self) -> None:
+        """Initialize."""
+        self._node_key: str | None = None
+
+    async def _async_nodes(self) -> list[HaMatterNode] | None:
+        try:
+            return await matter_source.async_get_nodes(
+                self.hass,
+                self.config_entry.options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS),
+            )
+        except HomeAssistantError:
+            return None
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the options menu."""
+        return self.async_show_menu(
+            step_id="init", menu_options=["settings", "map_node"]
+        )
+
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit ignored devices, sleepy model list and the version gate."""
+        options = self.config_entry.options
+        if user_input is not None:
+            return self.async_create_entry(
+                data={
+                    **options,
+                    OPT_IGNORED_DEVICES: list(user_input.get(OPT_IGNORED_DEVICES, [])),
+                    OPT_SLEEPY_MODELS: list(user_input.get(OPT_SLEEPY_MODELS, [])),
+                    OPT_ALLOW_UNTESTED_VERSION: bool(
+                        user_input.get(OPT_ALLOW_UNTESTED_VERSION, False)
+                    ),
+                }
+            )
+        nodes = await self._async_nodes()
+        if nodes is None:
+            return self.async_abort(reason="matter_unavailable")
+        ignored = list(options.get(OPT_IGNORED_DEVICES, []))
+        sleepy = list(options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS))
+        node_options = [
+            SelectOptionDict(value=n.key, label=_node_label(n)) for n in nodes
+        ]
+        known = {o["value"] for o in node_options}
+        node_options.extend(
+            SelectOptionDict(value=k, label=f"node {k}")
+            for k in ignored
+            if k not in known
+        )
+        schema = probatio.Schema(
+            {
+                probatio.Optional(OPT_IGNORED_DEVICES, default=ignored): SelectSelector(
+                    SelectSelectorConfig(options=node_options, multiple=True)
+                ),
+                probatio.Optional(OPT_SLEEPY_MODELS, default=sleepy): SelectSelector(
+                    SelectSelectorConfig(
+                        options=sorted(set(DEFAULT_SLEEPY_MODELS) | set(sleepy)),
+                        multiple=True,
+                        custom_value=True,
+                    )
+                ),
+                probatio.Optional(
+                    OPT_ALLOW_UNTESTED_VERSION,
+                    default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
+                ): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(step_id="settings", data_schema=schema)
+
+    async def async_step_map_node(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the HA Matter node to map."""
+        if user_input is not None:
+            self._node_key = str(user_input[CONF_NODE])
+            return await self.async_step_map_client()
+        nodes = await self._async_nodes()
+        if nodes is None:
+            return self.async_abort(reason="matter_unavailable")
+        if not nodes:
+            return self.async_abort(reason="no_nodes")
+        schema = probatio.Schema(
+            {
+                probatio.Required(CONF_NODE): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[
+                            SelectOptionDict(value=n.key, label=_node_label(n))
+                            for n in nodes
+                        ],
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="map_node", data_schema=schema)
+
+    async def async_step_map_client(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the UniFi Thread client from a live list."""
+        assert self._node_key is not None
+        options = self.config_entry.options
+        if user_input is not None:
+            mappings = dict(options.get(OPT_MANUAL_MAPPINGS, {}))
+            choice = str(user_input[CONF_THREAD_CLIENT])
+            if choice == UNMAPPED:
+                mappings.pop(self._node_key, None)
+            else:
+                mappings[self._node_key] = choice
+            return self.async_create_entry(
+                data={**options, OPT_MANUAL_MAPPINGS: mappings}
+            )
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+        try:
+            clients = (
+                await self.config_entry.runtime_data.client.async_list_thread_clients()
+            )
+        except UnifiError:
+            return self.async_abort(reason="cannot_connect")
+        current = options.get(OPT_MANUAL_MAPPINGS, {}).get(self._node_key, UNMAPPED)
+        select_options = [SelectOptionDict(value=UNMAPPED, label="(no manual mapping)")]
+        for c in clients:
+            parent = f", parent {c.parent_chain[0]}" if c.parent_chain else ""
+            select_options.append(
+                SelectOptionDict(
+                    value=c.thread_client_id,
+                    label=f"{c.name} ({c.vendor} {c.model}{parent}) #{c.thread_client_id}",
+                )
+            )
+        schema = probatio.Schema(
+            {
+                probatio.Required(CONF_THREAD_CLIENT, default=current): SelectSelector(
+                    SelectSelectorConfig(
+                        options=select_options, mode=SelectSelectorMode.DROPDOWN
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="map_client", data_schema=schema)
