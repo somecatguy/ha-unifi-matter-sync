@@ -30,7 +30,11 @@ from custom_components.unifi_matter_sync.const import (
     WRITE_MODE_API,
 )
 from custom_components.unifi_matter_sync.events import issue_id
-from custom_components.unifi_matter_sync.models import SyncReport
+from custom_components.unifi_matter_sync.models import (
+    ApplyOutcome,
+    DeviceApplyResult,
+    SyncReport,
+)
 from custom_components.unifi_matter_sync.store import MappingStore
 from custom_components.unifi_matter_sync.unifi.api import (
     AddResult,
@@ -570,6 +574,8 @@ async def test_notify_missing_service_is_quiet(
     report = await _report(hass, setup_integration)
     assert report.missing_count == 1
     assert len(events) == 1
+    assert "Notify service not available" in caplog.text
+    assert "Notify call failed" not in caplog.text
     assert not [
         r
         for r in caplog.records
@@ -599,8 +605,13 @@ async def test_notify_failure_is_tolerated(
         for r in caplog.records
         if r.name.startswith("custom_components.unifi_matter_sync")
     )
-    assert "RuntimeError" in ours
+    assert "Notify call failed: RuntimeError" in ours
     assert "192.0.2.55" not in ours
+    assert not [
+        r
+        for r in caplog.records
+        if r.name.startswith("custom_components") and r.levelno >= logging.WARNING
+    ]
 
 
 async def test_malformed_notify_value_is_ignored(
@@ -726,3 +737,22 @@ async def test_repair_failure_does_not_block_the_event(
     assert report.missing_count == 1
     assert len(events) == 1
     assert "repairs failed: RuntimeError" in caplog.text
+
+
+async def test_add_event_error_code_is_sanitized_at_the_tracker(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, events: list[Event]
+) -> None:
+    report = await _report(hass, setup_integration)
+    node = report.results[0].node
+    tracker = setup_integration.runtime_data.sync_manager._tracker
+    assert tracker is not None
+    await tracker.async_add_attempts(
+        report,
+        [
+            DeviceApplyResult(
+                node, ApplyOutcome.FAILED, error_code="bad code 192.0.2.7 fe80::1"
+            )
+        ],
+    )
+    adds = [e for e in events if e.data["reason"] == "add"]
+    assert adds[0].data["error_code"] == "OTHER"
