@@ -72,7 +72,9 @@ async def test_n1_cancel_during_real_post_keeps_device_blocked(
             FakeResponse(200, headers={"x-csrf-token": "csrf-1"}),  # setup login
             FakeResponse(200, sysinfo),  # plan
             FakeResponse(200, clients),
+            FakeResponse(200, history),  # plan: node list (presence evidence)
             FakeResponse(200, clients),  # fresh re-match
+            FakeResponse(200, history),  # fresh re-match: node list
             FakeResponse(200, history),  # in progress pre-check
             FakeResponse(200, history),  # client snapshot
             Hang(),  # the add POST never answers
@@ -120,6 +122,7 @@ async def test_n1_cancel_during_real_post_keeps_device_blocked(
     session.queue(
         FakeResponse(200, sysinfo),
         FakeResponse(200, clients),
+        FakeResponse(200, history),  # plan: node list
         FakeResponse(200, history),  # reconcile: nothing new, stays blocked
     )
     result = await manager.async_apply(None, confirm=True)

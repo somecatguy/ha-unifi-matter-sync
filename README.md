@@ -197,7 +197,7 @@ refused by the client itself.
 | `POST /api/auth/login` | Log in | Report only and write mode |
 | `GET .../stat/sysinfo` | Network version check | Report only and write mode |
 | `GET .../v2/api/site/{site}/clients/active?includeMatterThreadClients=true` | List the Matter Thread devices UniFi already knows | Report only and write mode |
-| `GET .../v2/api/site/{site}/matter/nodes` | Check for an add in progress and follow the add | Write mode only |
+| `GET .../v2/api/site/{site}/matter/nodes` | Presence evidence for every report (optional, see "UniFi nodes without a live client"); in write mode also check for an add in progress and follow the add | Report only (optional) and write mode |
 | `POST .../v2/api/site/{site}/matter/nodes` | Add exactly one device with a pairing code | Write mode only |
 
 The integration never deletes, renames or edits anything in UniFi. It does not
@@ -207,14 +207,15 @@ touch firewall rules, networks, other administrators or any setting.
 
 | Mode | UniFi OS role | Status |
 |---|---|---|
-| Report only (default) | **Network: View Only**, no other application | **Verified** on Network 11.0.104 (UCG Ultra): login, version check and the Matter Thread client list all work. |
+| Report only (default) | **Network: View Only**, no other application | **Verified** on Network 11.0.104 (UCG Ultra): login, version check and the Matter Thread client list all work. Whether View Only may also read the Matter node list (used since 0.3.1) is not verified; without it the report still works. |
 | Write mode | **Network: Site Admin**, no other application | **Verified** on Network 11.0.104 (UCG Ultra): **Add Device** is offered in **Settings > Matter** and the console accepted an add request (tested with a fake pairing code, no device involved). With **View Only** the **Add Device** option is not offered, so View Only is not enough. **Hotspot** was not tested and is not expected to help (it is a guest portal role). **Full Admin** was not needed. |
 
 On the tested console the Network application offers these roles: None, View
 Only, Hotspot, Site Admin and Full Admin. Role names can differ on other
-UniFi OS versions. It is not known whether View Only may read `matter/nodes`;
-that request is only used in write mode, where the account has Site Admin
-anyway. The first add of a real device has not been run yet, so Site Admin is
+UniFi OS versions. It is not known whether View Only may read `matter/nodes`.
+Since 0.3.1 every report reads it as presence evidence; when the role may
+not read it, the report still works and says "UniFi Matter node list not
+available". In write mode the account has Site Admin anyway. The first add of a real device has not been run yet, so Site Admin is
 the lowest role known to work for the request, not a guarantee for every step
 of a real commissioning.
 
@@ -346,12 +347,58 @@ Addresses are evidence only. They are never logged or shown in the
 notification, the service response, diagnostics or a repr; only the counts
 are. Manual mapping in the options stays available as a fallback.
 
+### UniFi nodes without a live client
+
+UniFi keeps a Matter node list (Settings > Matter) besides the list of live
+Thread clients. A device can be listed there as commissioned while it does
+not appear as a live Thread client (for example because it is offline or not
+seen). Before 0.3.1 such a device looked missing, and a write run tried to
+add it a second time, which UniFi rejected (`COMMISSIONING_REJECTED`).
+
+Each report and each write run therefore also reads the UniFi Matter node
+list (a GET request that was already allowed). An **orphan node** is a node
+with status COMMISSIONED whose client id is missing or not in the live
+Thread client list. Nodes with status FAILED, QUEUED or COMMISSIONING are
+not presence, and nodes without a device name are ignored. UniFi names these
+nodes after the Matter model (product) name and knows no vendor, so they are
+compared with the Home Assistant model, never with a name you gave the
+device.
+
+After all other matching, per vendor and model:
+
+- If there are at least as many orphan nodes of that model as Home
+  Assistant devices of that model still unmatched (available, Thread, not
+  ignored), those devices are **present_offline**: never missing, never
+  added, no window opened, also not for a targeted `device_id` (the write
+  run answers `already_present`).
+- If there are fewer orphan nodes than unmatched devices, a device that
+  would have been missing is reported as missing with the note
+  `missing_unconfirmed` ("UniFi already lists N commissioned node(s) of this
+  model without a live Thread client") and is never added: check which
+  device is the missing one.
+- Without orphan nodes nothing changes.
+
+The report and the service response show the counts `present_offline`,
+`orphan_nodes` and `node_list_available`. If the node list cannot be read
+(the role may not read it, a 403, 404 or 405, a connection error or an
+answer this version does not understand), the report works exactly as in
+0.3.0 and shows "UniFi Matter node list not available". This read never
+switches write mode off; a write run still does its own strict check right
+before it opens a window.
+
+To resolve a present_offline device: open the Matter list in the UniFi
+Network UI and check the node of that model. If the device is really gone,
+remove the stale node in UniFi; the next report then shows the device as
+missing and a write run can add it. If it is only offline, bring it back
+online. The integration never removes anything in UniFi itself.
+
 ### States
 
 | State | Meaning |
 |---|---|
 | matched | Found in UniFi (manual mapping, learned mapping, IPv6 address or name match) |
-| missing | Not found in UniFi. With the note `missing_unconfirmed` the absence is not confirmed by address evidence and it is never added automatically |
+| present_offline | UniFi lists a commissioned node of this model without a live Thread client. Never added |
+| missing | Not found in UniFi. With the note `missing_unconfirmed` the absence is not confirmed (by address evidence, or because UniFi lists fewer orphan nodes of this model than there are unmatched devices) and it is never added automatically |
 | ambiguous | Cannot tell which UniFi client it is (for example identical bulbs without IPv6 evidence, or a stored mapping that address evidence contradicts). Map it manually in the options as a fallback |
 | skipped | Not evaluated: unavailable, not_thread, bridge, test_node, ignored, sleepy or pending (added less than 30 minutes ago) |
 
@@ -421,11 +468,13 @@ response_variable: result
   `timeout`, `outcome_unknown`, `failed` with the UniFi `error_code`,
   `window_failed`, `missing_unconfirmed`, `in_progress_elsewhere`,
   `write_unsupported`, `error` or `not_attempted`),
-  `aborted`, `latched_reason` and `guidance`, plus `ipv6_evidence` and
-  `missing_unconfirmed` (counts only). It never contains a code or an
+  `aborted`, `latched_reason` and `guidance`, plus `ipv6_evidence`,
+  `missing_unconfirmed`, `present_offline`, `orphan_nodes` and
+  `node_list_available` (counts only). It never contains a code or an
   address.
-- `missing_unconfirmed` means the device is reported as missing but address
-  evidence does not confirm it (see "Missing but not confirmed" above). No
+- `missing_unconfirmed` means the device is reported as missing but this is
+  not confirmed (see "Missing but not confirmed" and "UniFi nodes without a
+  live client" above). No
   window is opened and nothing is sent. Check the UniFi UI, then map it
   manually or share it by hand.
 - `window_failed` means Home Assistant's Matter server raised while opening

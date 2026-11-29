@@ -172,6 +172,9 @@ class MatterNode:
     error_code: str | None
     created_at: int | None
     finished_at: int | None
+    # The Matter product name UniFi shows for the node (no vendor). Used only
+    # to count commissioned nodes without a live Thread client per model.
+    device_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

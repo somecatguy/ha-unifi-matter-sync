@@ -226,6 +226,7 @@ def parse_matter_node(record: object) -> MatterNode:
         error_code=sanitize_error_code(record.get("error_code")),
         created_at=_as_opt_int(record.get("created_at")),
         finished_at=_as_opt_int(record.get("finished_at")),
+        device_name=_as_opt_str(record.get("device_name")),
     )
 
 

@@ -54,7 +54,12 @@ from .const import (
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
-from .matching import MISSING_UNCONFIRMED_MESSAGE, MatchConfig, match_nodes
+from .matching import (
+    MISSING_UNCONFIRMED_MESSAGE,
+    PRESENT_OFFLINE_MESSAGE,
+    MatchConfig,
+    match_nodes,
+)
 from .models import (
     ApplyOutcome,
     ApplyReport,
@@ -166,6 +171,12 @@ def _guidance(node: HaMatterNode) -> str:
         f"{node.name}: add it by hand. Call unifi_matter_sync.generate_share_code "
         f"with {target} and confirm true, then enter the code in the UniFi "
         "Network UI before the window expires."
+    )
+
+
+def _present_offline(node: HaMatterNode) -> DeviceApplyResult:
+    return DeviceApplyResult(
+        node, ApplyOutcome.ALREADY_PRESENT, message=PRESENT_OFFLINE_MESSAGE
     )
 
 
@@ -285,6 +296,20 @@ class SyncManager:
         }
         await self._store.async_update(learned)
 
+    async def _async_plan_nodes(self) -> list[MatterNode] | None:
+        """Read the UniFi Matter node list for planning, or None.
+
+        Plan time only: any failure (403, 404, 405, an unknown shape or
+        status, a connection error) degrades to today's behaviour. It never
+        raises and never latches write mode; the write path keeps its own
+        strict read. Only the error class is logged.
+        """
+        try:
+            return await self._client.async_list_matter_nodes()
+        except Exception as err:  # noqa: BLE001 - degrade, never raise
+            _LOGGER.debug("Matter node list not available: %s", type(err).__name__)
+            return None
+
     async def _async_build(
         self,
         target_device_id: str | None,
@@ -325,11 +350,15 @@ class SyncManager:
             ir.async_delete_issue(self._hass, DOMAIN, ISSUE_UNTESTED_VERSION)
 
         clients = await self._client.async_list_thread_clients()
+        unifi_nodes = await self._async_plan_nodes()
         nodes = await matter_source.async_get_nodes(
             self._hass, options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS))
         )
         outcome = match_nodes(
-            nodes, clients, self._match_config(target_node_id, target_node_ids)
+            nodes,
+            clients,
+            self._match_config(target_node_id, target_node_ids),
+            unifi_nodes or (),
         )
         await self._async_learn(outcome.results)
 
@@ -347,6 +376,8 @@ class SyncManager:
                 targeted_device_id=target_device_id,
                 warnings=tuple(warnings),
                 ipv6_evidence=outcome.ipv6_evidence,
+                orphan_nodes=outcome.orphan_nodes,
+                node_list_available=unifi_nodes is not None,
             ),
             nodes=tuple(nodes),
             target_node_ids=target_node_ids,
@@ -418,7 +449,7 @@ class SyncManager:
             return DeviceApplyResult(
                 node,
                 ApplyOutcome.MISSING_UNCONFIRMED,
-                message=MISSING_UNCONFIRMED_MESSAGE,
+                message=result.message or MISSING_UNCONFIRMED_MESSAGE,
             )
         if result.strength is MatchStrength.MANUAL:
             return DeviceApplyResult(
@@ -498,6 +529,10 @@ class SyncManager:
             node = result.node
             if targets and node.node_id not in targets:
                 continue
+            if result.state is MatchState.PRESENT_OFFLINE:
+                if targets:
+                    devices.append(_present_offline(node))
+                continue
             if result.state is not MatchState.MISSING:
                 if targets:
                     devices.append(
@@ -553,6 +588,8 @@ class SyncManager:
             only_in_unifi=final.only_in_unifi,
             warnings=final.warnings,
             ipv6_evidence=final.ipv6_evidence,
+            orphan_nodes=final.orphan_nodes,
+            node_list_available=final.node_list_available,
             apply_lines=tuple(_apply_line(d) for d in devices) or ("Nothing to add.",),
         )
         async_publish_report(self._hass, final)
@@ -641,10 +678,14 @@ class SyncManager:
     async def _async_current_result(
         self, node: HaMatterNode, plan: _Plan
     ) -> MatchResult:
-        """Re-match against a fresh UniFi client list with the current store."""
+        """Re-match against fresh UniFi lists with the current store."""
         clients = await self._client.async_list_thread_clients()
+        unifi_nodes = await self._async_plan_nodes()
         outcome = match_nodes(
-            plan.nodes, clients, self._match_config(None, plan.target_node_ids)
+            plan.nodes,
+            clients,
+            self._match_config(None, plan.target_node_ids),
+            unifi_nodes or (),
         )
         await self._async_learn(outcome.results)
         return next(r for r in outcome.results if r.node.node_id == node.node_id)
@@ -691,6 +732,9 @@ class SyncManager:
             if current.state is MatchState.MATCHED:
                 # Matches a fresh UniFi list: no window is opened.
                 return DeviceApplyResult(node, ApplyOutcome.ALREADY_PRESENT)
+            if current.state is MatchState.PRESENT_OFFLINE:
+                # UniFi lists a commissioned node of this model: no window.
+                return _present_offline(node)
             if current.state is not MatchState.MISSING:
                 return DeviceApplyResult(
                     node,

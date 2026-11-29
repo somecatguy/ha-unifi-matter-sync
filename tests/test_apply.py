@@ -134,7 +134,8 @@ async def test_dry_run_in_api_mode_makes_no_write_calls(
     )
     assert response is not None and response["missing"] == 1
     assert "add" not in fake_unifi.calls
-    assert "nodes" not in fake_unifi.calls
+    # v0.3.1: the report reads the node list once (GET, presence evidence).
+    assert fake_unifi.calls == ["login", "info", "list", "nodes"]
     assert fake_matter_client.open_calls == []
 
 
@@ -548,7 +549,14 @@ async def test_already_present_costs_no_window(
     assert _outcomes(response) == [("Globe lamp", "already_present")]
     assert fake_matter_client.open_calls == []
     assert "add" not in fake_unifi.calls
-    assert "nodes" not in fake_unifi.calls
+    # Only presence reads (plan, re-match, final report); the strict
+    # pre-check that comes right before a window is never reached.
+    assert fake_unifi.calls == [
+        "login",
+        *("info", "list", "nodes"),
+        *("list", "nodes"),
+        *("info", "list", "nodes"),
+    ]
     assert api_entry.runtime_data.store.mappings["6"] == "1000200"
 
 

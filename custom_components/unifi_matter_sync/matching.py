@@ -8,7 +8,10 @@ No Home Assistant imports. Order of evaluation, strongest first:
 4. normalized name plus vendor alias plus same model, one to one, never
    against address evidence
 5. availability, only as a tie-breaker inside a vendor+model bucket
-6. vendor+model bucket rule on whatever is left
+6. vendor+model bucket rule on whatever is left, then the orphan node rule:
+   commissioned UniFi nodes without a live Thread client whose device name
+   equals the model make the bucket's nodes PRESENT_OFFLINE (enough of them)
+   or missing_unconfirmed (fewer), never plainly MISSING
 A UniFi client is consumed at most once. A stored mapping that address
 evidence contradicts is demoted to AMBIGUOUS; a manual mapping is kept and
 only noted. A MISSING node in a bucket where IPv6 pairing consumed clients is
@@ -35,7 +38,8 @@ from .models import (
     MatchStrength,
     SkipReason,
 )
-from .unifi.api import UnifiThreadClient
+from .unifi.api import MatterNode, UnifiThreadClient
+from .unifi.endpoints import NODE_STATUS_COMMISSIONED
 
 VENDOR_ALIASES: Mapping[str, str] = {
     "ikea of sweden": "ikea",
@@ -43,6 +47,16 @@ VENDOR_ALIASES: Mapping[str, str] = {
 
 _OFFLINE_STATUSES = frozenset({"offline", "disconnected"})
 
+# Same texts as the present_offline and orphan_surplus exception strings.
+PRESENT_OFFLINE_MESSAGE = (
+    "UniFi lists a commissioned node for this model that has no live Thread "
+    "client; not added"
+)
+ORPHAN_SURPLUS_MESSAGE = (
+    "UniFi already lists {count} commissioned node(s) of this model without "
+    "a live Thread client. Check which device is the missing one; not added "
+    "automatically"
+)
 STORED_CONTRADICTED = "stored mapping contradicts address evidence"
 MANUAL_CONTRADICTED = "manual mapping contradicts address evidence"
 # Same text as the missing_unconfirmed exception string in strings.json.
@@ -172,6 +186,30 @@ class _Evidence:
         return node_id in self.node_addrs and not self.node_clients.get(node_id)
 
 
+def orphan_models(
+    unifi_nodes: Iterable[MatterNode], clients: Iterable[UnifiThreadClient]
+) -> dict[str, int]:
+    """Count commissioned UniFi nodes without a live client, per model name.
+
+    A node is an orphan when it is COMMISSIONED and its client_id is missing
+    or not in the active Thread client list (compared as strings). Nodes
+    without a device name are ignored. FAILED and in progress nodes are not
+    presence.
+    """
+    live = {str(c.thread_client_id) for c in clients}
+    counts: dict[str, int] = defaultdict(int)
+    for unifi_node in unifi_nodes:
+        if unifi_node.status != NODE_STATUS_COMMISSIONED:
+            continue
+        model = normalize(unifi_node.device_name)
+        if not model:
+            continue
+        if unifi_node.client_id is not None and str(unifi_node.client_id) in live:
+            continue
+        counts[model] += 1
+    return dict(counts)
+
+
 @dataclass(frozen=True, slots=True)
 class MatchConfig:
     """Inputs that come from options, storage and the caller."""
@@ -210,10 +248,17 @@ def match_nodes(
     nodes: Iterable[HaMatterNode],
     clients: Iterable[UnifiThreadClient],
     config: MatchConfig,
+    unifi_nodes: Iterable[MatterNode] = (),
 ) -> MatchOutcome:
-    """Classify every HA node as MATCHED, MISSING, AMBIGUOUS or SKIPPED."""
+    """Classify every HA node.
+
+    `unifi_nodes` is the UniFi Matter node list, or empty when it could not
+    be read (then the orphan rule has no effect).
+    """
     all_nodes = sorted(nodes, key=lambda n: n.node_id)
     all_clients = sorted(clients, key=lambda c: c.thread_client_id)
+    orphans_left = orphan_models(unifi_nodes, all_clients)
+    orphan_total = sum(orphans_left.values())
     by_id = {c.thread_client_id: c for c in all_clients}
     consumed: set[str] = set()
     ipv6_paired: set[str] = set()
@@ -377,13 +422,28 @@ def match_nodes(
         if client.thread_client_id not in consumed:
             unifi_buckets[ckey] += 1
 
-    for bkey, group in ha_buckets.items():
+    for bkey, group in sorted(ha_buckets.items()):
         # An unavailable node cannot be commissioned, so it is never reported as
         # missing or ambiguous, even when it is the only node of its model.
         for node in [n for n in group if not n.available]:
             done(MatchResult(node, MatchState.SKIPPED, reason=SkipReason.UNAVAILABLE))
         group = [n for n in group if n.available]
         if not group:
+            continue
+        # Orphan rule: UniFi nodes of this model without a live client. The
+        # model is compared, never the user given name.
+        orphan_count = orphans_left.get(bkey[1], 0)
+        if orphan_count:
+            orphans_left[bkey[1]] = max(0, orphan_count - len(group))
+        if orphan_count >= len(group):
+            for node in group:
+                done(
+                    MatchResult(
+                        node,
+                        MatchState.PRESENT_OFFLINE,
+                        message=PRESENT_OFFLINE_MESSAGE,
+                    )
+                )
             continue
         unifi_count = unifi_buckets.get(bkey, 0)
         ha_count = len(group)
@@ -395,16 +455,28 @@ def match_nodes(
                 confirmed = not ipv6_used or (
                     all_by_evidence and evidence.rules_out_unifi(node.node_id)
                 )
-                done(
-                    MatchResult(node, MatchState.MISSING)
-                    if confirmed
-                    else MatchResult(
-                        node,
-                        MatchState.MISSING,
-                        message=MISSING_UNCONFIRMED_MESSAGE,
-                        unconfirmed=True,
+                if orphan_count:
+                    # Fewer orphans than nodes: some device here is known to
+                    # UniFi, but which one cannot be told.
+                    done(
+                        MatchResult(
+                            node,
+                            MatchState.MISSING,
+                            message=ORPHAN_SURPLUS_MESSAGE.format(count=orphan_count),
+                            unconfirmed=True,
+                        )
                     )
-                )
+                elif confirmed:
+                    done(MatchResult(node, MatchState.MISSING))
+                else:
+                    done(
+                        MatchResult(
+                            node,
+                            MatchState.MISSING,
+                            message=MISSING_UNCONFIRMED_MESSAGE,
+                            unconfirmed=True,
+                        )
+                    )
         elif unifi_count >= ha_count:
             for node in group:
                 done(
@@ -445,5 +517,8 @@ def match_nodes(
         clients_total=len(all_clients),
     )
     return MatchOutcome(
-        results=ordered, only_in_unifi=only_in_unifi, ipv6_evidence=counts
+        results=ordered,
+        only_in_unifi=only_in_unifi,
+        ipv6_evidence=counts,
+        orphan_nodes=orphan_total,
     )

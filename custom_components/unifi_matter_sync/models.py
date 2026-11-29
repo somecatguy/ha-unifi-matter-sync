@@ -56,6 +56,9 @@ class MatchState(StrEnum):
     """Result state for one HA node."""
 
     MATCHED = "matched"
+    # UniFi lists a commissioned node of this model without a live Thread
+    # client: the device is probably known to UniFi. Never added.
+    PRESENT_OFFLINE = "present_offline"
     MISSING = "missing"
     AMBIGUOUS = "ambiguous"
     SKIPPED = "skipped"
@@ -131,6 +134,8 @@ class MatchOutcome:
     results: tuple[MatchResult, ...]
     only_in_unifi: tuple[UnifiThreadClient, ...]
     ipv6_evidence: Ipv6Evidence = field(default_factory=Ipv6Evidence)
+    # Commissioned UniFi nodes without a live Thread client (count only).
+    orphan_nodes: int = 0
 
     def by_state(self, state: MatchState) -> list[MatchResult]:
         """Return results with the given state."""
@@ -150,6 +155,9 @@ class SyncReport:
     warnings: tuple[str, ...] = field(default=())
     apply_lines: tuple[str, ...] = field(default=())
     ipv6_evidence: Ipv6Evidence | None = None
+    orphan_nodes: int = 0
+    # False when the UniFi Matter node list could not be read for this plan.
+    node_list_available: bool = True
 
     def count(self, state: MatchState) -> int:
         """Return how many results have the given state."""

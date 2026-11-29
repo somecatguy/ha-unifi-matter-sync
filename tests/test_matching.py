@@ -70,7 +70,8 @@ def client(
 
 def run(nodes, clients, **cfg):  # type: ignore[no-untyped-def]
     cfg.setdefault("now", NOW)
-    outcome = match_nodes(nodes, clients, MatchConfig(**cfg))
+    unifi_nodes = cfg.pop("unifi_nodes", ())
+    outcome = match_nodes(nodes, clients, MatchConfig(**cfg), unifi_nodes)
     return outcome, {r.node.node_id: r for r in outcome.results}
 
 

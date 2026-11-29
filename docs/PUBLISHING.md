@@ -2,7 +2,10 @@
 
 All versions are published from `main`. Version 0.2.0 added the opt in write
 mode, and 0.2.1 is a documentation only release (UniFi account permissions).
-Version 0.3.0 adds automatic matching by IPv6 address (never stored, derived
+Version 0.3.1 also reads the UniFi Matter node list in every report and
+treats a commissioned node without a live Thread client as presence
+(present_offline), after a live write tried to add a device UniFi already
+listed. Version 0.3.0 adds automatic matching by IPv6 address (never stored, derived
 again each run), the window_failed and missing_unconfirmed outcomes, the
 demotion of stored mappings that address evidence contradicts, and a
 commissioning window fixed at the Matter server default of 300 s, always
@@ -31,6 +34,12 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
       real `created_at` clock against Home Assistant's clock (reconcile by
       time needs them to agree). Until then keep the README wording that
       write mode is tested only against fakes.
+- [ ] For 0.3.1 verify live before publishing: a report shows the device
+      UniFi lists in Settings > Matter without a live client (the plug from
+      the failed write) as present_offline, `orphan_nodes` is above zero and
+      `node_list_available` is true; and whether the Matter node list read
+      works with the View Only role (if not, the report must still work and
+      say "UniFi Matter node list not available").
 - [ ] For 0.3.0 verify live before publishing (live-sensitive, not yet
       verified live):
       - Run a report and read the `ipv6_evidence` counts in the response
@@ -66,8 +75,8 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
       For annotated tags use the peeled `^{}` line. Commit the change.
 - [ ] Confirm `custom_components/unifi_matter_sync/manifest.json` and
       `pyproject.toml` have the version being released (currently
-      `"version": "0.3.0"`); the release tag must match, for example
-      `v0.3.0`.
+      `"version": "0.3.1"`); the release tag must match, for example
+      `v0.3.1`.
 
 ## 1. Create the GitHub repository
 

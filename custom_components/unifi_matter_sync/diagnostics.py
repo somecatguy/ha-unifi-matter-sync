@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import CONF_FINGERPRINT, OPT_IGNORED_DEVICES, OPT_MANUAL_MAPPINGS
 from .coordinator import UnifiMatterSyncConfigEntry
+from .models import MatchState
 
 TO_REDACT = {
     CONF_HOST,
@@ -54,6 +55,11 @@ async def async_get_config_entry_diagnostics(
             "created_at": report.created_at.isoformat(),
             "controller_version": report.controller_version,
             "blocked_reason": report.blocked_reason,
+            "present_offline": sum(
+                1 for r in report.results if r.state is MatchState.PRESENT_OFFLINE
+            ),
+            "orphan_nodes": report.orphan_nodes,
+            "node_list_available": report.node_list_available,
             "ipv6_evidence": report.ipv6_evidence.as_dict()
             if report.ipv6_evidence is not None
             else None,

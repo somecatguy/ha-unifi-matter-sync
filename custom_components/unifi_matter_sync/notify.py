@@ -41,11 +41,19 @@ def render_report(report: SyncReport) -> str:
         f"Missing in UniFi: {report.count(MatchState.MISSING)}, "
         f"ambiguous: {report.count(MatchState.AMBIGUOUS)}, "
         f"matched: {report.count(MatchState.MATCHED)}, "
+        f"present offline: {report.count(MatchState.PRESENT_OFFLINE)}, "
         f"skipped: {report.count(MatchState.SKIPPED)}."
     )
     if report.ipv6_evidence is not None:
         lines.append("")
         lines.append(f"{report.ipv6_evidence.summary()}.")
+    lines.append("")
+    if report.node_list_available:
+        lines.append(
+            f"UniFi nodes without a live Thread client: {report.orphan_nodes}."
+        )
+    else:
+        lines.append("UniFi Matter node list not available.")
     lines.append("")
     if report.apply_lines:
         lines.append("Write run (no codes are shown here):")

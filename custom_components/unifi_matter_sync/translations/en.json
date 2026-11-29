@@ -168,6 +168,15 @@
     "commissioning_window_failed": {
       "message": "Opening the commissioning window failed."
     },
+    "present_offline": {
+      "message": "UniFi lists a commissioned node for this model that has no live Thread client; not added"
+    },
+    "orphan_surplus": {
+      "message": "UniFi already lists {count} commissioned node(s) of this model without a live Thread client. Check which device is the missing one; not added automatically"
+    },
+    "node_list_unavailable": {
+      "message": "UniFi Matter node list not available."
+    },
     "missing_unconfirmed": {
       "message": "Missing in UniFi is not confirmed: other devices of this model were matched by IPv6 address, and this device has no own address evidence that rules UniFi out. It is never added automatically. Check the UniFi UI, then map it manually or share it by hand."
     },
