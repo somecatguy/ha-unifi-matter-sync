@@ -137,5 +137,6 @@ async def async_unload_entry(
     """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        entry.runtime_data.sync_manager.clear_fabric_cache()
         await entry.runtime_data.client.async_close()
     return unloaded

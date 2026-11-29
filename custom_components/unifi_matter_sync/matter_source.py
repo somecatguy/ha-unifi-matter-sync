@@ -12,8 +12,15 @@ Accessed internals (unverified on the target HA version, see README):
 - MatterNode.node_id, .available, .is_bridge_device, .device_info, .node_data.attributes
 - GeneralDiagnostics NetworkInterfaces (0/51/0), parsed tolerantly; anything
   that cannot be parsed is skipped and nothing here ever raises
-- OperationalCredentials Fabrics (0/62/1), parsed just as tolerantly; only
-  the vendor id and a boolean from the label are read, unreadable is unknown
+- MatterClient.get_matter_fabrics(node_id) (the call behind Home Assistant's
+  Manage fabrics dialog): it re-reads OperationalCredentials Fabrics from the
+  device without fabric filtering, but only while the node is available;
+  otherwise it returns the cached, fabric filtered list. Entries are
+  MatterFabricData (vendor_id, vendor_name, fabric_index, fabric_label,
+  fabric_id), parsed tolerantly. A failed or timed out call is unknown.
+- OperationalCredentials Fabrics (0/62/1) from the cached node data, only when
+  get_matter_fabrics does not exist. The cache comes from a fabric filtered
+  subscription, so it normally shows Home Assistant's own fabric only.
 - Device registry identifiers ("matter", "deviceid_<fabric>-<node>-MatterNodeDevice")
 """
 
@@ -22,8 +29,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-from collections.abc import Iterable, Mapping
-from datetime import timedelta
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+import inspect
 import logging
 import re
 from typing import Any, NoReturn
@@ -84,6 +93,18 @@ _LABEL_FIELD_NAMES = ("Label", "label")
 UNIFI_VENDOR_ID = 5587
 _UNIFI_LABEL_WORDS = ("unifi", "ubiquiti")
 _SCALARS = (str, bytes, bytearray, int, float, list, tuple)
+# MatterFabricData from get_matter_fabrics. The fabric id is never read.
+_DATA_VENDOR_NAMES = ("vendor_id", "vendorId", "vendorID", "VendorID")
+_DATA_LABEL_NAMES = ("fabric_label", "fabricLabel", "label", "Label")
+_DATA_VENDOR_NAME_NAMES = ("vendor_name", "vendorName")
+_NO_FIELD_ID = -1
+
+# get_matter_fabrics sends a read to the device: bounded per node, at most a
+# few at a time, and cached in memory for a while (a fabric table rarely
+# changes). A read right before a commissioning window is never cached.
+FABRIC_READ_TIMEOUT = 8.0
+FABRIC_READ_CONCURRENCY = 3
+FABRIC_CACHE_TTL = timedelta(minutes=30)
 
 # A revoke that hangs must not hold the sync lock forever.
 REVOKE_TIMEOUT = 10.0
@@ -316,18 +337,60 @@ def _label_says_unifi(value: Any) -> bool | None:
     return any(word in folded for word in _UNIFI_LABEL_WORDS)
 
 
-def _fabric_is_unifi(entry: Any) -> bool | None:
-    """Return True or False for one fabric entry, None when it is unreadable.
+def _verdict(vendor_raw: Any, texts: Iterable[Any]) -> bool | None:
+    """Return whether one fabric is UniFi's, None when it cannot be told.
 
-    UniFi's fabric is recognised by vendor id; the label is only a fallback
-    when the vendor id is missing or unreadable.
+    UniFi's fabric is recognised by vendor id; the texts (label, vendor name)
+    are only a fallback when the vendor id is missing or unreadable.
     """
-    if entry is None or isinstance(entry, _SCALARS):
-        return None
-    vendor = _vendor_id(_struct_field(entry, _FIELD_VENDOR_ID, _VENDOR_FIELD_NAMES))
+    vendor = _vendor_id(vendor_raw)
     if vendor is not None:
         return vendor == UNIFI_VENDOR_ID
-    return _label_says_unifi(_struct_field(entry, _FIELD_LABEL, _LABEL_FIELD_NAMES))
+    verdicts = [_label_says_unifi(text) for text in texts]
+    if any(verdict is True for verdict in verdicts):
+        return True
+    if any(verdict is False for verdict in verdicts):
+        return False
+    return None
+
+
+def _fabric_is_unifi(entry: Any) -> bool | None:
+    """Return the verdict for one 0/62/1 struct, None when it is unreadable."""
+    if entry is None or isinstance(entry, _SCALARS):
+        return None
+    return _verdict(
+        _struct_field(entry, _FIELD_VENDOR_ID, _VENDOR_FIELD_NAMES),
+        [_struct_field(entry, _FIELD_LABEL, _LABEL_FIELD_NAMES)],
+    )
+
+
+def _fabric_data_is_unifi(entry: Any) -> bool | None:
+    """Return the verdict for one MatterFabricData, None when it is unreadable."""
+    if entry is None or isinstance(entry, _SCALARS):
+        return None
+    return _verdict(
+        _struct_field(entry, _NO_FIELD_ID, _DATA_VENDOR_NAMES),
+        [
+            _struct_field(entry, _NO_FIELD_ID, _DATA_LABEL_NAMES),
+            _struct_field(entry, _NO_FIELD_ID, _DATA_VENDOR_NAME_NAMES),
+        ],
+    )
+
+
+def _table_verdict(
+    value: Any, entry_verdict: Callable[[Any], bool | None]
+) -> tuple[bool | None, int | None]:
+    try:
+        if not isinstance(value, list | tuple):
+            return None, None
+        verdicts = [entry_verdict(entry) for entry in value]
+        if any(verdict is True for verdict in verdicts):
+            return True, len(verdicts)
+        if any(verdict is None for verdict in verdicts):
+            return None, len(verdicts)
+        return False, len(verdicts)
+    except Exception:  # noqa: BLE001 - unknown live encoding, never raise
+        return None, None
 
 
 def parse_fabrics(value: Any) -> tuple[bool | None, int | None]:
@@ -337,17 +400,105 @@ def parse_fabrics(value: Any) -> tuple[bool | None, int | None]:
     the answer is True only when another entry is UniFi's, else None
     (unknown). Never raises and never keeps an identifier, key or label.
     """
+    return _table_verdict(value, _fabric_is_unifi)
+
+
+def parse_fabric_data(value: Any) -> tuple[bool | None, int | None]:
+    """Return (UniFi fabric present, number of fabrics) from get_matter_fabrics.
+
+    Same rules as parse_fabrics, for MatterFabricData objects or dicts. The
+    label or the vendor name count only when the vendor id is missing.
+    """
+    return _table_verdict(value, _fabric_data_is_unifi)
+
+
+def _fabrics_call(client: Any) -> Callable[..., Any] | None:
+    call = getattr(client, "get_matter_fabrics", None)
+    return call if callable(call) else None
+
+
+@dataclass(frozen=True, slots=True)
+class _FabricRead:
+    at: datetime
+    unifi_fabric: bool | None
+    fabric_count: int | None
+
+
+class FabricReader:
+    """Read fabric tables with get_matter_fabrics: bounded, cached, in memory.
+
+    Only nodes the caller asks for are read. An unavailable node is never
+    read (the call would return the filtered cache) and stays unknown. A
+    failed or timed out call is unknown and is not cached. Holds only a
+    boolean and a count per node.
+    """
+
+    def __init__(self) -> None:
+        """Initialize an empty cache."""
+        self._cache: dict[int, _FabricRead] = {}
+
+    def clear(self) -> None:
+        """Forget every cached result."""
+        self._cache.clear()
+
+    async def async_update_nodes(
+        self,
+        hass: HomeAssistant,
+        nodes: Iterable[HaMatterNode],
+        wanted: Callable[[HaMatterNode], bool],
+        *,
+        fresh: bool = False,
+    ) -> list[HaMatterNode]:
+        """Return the nodes with fabric results for the wanted ones.
+
+        Nodes that are not wanted are returned unchanged. When the client has
+        no get_matter_fabrics, every node is returned unchanged (their values
+        came from the cached attribute). fresh=True skips the cache.
+        """
+        node_list = list(nodes)
+        call = _fabrics_call(get_matter_client(hass))
+        if call is None:
+            return node_list
+        now = dt_util.utcnow()
+        semaphore = asyncio.Semaphore(FABRIC_READ_CONCURRENCY)
+
+        async def one(node: HaMatterNode) -> HaMatterNode:
+            if not wanted(node):
+                return node
+            if not node.available:
+                return replace(node, unifi_fabric=None, fabric_count=None)
+            cached = self._cache.get(node.node_id)
+            if not fresh and cached is not None and now - cached.at < FABRIC_CACHE_TTL:
+                return replace(
+                    node,
+                    unifi_fabric=cached.unifi_fabric,
+                    fabric_count=cached.fabric_count,
+                )
+            async with semaphore:
+                read = await _async_read_fabrics(call, node.node_id)
+            if read is None:
+                self._cache.pop(node.node_id, None)
+                return replace(node, unifi_fabric=None, fabric_count=None)
+            self._cache[node.node_id] = _FabricRead(dt_util.utcnow(), *read)
+            return replace(node, unifi_fabric=read[0], fabric_count=read[1])
+
+        return list(await asyncio.gather(*(one(node) for node in node_list)))
+
+
+async def _async_read_fabrics(
+    call: Callable[..., Any], node_id: int
+) -> tuple[bool | None, int | None] | None:
+    """Call get_matter_fabrics once; None when it failed or timed out."""
     try:
-        if not isinstance(value, list | tuple):
-            return None, None
-        verdicts = [_fabric_is_unifi(entry) for entry in value]
-        if any(verdict is True for verdict in verdicts):
-            return True, len(verdicts)
-        if any(verdict is None for verdict in verdicts):
-            return None, len(verdicts)
-        return False, len(verdicts)
-    except Exception:  # noqa: BLE001 - unknown live encoding, never raise
-        return None, None
+        async with asyncio.timeout(FABRIC_READ_TIMEOUT):
+            result = call(node_id)
+            if inspect.isawaitable(result):
+                result = await result
+    except Exception as err:  # noqa: BLE001 - unverified client API, unknown
+        # Only the class name: the message may contain the node id.
+        _LOGGER.debug("Fabric read failed: %s", type(err).__name__)
+        return None
+    return parse_fabric_data(result)
 
 
 def _is_battery_or_icd(attributes: Mapping[str, Any]) -> bool:
@@ -417,12 +568,19 @@ def _info(node: Any, attr: str) -> str:
 async def async_get_nodes(
     hass: HomeAssistant, sleepy_models: Iterable[str] = DEFAULT_SLEEPY_MODELS
 ) -> list[HaMatterNode]:
-    """Return one HaMatterNode per Matter node."""
+    """Return one HaMatterNode per Matter node.
+
+    The fabric fields come from the cached attribute only when the client has
+    no get_matter_fabrics. Otherwise they stay unknown here (the cache is
+    fabric filtered and would wrongly say UniFi's fabric is absent) and
+    FabricReader fills them in.
+    """
     client = get_matter_client(hass)
     try:
         raw_nodes = list(client.get_nodes())
     except Exception:  # noqa: BLE001 - unverified client API, fail closed
         _raise_unavailable(hass)
+    use_attribute = _fabrics_call(client) is None
     sleepy_list = list(sleepy_models)
     devices = _node_devices(hass)
     nodes: list[HaMatterNode] = []
@@ -441,7 +599,9 @@ async def async_get_nodes(
         model = (device.model if device else None) or _info(raw, "productName")
         attributes = _node_attributes(raw)
         thread_confirmed = _thread_confirmed(attributes)
-        unifi_fabric, fabric_count = parse_fabrics(attributes.get(_FABRICS))
+        unifi_fabric, fabric_count = (
+            parse_fabrics(attributes.get(_FABRICS)) if use_attribute else (None, None)
+        )
         nodes.append(
             HaMatterNode(
                 node_id=node_id,

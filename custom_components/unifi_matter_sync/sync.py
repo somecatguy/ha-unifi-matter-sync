@@ -222,7 +222,35 @@ class SyncManager:
         self._options_updater = options_updater
         self._tracker = tracker
         self._lock = asyncio.Lock()
+        # In memory only; dropped with the manager and cleared on unload.
+        self._fabrics = matter_source.FabricReader()
         self._exclusive = False
+
+    def clear_fabric_cache(self) -> None:
+        """Forget every cached fabric table result."""
+        self._fabrics.clear()
+
+    def _fabric_wanted(self, targets: frozenset[int]) -> Callable[[HaMatterNode], bool]:
+        """Return which nodes need a fabric read for a report.
+
+        Only nodes that can end up missing (and so feed the counts) are read.
+        Sleepy and unavailable nodes are read only when explicitly targeted.
+        """
+        ignored = frozenset(self._options.get(OPT_IGNORED_DEVICES, []))
+
+        def wanted(node: HaMatterNode) -> bool:
+            if node.node_id in targets:
+                return True
+            if node.is_sleepy or not node.available:
+                return False
+            return not (
+                node.is_bridge
+                or node.is_test_node
+                or not node.is_thread
+                or node.key in ignored
+            )
+
+        return wanted
 
     def update_options(self, options: Mapping[str, Any]) -> None:
         """Replace the options snapshot used by the next plan."""
@@ -396,6 +424,12 @@ class SyncManager:
         unifi_nodes = await self._async_plan_nodes()
         nodes = await matter_source.async_get_nodes(
             self._hass, options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS))
+        )
+        targets = target_node_ids | (
+            {target_node_id} if target_node_id is not None else set()
+        )
+        nodes = await self._fabrics.async_update_nodes(
+            self._hass, nodes, self._fabric_wanted(frozenset(targets))
         )
         outcome = match_nodes(
             nodes,
@@ -732,11 +766,21 @@ class SyncManager:
     async def _async_current_result(
         self, node: HaMatterNode, plan: _Plan
     ) -> MatchResult:
-        """Re-match against fresh UniFi lists with the current store."""
+        """Re-match against fresh UniFi lists with the current store.
+
+        The node's fabric table is read again without the cache, right before
+        a commissioning window could be opened.
+        """
         clients = await self._client.async_list_thread_clients()
         unifi_nodes = await self._async_plan_nodes()
-        outcome = match_nodes(
+        nodes = await self._fabrics.async_update_nodes(
+            self._hass,
             plan.nodes,
+            lambda candidate: candidate.node_id == node.node_id,
+            fresh=True,
+        )
+        outcome = match_nodes(
+            nodes,
             clients,
             self._match_config(None, plan.target_node_ids),
             unifi_nodes or (),
