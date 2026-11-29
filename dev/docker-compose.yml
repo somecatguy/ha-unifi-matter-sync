@@ -1,0 +1,15 @@
+# Optional local dev Home Assistant. Binds to 127.0.0.1 only.
+# Usage: docker compose -f dev/docker-compose.yml up
+# The Matter integration needs a Matter server; without one the integration
+# stays in report-only mode with a matter_unavailable repair issue.
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.10.4
+    ports:
+      - "127.0.0.1:8123:8123"
+    volumes:
+      - ./config:/config
+      - ../custom_components:/config/custom_components:ro
+    environment:
+      - TZ=UTC
+    restart: "no"

@@ -1,0 +1,30 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hassfest:
+    name: Hassfest
+    runs-on: ubuntu-latest
+    steps:
+      # TODO_PIN_SHA: replace the tag with the full commit SHA of actions/checkout v4
+      - uses: actions/checkout@v4
+      # TODO_PIN_SHA: replace the ref with a full commit SHA of home-assistant/actions
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    steps:
+      # TODO_PIN_SHA: replace the ref with a full commit SHA of hacs/action
+      - uses: hacs/action@main
+        with:
+          category: integration
