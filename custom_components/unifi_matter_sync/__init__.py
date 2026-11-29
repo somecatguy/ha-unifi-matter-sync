@@ -27,6 +27,7 @@ from .coordinator import (
     async_create_certificate_issue,
 )
 from .events import MissingTracker
+from .health import ThreadHealthCoordinator
 from .services import async_setup_services
 from .store import MappingStore
 from .sync import SyncManager
@@ -37,7 +38,7 @@ from .unifi.api import (
     UnifiError,
 )
 
-PLATFORMS: list[Platform] = [Platform.BUTTON, Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -98,18 +99,24 @@ async def async_setup_entry(
         await sync_manager.async_latch(LATCH_STORE_RESET, None)
     coordinator = UnifiMatterSyncCoordinator(hass, entry, sync_manager)
     auto_sync = AutoSync(hass, entry)
+    health = ThreadHealthCoordinator(hass, entry, client, sync_manager)
     entry.runtime_data = UnifiMatterSyncData(
         client=client,
         store=store,
         sync_manager=sync_manager,
         coordinator=coordinator,
         auto_sync=auto_sync,
+        health=health,
     )
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Off by default; when on, the first run is AUTO_SYNC_FIRST_DELAY away.
     auto_sync.async_configure(entry.options)
     entry.async_on_unload(auto_sync.async_cancel)
+    # Read only Thread health polling (on by default): first poll shortly
+    # after setup, then every interval.
+    health.async_start()
+    entry.async_on_unload(health.async_stop)
     return True
 
 
@@ -120,6 +127,8 @@ async def _async_options_updated(
     entry.runtime_data.sync_manager.update_options(entry.options)
     # Reschedules only when the toggle or the interval changed.
     entry.runtime_data.auto_sync.async_configure(entry.options)
+    # Reschedules only when the health toggle or interval changed.
+    entry.runtime_data.health.async_configure(entry.options)
 
 
 async def async_unload_entry(

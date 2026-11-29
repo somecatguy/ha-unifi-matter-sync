@@ -17,6 +17,7 @@ from .const import (
     OPT_MANUAL_MAPPINGS,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
+from .health import ThreadHealthCoordinator
 from .models import MatchState
 
 TO_REDACT = {
@@ -48,6 +49,29 @@ TO_REDACT = {
     "border_router",
     "mappings",
 }
+
+
+def _health_counts(health: ThreadHealthCoordinator) -> dict[str, Any]:
+    """Thread health polling state and counts only: no names, ids or addresses."""
+    data = health.data
+    networks = data.networks if data is not None else None
+    return {
+        "polling": health.enabled,
+        "interval_minutes": int(health.interval.total_seconds() // 60),
+        "last_poll_success": health.last_update_success,
+        "failures_in_a_row": health.failures,
+        "has_data": data is not None,
+        "matched_devices": len(data.devices) if data is not None else 0,
+        "clients_total": data.clients_total if data is not None else 0,
+        "unmatched_clients": data.unmatched_clients if data is not None else 0,
+        "networks": len(networks) if networks is not None else None,
+        "border_routers": sum(len(n.border_routers) for n in networks)
+        if networks is not None
+        else None,
+        "border_routers_online": sum(n.border_routers_online for n in networks)
+        if networks is not None
+        else None,
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -140,6 +164,7 @@ async def async_get_config_entry_diagnostics(
                 "last_counts": dict(data.auto_sync.state.counts),
                 "pause": dict(pause) if (pause := data.store.auto_pause) else None,
             },
+            "thread_health": _health_counts(data.health),
         },
         TO_REDACT,
     )

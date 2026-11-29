@@ -44,6 +44,8 @@ from .const import (
     DEFAULT_SITE,
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
+    HEALTH_INTERVAL_MAX,
+    HEALTH_INTERVAL_MIN,
     ISSUE_AUTO_SYNC_PAUSED,
     ISSUE_WRITE_UNSUPPORTED,
     MATTER_DOMAIN,
@@ -53,6 +55,8 @@ from .const import (
     OPT_AUTO_SYNC_INTERVAL,
     OPT_CLEAR_ADD_RECORDS,
     OPT_CLEAR_PENDING,
+    OPT_HEALTH_INTERVAL,
+    OPT_HEALTH_POLLING,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_NOTIFY_SERVICE,
@@ -63,6 +67,7 @@ from .const import (
     WRITE_MODE_REPORT_ONLY,
     WRITE_MODES,
 )
+from .health import health_settings
 from .models import HaMatterNode
 from .unifi import async_create_unifi_client
 from .unifi.api import (
@@ -85,6 +90,16 @@ CONF_NODE = "node"
 CONF_THREAD_CLIENT = "thread_client"
 UNMAPPED = "__unmapped__"
 NOTIFY_SERVICE_RE = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+
+HEALTH_INTERVAL_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=HEALTH_INTERVAL_MIN,
+        max=HEALTH_INTERVAL_MAX,
+        step=1,
+        mode=NumberSelectorMode.BOX,
+        unit_of_measurement="min",
+    )
+)
 
 WRITE_MODE_SELECTOR = SelectSelector(
     SelectSelectorConfig(
@@ -445,6 +460,9 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 in AUTO_SYNC_INTERVALS
                 else AUTO_SYNC_INTERVAL_DEFAULT,
             }
+            data[OPT_HEALTH_POLLING], data[OPT_HEALTH_INTERVAL] = health_settings(
+                {**options, **user_input}
+            )
             if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE] or not options.get(
                 OPT_ALLOW_UNTESTED_VERSION_WRITE
             ):
@@ -473,6 +491,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         )
         if latched:
             current_mode = WRITE_MODE_REPORT_ONLY
+        health_enabled, health_interval = health_settings(options)
         schema = probatio.Schema(
             {
                 probatio.Required(
@@ -512,6 +531,12 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                     OPT_NOTIFY_SERVICE,
                     default=str(options.get(OPT_NOTIFY_SERVICE, "")),
                 ): TextSelector(),
+                probatio.Optional(
+                    OPT_HEALTH_POLLING, default=health_enabled
+                ): BooleanSelector(),
+                probatio.Optional(
+                    OPT_HEALTH_INTERVAL, default=health_interval
+                ): HEALTH_INTERVAL_SELECTOR,
                 probatio.Optional(OPT_CLEAR_PENDING, default=[]): SelectSelector(
                     SelectSelectorConfig(
                         options=_store_key_options(

@@ -49,6 +49,19 @@ AUTO_SYNC_INTERVAL_DEFAULT: Final = "60"
 # are ready. Never applied to manual runs.
 AUTO_SYNC_FIRST_DELAY: Final = timedelta(minutes=5)
 
+# Thread health polling (read only): the client list plus the Thread networks,
+# one request pair per poll. On by default, every 5 minutes.
+OPT_HEALTH_POLLING: Final = "health_polling"
+OPT_HEALTH_INTERVAL: Final = "health_interval_minutes"
+HEALTH_POLLING_DEFAULT: Final = True
+HEALTH_INTERVAL_DEFAULT: Final = 5
+HEALTH_INTERVAL_MIN: Final = 1
+HEALTH_INTERVAL_MAX: Final = 60
+# Errors back off exponentially up to this multiple of the interval.
+HEALTH_BACKOFF_MAX_FACTOR: Final = 4
+# First poll after setup, so the Matter integration has loaded.
+HEALTH_FIRST_DELAY: Final = timedelta(seconds=60)
+
 DEFAULT_SLEEPY_MODELS: Final[tuple[str, ...]] = ("BILRESA", "HEIMAN Smoke")
 
 # Matching

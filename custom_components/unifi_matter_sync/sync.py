@@ -70,6 +70,7 @@ from .models import (
     ApplyReport,
     DeviceApplyResult,
     HaMatterNode,
+    MatchOutcome,
     MatchResult,
     MatchState,
     MatchStrength,
@@ -90,6 +91,7 @@ from .unifi.api import (
     UnifiError,
     UnifiInvalidSetupCode,
     UnifiSessionExpired,
+    UnifiThreadClient,
     UnifiWriteUnsupported,
 )
 from .unifi.endpoints import (
@@ -220,6 +222,7 @@ class SyncManager:
         self._options_updater = options_updater
         self._tracker = tracker
         self._lock = asyncio.Lock()
+        self._exclusive = False
 
     def update_options(self, options: Mapping[str, Any]) -> None:
         """Replace the options snapshot used by the next plan."""
@@ -235,6 +238,11 @@ class SyncManager:
         """Return True while a report, write run or share holds the lock."""
         return self._lock.locked()
 
+    @property
+    def write_running(self) -> bool:
+        """Return True while a write run or a share holds the lock."""
+        return self._exclusive
+
     @asynccontextmanager
     async def async_exclusive(self) -> AsyncIterator[None]:
         """Hold the lock without waiting; refuse when anything else holds it."""
@@ -243,7 +251,27 @@ class SyncManager:
                 translation_domain=DOMAIN, translation_key="sync_in_progress"
             )
         async with self._lock:
-            yield
+            self._exclusive = True
+            try:
+                yield
+            finally:
+                self._exclusive = False
+
+    async def async_match_for_health(
+        self, clients: Sequence[UnifiThreadClient]
+    ) -> MatchOutcome:
+        """Match HA nodes against a UniFi client list for the health sensors.
+
+        Same matcher and mappings as the report, but read only: nothing is
+        learned or stored, no notification is published and the UniFi Matter
+        node list is not read. Raises HomeAssistantError when Matter is not
+        available.
+        """
+        nodes = await matter_source.async_get_nodes(
+            self._hass,
+            self._options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS)),
+        )
+        return match_nodes(nodes, clients, self._match_config(None, frozenset()))
 
     @property
     def write_mode(self) -> str:

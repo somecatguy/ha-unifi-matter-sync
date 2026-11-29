@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .button import service_device_info
 from .coordinator import UnifiMatterSyncConfigEntry, UnifiMatterSyncCoordinator
 from .events import missing_entries
+from .health_sensor import async_setup_health_sensors
 
 
 async def async_setup_entry(
@@ -31,6 +32,7 @@ async def async_setup_entry(
             LastAutoSyncSensor(entry),
         ]
     )
+    async_setup_health_sensors(hass, entry, async_add_entities)
 
 
 class MissingInUnifiSensor(CoordinatorEntity[UnifiMatterSyncCoordinator], SensorEntity):

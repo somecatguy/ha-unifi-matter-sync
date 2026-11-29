@@ -1,0 +1,297 @@
+"""Thread health: read only polling of UniFi Thread clients and networks.
+
+One poll is one request pair: the active client list and the Thread network
+list, both GET. The client is shared with the report, so the login throttle
+and the 429 circuit breaker apply to polls too. Polls are skipped while a
+write run or a share holds the sync lock, back off exponentially on errors
+(up to four times the interval) and never run faster than the interval.
+
+Matched devices come from the report matcher (manual, stored, IPv6 or name),
+run read only: nothing is learned or stored. The models here never hold an
+address, MAC, extended PAN id or UniFi id.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import logging
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.core import HassJob, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    DOMAIN,
+    HEALTH_BACKOFF_MAX_FACTOR,
+    HEALTH_FIRST_DELAY,
+    HEALTH_INTERVAL_DEFAULT,
+    HEALTH_INTERVAL_MAX,
+    HEALTH_INTERVAL_MIN,
+    HEALTH_POLLING_DEFAULT,
+    OPT_HEALTH_INTERVAL,
+    OPT_HEALTH_POLLING,
+)
+from .models import MatchOutcome, MatchState
+from .unifi.api import (
+    ParentKind,
+    ThreadNetwork,
+    UnifiAuthError,
+    UnifiCertificateChanged,
+    UnifiClientProtocol,
+    UnifiError,
+    UnifiRateLimited,
+    UnifiThreadClient,
+)
+
+if TYPE_CHECKING:
+    from .coordinator import UnifiMatterSyncConfigEntry
+    from .sync import SyncManager
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def health_settings(options: Mapping[str, Any]) -> tuple[bool, int]:
+    """Return (polling on, interval minutes) with the interval clamped."""
+    enabled = bool(options.get(OPT_HEALTH_POLLING, HEALTH_POLLING_DEFAULT))
+    raw = options.get(OPT_HEALTH_INTERVAL, HEALTH_INTERVAL_DEFAULT)
+    try:
+        minutes = int(float(raw))
+    except TypeError, ValueError:
+        minutes = HEALTH_INTERVAL_DEFAULT
+    return enabled, max(HEALTH_INTERVAL_MIN, min(HEALTH_INTERVAL_MAX, minutes))
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceHealth:
+    """Thread health of one matched HA device. No address, MAC or UniFi id.
+
+    `ha_device_id` is the Home Assistant device the entities attach to; it is
+    never put into an entity attribute.
+    """
+
+    ha_device_id: str = field(repr=False)
+    signal_dbm: int | None = None
+    online: bool | None = None
+    last_seen: datetime | None = None
+    parent_name: str | None = None
+    parent_kind: ParentKind | None = None
+    network_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HealthData:
+    """Result of one successful poll."""
+
+    # Keyed by the HA Matter node key (the node id as text).
+    devices: Mapping[str, DeviceHealth] = field(default_factory=dict)
+    # None when the Thread network list could not be read on this poll.
+    networks: tuple[ThreadNetwork, ...] | None = None
+    clients_total: int = 0
+    unmatched_clients: int = 0
+    created_at: datetime | None = field(default=None, compare=False)
+
+    @property
+    def primary_network(self) -> ThreadNetwork | None:
+        """Return the network with the most devices, or None."""
+        if not self.networks:
+            return None
+        return max(self.networks, key=lambda n: n.device_count or 0)
+
+
+def build_health_data(
+    outcome: MatchOutcome,
+    clients: Sequence[UnifiThreadClient],
+    networks: tuple[ThreadNetwork, ...] | None,
+) -> HealthData:
+    """Join matcher output with the client list. Unmatched clients are counted."""
+    by_id = {c.thread_client_id: c for c in clients}
+    devices: dict[str, DeviceHealth] = {}
+    matched_ids: set[str] = set()
+    for result in outcome.results:
+        if result.state is not MatchState.MATCHED or not result.thread_client_id:
+            continue
+        client = by_id.get(result.thread_client_id)
+        if client is None:
+            continue
+        matched_ids.add(client.thread_client_id)
+        if result.node.ha_device_id is None:
+            continue
+        devices[result.node.key] = DeviceHealth(
+            ha_device_id=result.node.ha_device_id,
+            signal_dbm=client.signal_dbm,
+            online=client.online,
+            last_seen=client.last_seen,
+            parent_name=client.parent_name,
+            parent_kind=client.parent_kind,
+            network_name=client.network_name,
+        )
+    return HealthData(
+        devices=devices,
+        networks=networks,
+        clients_total=len(by_id),
+        unmatched_clients=sum(1 for cid in by_id if cid not in matched_ids),
+        created_at=dt_util.utcnow(),
+    )
+
+
+class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
+    """Polls UniFi for Thread health. Read only."""
+
+    config_entry: UnifiMatterSyncConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: UnifiMatterSyncConfigEntry,
+        client: UnifiClientProtocol,
+        sync_manager: SyncManager,
+    ) -> None:
+        """Initialize from the entry options. Nothing is requested yet."""
+        enabled, minutes = health_settings(entry.options)
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN}_thread_health",
+            update_interval=timedelta(minutes=minutes) if enabled else None,
+            always_update=False,
+        )
+        self._client = client
+        self._sync_manager = sync_manager
+        self._enabled = enabled
+        self._interval = timedelta(minutes=minutes)
+        self._failures = 0
+        self._unsub_first: Callable[[], None] | None = None
+
+    @property
+    def enabled(self) -> bool:
+        """Return True when health polling is on."""
+        return self._enabled
+
+    @property
+    def interval(self) -> timedelta:
+        """Return the configured interval (without backoff)."""
+        return self._interval
+
+    @property
+    def failures(self) -> int:
+        """Return the number of failed polls in a row."""
+        return self._failures
+
+    @callback
+    def async_start(self) -> None:
+        """Schedule the first poll shortly after setup, when polling is on."""
+        self._cancel_first()
+        if not self._enabled:
+            return
+        self._unsub_first = async_call_later(
+            self.hass,
+            HEALTH_FIRST_DELAY,
+            HassJob(self._first_poll, "unifi_matter_sync first health poll"),
+        )
+
+    @callback
+    def _first_poll(self, _now: datetime) -> None:
+        self._unsub_first = None
+        self.config_entry.async_create_background_task(
+            self.hass, self.async_refresh(), name=f"{self.name} first poll"
+        )
+
+    @callback
+    def _cancel_first(self) -> None:
+        if self._unsub_first is not None:
+            self._unsub_first()
+            self._unsub_first = None
+
+    @callback
+    def async_stop(self) -> None:
+        """Cancel the first poll timer (unload)."""
+        self._cancel_first()
+
+    @callback
+    def async_configure(self, options: Mapping[str, Any]) -> None:
+        """Apply changed options: reschedule, or stop and clear the data."""
+        enabled, minutes = health_settings(options)
+        interval = timedelta(minutes=minutes)
+        if enabled == self._enabled and interval == self._interval:
+            return
+        self._enabled = enabled
+        self._interval = interval
+        self._failures = 0
+        self._unschedule_refresh()
+        if not enabled:
+            self._cancel_first()
+            self.update_interval = None
+            # Polling is off: entities show unavailable, not stale values.
+            self.data = None
+            self.async_update_listeners()
+            return
+        self.update_interval = interval
+        if self.data is None:
+            self.async_start()
+        else:
+            # Next poll one full interval from now, never sooner.
+            self._schedule_refresh()
+
+    def _backoff(self) -> None:
+        self._failures += 1
+        factor = min(2**self._failures, HEALTH_BACKOFF_MAX_FACTOR)
+        self.update_interval = self._interval * factor
+
+    async def _async_networks(self) -> tuple[ThreadNetwork, ...] | None:
+        """Read the Thread networks, or None.
+
+        Anything but a certificate or throttle error only leaves the network
+        sensors unavailable for this poll. The client list already succeeded on
+        this session, so a 403 here is a missing permission, not bad
+        credentials, and must not start a reauth.
+        """
+        try:
+            return tuple(await self._client.async_list_thread_networks())
+        except UnifiCertificateChanged, UnifiRateLimited:
+            raise
+        except UnifiError as err:
+            _LOGGER.debug("Thread network list not available: %s", type(err).__name__)
+            return None
+
+    async def _async_update_data(self) -> HealthData | None:
+        if not self._enabled:
+            return None
+        if self._sync_manager.write_running:
+            _LOGGER.debug("Thread health poll skipped: a write run is active")
+            return self.data
+        # Late import: coordinator.py imports this module for typing only.
+        from .coordinator import async_create_certificate_issue  # noqa: PLC0415
+
+        try:
+            clients = await self._client.async_list_thread_clients()
+            networks = await self._async_networks()
+            outcome = await self._sync_manager.async_match_for_health(clients)
+        except UnifiCertificateChanged as err:
+            async_create_certificate_issue(self.hass)
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="certificate_changed"
+            ) from err
+        except UnifiAuthError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from err
+        except UnifiError as err:
+            self._backoff()
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from err
+        except HomeAssistantError as err:
+            self._backoff()
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="matter_unavailable"
+            ) from err
+        if self._failures:
+            self._failures = 0
+            self.update_interval = self._interval
+        return build_health_data(outcome, clients, networks)
