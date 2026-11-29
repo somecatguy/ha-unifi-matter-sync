@@ -263,7 +263,7 @@ async def _timeout_without_id(entry: MockConfigEntry, fake: FakeUnifiClient) -> 
     fake.add_outcomes = [
         AddResult(success=False, node_id=None, status=AddStatus.TIMEOUT)
     ]
-    await _manager(entry).async_apply(None, confirm=True, timeout=180)
+    await _manager(entry).async_apply(None, confirm=True)
     return entry.runtime_data.store.pending["6"]
 
 
@@ -276,8 +276,8 @@ def _node(node_id: int, created: int | None) -> MatterNode:
     [
         (-100, True),  # inside the 120 s clock skew tolerance
         (-130, False),  # before it
-        (180 + 30 + 60, True),  # last second of window + grace + slack
-        (180 + 30 + 61, False),  # later: probably added by hand
+        (300 + 30 + 60, True),  # last second of window + grace + slack
+        (300 + 30 + 61, False),  # later: probably added by hand
     ],
 )
 async def test_n3_reconcile_time_bounds(
@@ -323,5 +323,6 @@ async def test_n3_failed_terminal_keeps_window_for_later(
     fake_unifi: FakeUnifiClient,
 ) -> None:
     fake_unifi.add_outcomes = [UnifiCommissioningFailed("COMMISSIONING_REJECTED")]
-    await _manager(api_entry).async_apply(None, confirm=True, timeout=240)
-    assert api_entry.runtime_data.store.pending["6"].window_seconds == 240
+    await _manager(api_entry).async_apply(None, confirm=True)
+    # The window is fixed at the Matter server default of 300 s.
+    assert api_entry.runtime_data.store.pending["6"].window_seconds == 300

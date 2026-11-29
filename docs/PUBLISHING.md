@@ -2,9 +2,11 @@
 
 All versions are published from `main`. Version 0.2.0 added the opt in write
 mode, and 0.2.1 is a documentation only release (UniFi account permissions).
-Version 0.3.0 adds automatic matching by IPv6 address, the window_failed
-outcome and a 300 s default commissioning window opened with the Matter
-server's default arguments.
+Version 0.3.0 adds automatic matching by IPv6 address (never stored, derived
+again each run), the window_failed and missing_unconfirmed outcomes, the
+demotion of stored mappings that address evidence contradicts, and a
+commissioning window fixed at the Matter server default of 300 s, always
+opened with default arguments (the timeout field is removed).
 These are the manual steps to publish. Run them from the repository root. Each
 step is a deliberate decision; none of them is automated.
 
@@ -24,21 +26,31 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
       commissioning window revoke works (log says "revoked" or "revoke
       unsupported"). Also check whether the matter/nodes `client_id` equals
       the active client list id (if not, added devices keep showing as
-      missing), that a 180 s window is accepted, whether the fabric table
+      missing), whether the fabric table
       attributes 0/62/2 and 0/62/3 are present in Home Assistant, and the
       real `created_at` clock against Home Assistant's clock (reconcile by
       time needs them to agree). Until then keep the README wording that
       write mode is tested only against fakes.
-- [ ] For 0.3.0 verify live before publishing: that the Matter nodes in Home
-      Assistant report GeneralDiagnostics NetworkInterfaces (0/51/0) with
-      Thread interface addresses at all, which encoding the addresses arrive
-      in (the parser accepts hex, base64, prefixed, int lists and bytes and
-      skips anything else), that the report shows "IPv6 evidence for N of M
-      Matter nodes" with N greater than 0 and identical devices as matched
-      "via ipv6", and that a write run opens the commissioning window with
-      the default arguments (300 s) without the UnknownError seen with an
-      explicit timeout. Until then keep the README wording that this is a
-      live verified area.
+- [ ] For 0.3.0 verify live before publishing (live-sensitive, not yet
+      verified live):
+      - Run a report and read the `ipv6_evidence` counts in the response
+        (or the "IPv6 evidence for N of M Matter nodes and K of L UniFi
+        clients" line in the notification). N of 0 means Home Assistant has
+        no readable NetworkInterfaces (0/51/0) for the nodes, or the address
+        encoding guess was wrong. K of 0 means UniFi lists no addresses.
+      - If N and K are above zero but no row says "via ipv6", compare one
+        device by hand: its addresses in the Home Assistant Matter device
+        diagnostics against the UniFi client details, to see whether the
+        encoding, the Thread interface type or the exclusions are wrong.
+      - Check that identical devices (the G95 and G60 bulbs) are matched
+        "via ipv6", that no row says "stored mapping contradicts address
+        evidence" unexpectedly, and which rows are `missing_unconfirmed`.
+      - Check that a write run opens the commissioning window with the
+        default arguments (fixed 300 s) without the `UnknownError` seen with
+        an explicit timeout, and what a failure shows (`window_failed`, the
+        class name and any error code in the log).
+      Until then keep the README wording that these areas are live-sensitive
+      and not yet verified live.
 - [ ] Pin every GitHub Action to a full commit SHA. Search for
       `TODO_PIN_SHA` in `.github/workflows/` and replace each `@tag` or
       `@branch` with `@<40 character SHA>  # <tag>`. Look up a SHA with, for

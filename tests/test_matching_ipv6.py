@@ -5,6 +5,11 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import timedelta
 
+from custom_components.unifi_matter_sync.matching import (
+    MANUAL_CONTRADICTED,
+    MISSING_UNCONFIRMED_MESSAGE,
+    STORED_CONTRADICTED,
+)
 from custom_components.unifi_matter_sync.models import (
     Ipv6Evidence,
     MatchState,
@@ -173,16 +178,26 @@ def test_unreadable_node_is_never_matched_by_ipv6() -> None:
     assert res[1].state is MatchState.AMBIGUOUS
 
 
-def test_stored_mapping_wins_over_ipv6() -> None:
+def test_consistent_stored_mapping_is_kept() -> None:
     nodes = [hn(1, 11), hn(2, 12)]
     clients = [tc("1000001", 11), tc("1000002", 12)]
+    _, res = run(nodes, clients, stored_mappings={"1": "1000001"})
+    assert (res[1].strength, res[1].thread_client_id) == (
+        MatchStrength.STORED,
+        "1000001",
+    )
+    assert res[1].message == ""
+    assert res[2].strength is MatchStrength.IPV6
+
+
+def test_stored_mapping_without_evidence_still_wins() -> None:
+    nodes = [hn(1, None), hn(2, None)]
+    clients = [tc("1000001", None), tc("1000002", None)]
     _, res = run(nodes, clients, stored_mappings={"1": "1000002"})
     assert (res[1].strength, res[1].thread_client_id) == (
         MatchStrength.STORED,
         "1000002",
     )
-    # Node 2's only overlap is consumed and 1000001 overlaps resolved node 1.
-    assert res[2].state is MatchState.AMBIGUOUS
 
 
 def test_manual_mapping_wins_over_ipv6() -> None:
@@ -251,3 +266,191 @@ def test_evidence_counts_without_any_addresses() -> None:
     assert outcome.ipv6_evidence.summary() == (
         "IPv6 evidence for 0 of 1 Matter nodes and 0 of 1 UniFi clients"
     )
+
+
+# ------------------------------------------------- review findings V1 to V3
+
+PLUG = "PLUGG synthetic plug"
+
+
+def test_v1_cross_bucket_overlap_is_not_a_pair() -> None:
+    # Reviewer probe: a G95 node shares one address with the plug client.
+    shared = addrs(31)[0]
+    nodes = [
+        # Node 1's only evidence is the address shared with the plug.
+        replace(hn(1, 11), ipv6_addresses=(shared,)),
+        hn(2, 12),
+        hn(3, 13),
+        hn(4, None, "Kitchen plug", model=PLUG),
+    ]
+    clients = [
+        tc("1000001", 11),
+        tc("1000002", 12),
+        replace(tc("1000003", None, PLUG), ipv6_addresses=(shared,)),
+    ]
+    _, res = run(nodes, clients)
+    assert res[1].thread_client_id != "1000003"
+    # The plug client is not consumed, so the plug node is never missing.
+    assert res[4].state is MatchState.AMBIGUOUS
+
+
+def test_v1_client_without_model_is_bucket_compatible() -> None:
+    unknown = replace(tc("1000009", 11), name="Node 1000009", vendor="", model="")
+    _, res = run([hn(1, 11)], [unknown])
+    assert (res[1].strength, res[1].thread_client_id) == (
+        MatchStrength.IPV6,
+        "1000009",
+    )
+
+
+def test_v1_remaining_node_with_own_evidence_is_confirmed_missing() -> None:
+    nodes = [hn(1, 11), hn(2, 12), hn(3, 13)]
+    _, res = run(nodes, [tc("1000001", 11), tc("1000002", 12)])
+    assert res[3].state is MatchState.MISSING
+    assert res[3].unconfirmed is False
+
+
+def test_v1_remaining_node_without_evidence_is_unconfirmed() -> None:
+    nodes = [hn(1, 11), hn(2, 12), hn(3, None)]
+    _, res = run(nodes, [tc("1000001", 11), tc("1000002", 12)])
+    assert res[3].state is MatchState.MISSING
+    assert res[3].unconfirmed is True
+    assert res[3].message == MISSING_UNCONFIRMED_MESSAGE
+
+
+def test_v1_own_evidence_overlapping_a_client_is_unconfirmed() -> None:
+    # Node 3 overlaps a plug client (another bucket): not a rule out.
+    stray = addrs(41)[0]
+    nodes = [hn(1, 11), hn(2, 12), replace(hn(3, 13), ipv6_addresses=(stray,))]
+    clients = [
+        tc("1000001", 11),
+        tc("1000002", 12),
+        replace(tc("1000004", None, PLUG), ipv6_addresses=(stray,)),
+    ]
+    _, res = run(nodes, clients)
+    assert res[3].state is MatchState.MISSING
+    assert res[3].unconfirmed is True
+
+
+def test_v1_bucket_client_without_evidence_makes_it_unconfirmed() -> None:
+    # 1000002 is consumed by a name match, not by evidence.
+    nodes = [hn(1, 11), hn(2, None, "Desk"), hn(3, 13)]
+    clients = [tc("1000001", 11), replace(tc("1000002", None), name="Desk")]
+    _, res = run(nodes, clients)
+    assert res[2].strength is MatchStrength.NAME
+    assert res[3].state is MatchState.MISSING
+    assert res[3].unconfirmed is True
+
+
+def test_v1_bucket_without_ipv6_pairing_is_confirmed_as_before() -> None:
+    _, res = run([hn(1, None), hn(2, 12)], [tc("1000009", None, model="Other")])
+    assert {r.state for r in res.values()} == {MatchState.MISSING}
+    assert not any(r.unconfirmed for r in res.values())
+
+
+def test_v2_overlap_with_a_consumed_client_blocks_the_pair() -> None:
+    # Node 2 overlaps 1000001 (manually mapped to node 1) and 1000002.
+    nodes = [hn(1, None), replace(hn(2, 12), ipv6_addresses=(*addrs(12), addrs(11)[0]))]
+    clients = [tc("1000001", 11), tc("1000002", 12)]
+    _, res = run(nodes, clients, manual_mappings={"1": "1000001"})
+    assert res[1].strength is MatchStrength.MANUAL
+    assert res[2].strength is not MatchStrength.IPV6
+    assert res[2].state is MatchState.AMBIGUOUS
+
+
+def test_v2_overlap_with_a_skipped_node_blocks_the_pair() -> None:
+    nodes = [hn(1, 11), hn(2, 12), replace(hn(9, 11), name="Old", is_bridge=True)]
+    clients = [tc("1000001", 11), tc("1000002", 12)]
+    _, res = run(nodes, clients)
+    assert res[9].reason is SkipReason.BRIDGE
+    assert res[1].strength is not MatchStrength.IPV6
+    assert res[2].strength is MatchStrength.IPV6
+
+
+def test_v2_overlap_with_an_ignored_node_blocks_the_pair() -> None:
+    nodes = [hn(1, 11), replace(hn(9, 11), name="Old")]
+    _, res = run(nodes, [tc("1000001", 11)], ignored=frozenset({"9"}))
+    assert res[1].strength is not MatchStrength.IPV6
+
+
+def test_v3_reviewer_stale_mapping_probe() -> None:
+    # Stored 1 to C2 contradicts evidence 1 to C1 and 3 to C2.
+    nodes = [hn(1, 11, "Hall"), hn(2, None, "Desk"), hn(3, 13, "Spare")]
+    clients = [
+        replace(tc("1000001", 11), name="Spare"),
+        replace(tc("1000002", None), ipv6_addresses=unifi_addrs(13)),
+    ]
+    outcome, res = run(nodes, clients, stored_mappings={"1": "1000002"})
+    assert res[1].state is MatchState.AMBIGUOUS
+    assert res[1].message == STORED_CONTRADICTED
+    assert _reason(res[1]) == STORED_CONTRADICTED
+    assert (res[3].strength, res[3].thread_client_id) == (
+        MatchStrength.IPV6,
+        "1000002",
+    )
+    # 1000001 belongs to node 1 by evidence: nobody takes it by name.
+    assert all(r.thread_client_id != "1000001" for r in outcome.results)
+    assert res[2].state is MatchState.AMBIGUOUS
+    assert not [r for r in outcome.results if r.strength is MatchStrength.NAME]
+
+
+def test_v3_contradiction_from_the_client_side() -> None:
+    # Node 1 has no evidence; its stored client exclusively overlaps node 2.
+    nodes = [hn(1, None), hn(2, 12)]
+    clients = [tc("1000002", 12), tc("1000009", None)]
+    _, res = run(nodes, clients, stored_mappings={"1": "1000002"})
+    assert res[1].state is MatchState.AMBIGUOUS
+    assert res[1].message == STORED_CONTRADICTED
+    assert (res[2].strength, res[2].thread_client_id) == (
+        MatchStrength.IPV6,
+        "1000002",
+    )
+
+
+def test_v3_contradiction_from_the_node_side() -> None:
+    # The stored client has no evidence; node 1 exclusively overlaps 1000001.
+    nodes = [hn(1, 11), hn(2, None)]
+    clients = [tc("1000001", 11), tc("1000009", None)]
+    _, res = run(nodes, clients, stored_mappings={"1": "1000009"})
+    assert res[1].state is MatchState.AMBIGUOUS
+    assert res[1].message == STORED_CONTRADICTED
+
+
+def test_v3_manual_mapping_is_never_demoted() -> None:
+    nodes = [hn(1, 11), hn(2, None)]
+    clients = [tc("1000001", 11), tc("1000009", None)]
+    _, res = run(nodes, clients, manual_mappings={"1": "1000009"})
+    assert (res[1].state, res[1].strength, res[1].thread_client_id) == (
+        MatchState.MATCHED,
+        MatchStrength.MANUAL,
+        "1000009",
+    )
+    assert res[1].message == MANUAL_CONTRADICTED
+    assert _reason(res[1]) == f"via manual mapping; {MANUAL_CONTRADICTED}"
+
+
+def test_v3_name_step_refuses_non_overlapping_evidence() -> None:
+    node_a = hn(1, 11, "Desk")
+    client_b = replace(tc("1000002", 12), name="Desk")
+    _, res = run([node_a], [client_b])
+    assert res[1].strength is not MatchStrength.NAME
+    assert res[1].state is MatchState.AMBIGUOUS
+
+
+def test_v3_name_step_refuses_a_client_that_overlaps_another_node() -> None:
+    nodes = [hn(1, None, "Desk"), replace(hn(2, 12), is_thread=False)]
+    _, res = run(nodes, [replace(tc("1000002", 12), name="Desk")])
+    assert res[1].strength is not MatchStrength.NAME
+
+
+def test_v3_name_step_still_pairs_without_evidence() -> None:
+    _, res = run([hn(1, None, "Desk")], [replace(tc("1000002", None), name="Desk")])
+    assert res[1].strength is MatchStrength.NAME
+
+
+def test_v3_runs_are_stable() -> None:
+    nodes = [hn(1, 11, "Hall"), hn(2, None, "Desk"), hn(3, 13, "Spare")]
+    clients = [tc("1000001", 11), replace(tc("1000002", None), name="Desk")]
+    first, _ = run(nodes, clients, stored_mappings={"1": "1000002"})
+    second, _ = run(nodes, clients, stored_mappings={"1": "1000002"})
+    assert first == second

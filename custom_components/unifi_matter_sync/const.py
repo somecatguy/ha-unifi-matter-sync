@@ -45,15 +45,11 @@ ADD_PENDING_TTL: Final = timedelta(minutes=30)
 MAX_DEVICES_DEFAULT: Final = 1
 MAX_DEVICES_LIMIT: Final = 10
 
-# Commissioning window (seconds)
-# Matter enhanced commissioning windows must stay open at least 180 s.
-SHARE_TIMEOUT_MIN: Final = 180
-SHARE_TIMEOUT_MAX: Final = 300
+# Commissioning window (seconds). Fixed at the Matter server default: the
+# window is always opened with default arguments (no timeout is passed),
+# because an explicit timeout failed live. Live-sensitive, not yet verified
+# live. A shorter window stays unsupported until it is verified live.
 SHARE_TIMEOUT_DEFAULT: Final = 300
-# The window length the Matter server uses when no timeout is passed. A
-# request for exactly this length calls it with default arguments, the way
-# Home Assistant's own share button does (live verified area).
-MATTER_DEFAULT_WINDOW: Final = 300
 
 # Services
 SERVICE_SYNC: Final = "sync"
@@ -61,7 +57,6 @@ SERVICE_GENERATE_SHARE_CODE: Final = "generate_share_code"
 ATTR_DRY_RUN: Final = "dry_run"
 ATTR_CONFIRM: Final = "confirm"
 ATTR_DEVICE_ID: Final = "device_id"
-ATTR_TIMEOUT: Final = "timeout"
 ATTR_MAX_DEVICES: Final = "max_devices"
 
 # Notification

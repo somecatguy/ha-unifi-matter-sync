@@ -281,16 +281,28 @@ offers. Raise the role one step at a time and stop at the first that works:
 Home Assistant and UniFi share no id, so each Home Assistant Matter node is
 matched in this order, strongest first. A UniFi client is used at most once.
 
-1. **Manual mapping** from the options.
-2. **Learned mapping**: a match found by IPv6 or by name in an earlier run is
-   stored and reused.
+1. **Manual mapping** from the options. It is an explicit decision and always
+   wins. When address evidence points elsewhere, the row is still matched
+   and notes "manual mapping contradicts address evidence".
+2. **Learned mapping**: a name match from an earlier run, stored and reused.
+   When address evidence exclusively pairs that client with a different
+   node, or that node with a different client, the learned mapping is not
+   trusted: the row becomes ambiguous with "stored mapping contradicts
+   address evidence".
 3. **IPv6 address overlap**: the node and the UniFi client share at least one
-   stable IPv6 address. The pair must be exclusive: the client overlaps
-   exactly one Home Assistant node and the node exactly one unused UniFi
-   client. Anything else is ignored as evidence, never guessed. These rows
-   show "via ipv6".
+   stable IPv6 address. Overlap is counted over every Home Assistant node
+   (skipped ones included) and every UniFi client (already mapped ones
+   included). A pair needs the node to overlap exactly one client and that
+   client to overlap exactly one node, and the client must have the same
+   vendor and model as the node, or no model at all. Any wider overlap is a
+   conflict and blocks IPv6 pairing for everyone involved; nothing is
+   guessed. These rows show "via ipv6". IPv6 matches are never stored: they
+   are derived again on every run, so a wrong or stale pairing cannot become
+   permanent.
 4. **Name** plus vendor (with aliases) plus model, one to one, with
-   availability only as a tie-breaker.
+   availability only as a tie-breaker. A name pair is refused when address
+   evidence speaks against it: both have addresses that do not overlap, or
+   either one overlaps someone else.
 5. **Count per vendor and model** on whatever is left: no UniFi client left
    means missing, otherwise ambiguous.
 
@@ -298,36 +310,49 @@ What IPv6 matching needs:
 
 - The Matter node reports its own addresses in the GeneralDiagnostics
   NetworkInterfaces attribute (endpoint 0, cluster 0x33, attribute 0) and
-  Home Assistant has it. Only addresses of the Thread interface are used (an
-  interface without a type only when the NetworkCommissioning feature map
-  confirms Thread).
+  Home Assistant has it. Only addresses of interfaces of type Thread are
+  used. An interface without a type counts only when it is the node's only
+  interface and the NetworkCommissioning feature map confirms Thread.
 - UniFi lists IPv6 addresses for the Thread client.
-- Only stable addresses count: the mesh-local ML-EID and the OMR address.
-  Link-local (fe80::/10), multicast, loopback, unspecified, IPv4-mapped and
-  Thread RLOC addresses (interface identifier `0:ff:fe00:xxxx`, which change
-  when the mesh re-parents) are ignored.
+- Every address counts except these: link-local (fe80::/10), multicast,
+  loopback, unspecified, IPv4-mapped, and Thread RLOC and ALOC addresses
+  (interface identifier `0:ff:fe00:xxxx`, which change when the mesh
+  re-parents). So the mesh-local ML-EID, OMR addresses, other ULAs, DUAs and
+  global addresses all count.
 - The parser accepts the address encodings seen in Matter server JSON (hex,
   base64, `hex:` or `b64:` prefixed, a list of byte values, raw bytes) and
   skips anything it cannot read. A node without readable addresses can never
   be matched by IPv6; it falls back to name and count, so it stays ambiguous
   while an unmatched UniFi client of the same model is left.
 
+**Missing but not confirmed.** When IPv6 pairing used up the UniFi clients of
+a model, a node of that model left over is reported as missing only with a
+note, `missing_unconfirmed`, and is never added automatically, unless both of
+these hold: every UniFi client of that model was paired by address evidence,
+and the node has its own addresses that overlap no UniFi client at all. A
+model where no client was paired by IPv6 behaves as before: no client left
+means missing and addable.
+
 Example: three identical bulbs in Home Assistant, two of them in UniFi. If
 both UniFi bulbs share an address with one Home Assistant bulb each, those two
-are matched via ipv6 and the third is reported as missing, so a write run can
-add it.
+are matched via ipv6. If the third bulb reports addresses that UniFi does not
+list, it is missing and a write run can add it. If the third bulb reports no
+readable addresses, it is `missing_unconfirmed` and is left for you to check.
+
+Re-commissioning a device in Home Assistant gives it a new node id, so a new
+key. Any mapping of the old key is orphaned and harmless.
 
 Addresses are evidence only. They are never logged or shown in the
-notification, the service response or diagnostics; only the counts are.
-Manual mapping in the options stays available as a fallback and always wins.
+notification, the service response, diagnostics or a repr; only the counts
+are. Manual mapping in the options stays available as a fallback.
 
 ### States
 
 | State | Meaning |
 |---|---|
 | matched | Found in UniFi (manual mapping, learned mapping, IPv6 address or name match) |
-| missing | Not found in UniFi |
-| ambiguous | Cannot tell which UniFi client it is (for example identical bulbs without IPv6 evidence). Map it manually in the options as a fallback |
+| missing | Not found in UniFi. With the note `missing_unconfirmed` the absence is not confirmed by address evidence and it is never added automatically |
+| ambiguous | Cannot tell which UniFi client it is (for example identical bulbs without IPv6 evidence, or a stored mapping that address evidence contradicts). Map it manually in the options as a fallback |
 | skipped | Not evaluated: unavailable, not_thread, bridge, test_node, ignored, sleepy or pending (added less than 30 minutes ago) |
 
 Clients that only exist in UniFi are listed as "Only in UniFi (no action)".
@@ -375,7 +400,6 @@ data:
   dry_run: false
   confirm: true
   max_devices: 1
-  timeout: 300
 response_variable: result
 ```
 
@@ -383,21 +407,27 @@ response_variable: result
   is refused with a translated error and nothing is sent.
 - `device_id` limits the run to that device (this is also the only way a
   sleepy device is added).
-- `timeout` is the commissioning window length, clamped to 180..300 seconds,
-  default 300. At 300 the window is opened with the Matter server's default
-  arguments, exactly like Home Assistant's own "Share device" button; only a
-  shorter window passes a timeout (180 is the Matter minimum for an enhanced
-  window). This is a live verified area: an explicit timeout failed with
-  `UnknownError` on a real device while the share button worked.
-  The integration polls UniFi every 5 seconds for the window length plus 30
-  seconds.
+- There is no `timeout` field. The commissioning window is fixed at the
+  Matter server default of 300 seconds: the window is always opened with the
+  Matter server's default arguments, which are believed, but not verified,
+  to be the same call Home Assistant's own "Share device" button makes. An
+  explicit timeout failed with `UnknownError` on a real device, so no
+  timeout is passed until a shorter window is verified live. This is
+  live-sensitive and not yet verified live. The integration polls UniFi
+  every 5 seconds for the window length plus 30 seconds.
 - The response holds the report plus `results` (one entry per device:
   `added`, `already_present`, `already_added`, `mapped_client_absent`,
   `thread_not_confirmed`, `fabrics_full`, `not_missing`, `pending_retry`,
   `timeout`, `outcome_unknown`, `failed` with the UniFi `error_code`,
-  `window_failed`, `in_progress_elsewhere`, `write_unsupported`, `error` or `not_attempted`),
-  `aborted`, `latched_reason` and `guidance`, plus `ipv6_evidence` (counts
-  only). It never contains a code or an address.
+  `window_failed`, `missing_unconfirmed`, `in_progress_elsewhere`,
+  `write_unsupported`, `error` or `not_attempted`),
+  `aborted`, `latched_reason` and `guidance`, plus `ipv6_evidence` and
+  `missing_unconfirmed` (counts only). It never contains a code or an
+  address.
+- `missing_unconfirmed` means the device is reported as missing but address
+  evidence does not confirm it (see "Missing but not confirmed" above). No
+  window is opened and nothing is sent. Check the UniFi UI, then map it
+  manually or share it by hand.
 - `window_failed` means Home Assistant's Matter server raised while opening
   the commissioning window. The message is "Home Assistant's Matter server
   could not open a commissioning window (ExceptionClassName). Nothing was
@@ -418,13 +448,12 @@ action: unifi_matter_sync.generate_share_code
 data:
   device_id: 0123456789abcdef0123456789abcdef
   confirm: true
-  timeout: 300
 response_variable: share
 ```
 
 - `confirm: true` is required.
-- `timeout` is clamped to 180..300 seconds (default 300, opened with the
-  Matter server's default arguments like Home Assistant's share button).
+- The window is fixed at the Matter server default of 300 seconds (no
+  `timeout` field, see above). The response still reports `timeout: 300`.
 - The code is returned **only** in the service response. It is never put in a
   notification or a log by this integration. If you call it from an
   automation or script with `response_variable`, the response (with the code)
@@ -464,19 +493,19 @@ the UniFi `error_code` is shown.
   This exists in the Home Assistant 2026.10.4 source used by the test harness,
   but has not been verified against a live 2026.11.x install. If it is
   missing, the integration fails closed with a repair issue.
-- **Commissioning window API** (live verified area) is
-  `MatterClient.open_commissioning_window(node_id)` for the default 300 s
-  window, the call Home Assistant's own share button makes, and
-  `open_commissioning_window(node_id, timeout=...)` for a shorter one. It is
-  assumed to return an object with `setup_manual_code`, `setup_qr_code` and
-  `setup_pin_code`. The first live write attempt failed with `UnknownError`
-  when a timeout was passed; the default argument call has not been verified
-  live yet. There are no retries and no other parameters are set.
+- **Commissioning window API** (live-sensitive, not yet verified live) is
+  always `MatterClient.open_commissioning_window(node_id)` with default
+  arguments, believed but not verified to be equivalent to Home Assistant's
+  own share button. It is assumed to return an object with
+  `setup_manual_code`, `setup_qr_code` and `setup_pin_code`. The first live
+  write attempt failed with `UnknownError` when a timeout was passed; the
+  default argument call has not been verified live yet. There are no
+  retries and no other parameters are set.
 - **IPv6 matching** is verified only against fakes. Whether Home Assistant's
   Matter nodes carry NetworkInterfaces (0/51/0) with Thread addresses, and in
   which encoding, has not been checked on a live install. If they do not,
   the report shows "IPv6 evidence for 0 of M Matter nodes" and matching
-  works exactly as in 0.2.
+  works as in 0.2.
 - **Revoking a window** has no direct client method. The integration tries a
   `revoke_commissioning` method, then an AdministratorCommissioning
   RevokeCommissioning command through `send_device_command` when the CHIP

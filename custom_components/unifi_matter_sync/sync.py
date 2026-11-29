@@ -51,11 +51,10 @@ from .const import (
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
     SHARE_TIMEOUT_DEFAULT,
-    SHARE_TIMEOUT_MAX,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
-from .matching import MatchConfig, match_nodes
+from .matching import MISSING_UNCONFIRMED_MESSAGE, MatchConfig, match_nodes
 from .models import (
     ApplyOutcome,
     ApplyReport,
@@ -96,8 +95,9 @@ _LOGGER = logging.getLogger(__name__)
 _CONTINUE = frozenset(
     {ApplyOutcome.ADDED, ApplyOutcome.ALREADY_PRESENT, ApplyOutcome.NOT_MISSING}
 )
-# Learned like name matches: both are persisted as stored mappings.
-_LEARNED = frozenset({MatchStrength.NAME, MatchStrength.IPV6})
+# Only name matches are persisted. IPv6 matches are derived again every run,
+# so a wrong or stale pairing never becomes a permanent mapping.
+_LEARNED = frozenset({MatchStrength.NAME})
 _WINDOW_FAILED_MESSAGE = (
     "Home Assistant's Matter server could not open a commissioning window "
     "({error_class}). Nothing was sent to UniFi."
@@ -126,7 +126,7 @@ def _time_candidates(
     None (stay blocked) when any unclaimed node has no plausible millisecond
     created_at, because then it cannot be ruled in or out.
     """
-    window = timedelta(seconds=attempt.window_seconds or SHARE_TIMEOUT_MAX)
+    window = timedelta(seconds=attempt.window_seconds or SHARE_TIMEOUT_DEFAULT)
     low = (attempt.since - RECONCILE_SKEW_BEFORE).timestamp() * 1000
     high = (
         attempt.since + window + ADD_GRACE + RECONCILE_SLACK_AFTER
@@ -359,7 +359,6 @@ class SyncManager:
         device_ids: Sequence[str] | None = None,
         max_devices: int = MAX_DEVICES_DEFAULT,
         confirm: bool = False,
-        timeout: int | None = SHARE_TIMEOUT_DEFAULT,
     ) -> ApplyReport:
         """Add MISSING Matter Thread devices to UniFi, one at a time."""
         if confirm is not True:
@@ -371,7 +370,7 @@ class SyncManager:
             return await self._async_apply_locked(
                 list(device_ids or ()),
                 max(1, min(MAX_DEVICES_LIMIT, int(max_devices))),
-                matter_source.clamp_timeout(timeout),
+                SHARE_TIMEOUT_DEFAULT,
             )
 
     def _untested_write_block(self, version: str | None) -> str | None:
@@ -415,6 +414,12 @@ class SyncManager:
     ) -> DeviceApplyResult | None:
         """Return why a MISSING node must not be added, or None."""
         node = result.node
+        if result.unconfirmed:
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.MISSING_UNCONFIRMED,
+                message=MISSING_UNCONFIRMED_MESSAGE,
+            )
         if result.strength is MatchStrength.MANUAL:
             return DeviceApplyResult(
                 node,
@@ -719,7 +724,7 @@ class SyncManager:
         opened = False
         try:
             code = await matter_source.async_open_commissioning_window(
-                self._hass, node.node_id, timeout
+                self._hass, node.node_id
             )
             opened = True
             result = await self._client.async_add_matter_device(

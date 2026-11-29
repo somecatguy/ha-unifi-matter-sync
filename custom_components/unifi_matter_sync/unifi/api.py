@@ -152,7 +152,7 @@ class UnifiThreadClient:
     matter_status: str | None
     status: str | None
     first_seen: int | None
-    ipv6_addresses: tuple[str, ...] = ()
+    ipv6_addresses: tuple[str, ...] = field(default=(), repr=False)
     border_router: str | None = None
     parent_chain: tuple[str, ...] = ()
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)

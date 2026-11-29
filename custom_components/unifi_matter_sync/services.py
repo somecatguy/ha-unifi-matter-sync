@@ -17,7 +17,6 @@ from .const import (
     ATTR_DEVICE_ID,
     ATTR_DRY_RUN,
     ATTR_MAX_DEVICES,
-    ATTR_TIMEOUT,
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
     MAX_DEVICES_DEFAULT,
@@ -26,8 +25,6 @@ from .const import (
     SERVICE_GENERATE_SHARE_CODE,
     SERVICE_SYNC,
     SHARE_TIMEOUT_DEFAULT,
-    SHARE_TIMEOUT_MAX,
-    SHARE_TIMEOUT_MIN,
 )
 from .coordinator import UnifiMatterSyncConfigEntry, async_create_certificate_issue
 from .models import ApplyReport, MatchState, SyncReport
@@ -47,10 +44,6 @@ SYNC_SCHEMA = probatio.Schema(
             probatio.Coerce(int),
             probatio.Range(min=1, max=MAX_DEVICES_LIMIT),
         ),
-        probatio.Optional(ATTR_TIMEOUT, default=SHARE_TIMEOUT_DEFAULT): probatio.All(
-            probatio.Coerce(int),
-            probatio.Clamp(min=SHARE_TIMEOUT_MIN, max=SHARE_TIMEOUT_MAX),
-        ),
     }
 )
 
@@ -58,10 +51,6 @@ SHARE_SCHEMA = probatio.Schema(
     {
         probatio.Required(ATTR_DEVICE_ID): cv.string,
         probatio.Required(ATTR_CONFIRM): cv.boolean,
-        probatio.Optional(ATTR_TIMEOUT, default=SHARE_TIMEOUT_DEFAULT): probatio.All(
-            probatio.Coerce(int),
-            probatio.Clamp(min=SHARE_TIMEOUT_MIN, max=SHARE_TIMEOUT_MAX),
-        ),
     }
 )
 
@@ -88,6 +77,7 @@ def summarize_report(report: SyncReport) -> dict[str, Any]:
         "controller_version": report.controller_version,
         "blocked_reason": report.blocked_reason,
         "missing": report.count(MatchState.MISSING),
+        "missing_unconfirmed": sum(1 for r in report.results if r.unconfirmed),
         "ambiguous": report.count(MatchState.AMBIGUOUS),
         "matched": report.count(MatchState.MATCHED),
         "skipped": report.count(MatchState.SKIPPED),
@@ -104,6 +94,7 @@ def summarize_report(report: SyncReport) -> dict[str, Any]:
                 "reason": r.reason.value if r.reason else None,
                 "strength": r.strength.value if r.strength else None,
                 "message": r.message,
+                "unconfirmed": r.unconfirmed,
             }
             for r in report.results
         ],
@@ -164,7 +155,6 @@ async def _async_sync(call: ServiceCall) -> dict[str, Any] | None:
                 [device_id] if device_id else None,
                 max_devices=call.data[ATTR_MAX_DEVICES],
                 confirm=True,
-                timeout=call.data[ATTR_TIMEOUT],
             )
         except UnifiCertificateChanged as err:
             _raise_reauth(hass, entry, "certificate_changed", err)
@@ -213,7 +203,6 @@ async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
             translation_domain=DOMAIN, translation_key="confirm_required"
         )
     node_id = matter_source.node_id_for_device(hass, call.data[ATTR_DEVICE_ID])
-    timeout = matter_source.clamp_timeout(call.data[ATTR_TIMEOUT])
     nodes = await matter_source.async_get_nodes(hass, _sleepy_models(hass))
     node = next((n for n in nodes if n.node_id == node_id), None)
     if node is None:
@@ -233,15 +222,13 @@ async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
     async with guard:
         opened = False
         try:
-            code = await matter_source.async_open_commissioning_window(
-                hass, node_id, timeout
-            )
+            code = await matter_source.async_open_commissioning_window(hass, node_id)
             opened = True
             return {
                 "manual_code": code.manual_code,
                 "qr_code": code.qr_code,
                 "expires_at": code.expires_at.isoformat(),
-                "timeout": timeout,
+                "timeout": SHARE_TIMEOUT_DEFAULT,
                 "warnings": warnings,
             }
         except BaseException as err:

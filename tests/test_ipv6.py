@@ -224,3 +224,13 @@ def test_bool_and_foreign_keys_are_not_field_ids() -> None:
     value = [{True: [packed(OMR)], None: [packed(OMR)], 6: [packed(MLEID)], 7: 4}]
     assert parse_network_interfaces(value, thread_confirmed=False) == (MLEID,)
     assert parse_network_interfaces([{True: 4, 6: [packed(MLEID)]}], False) == ()
+
+
+def test_v4_untyped_interface_counts_only_when_it_is_the_only_one() -> None:
+    thread = iface([packed(MLEID)], kind=4)
+    untyped = iface([packed(OMR)], kind=None)
+    assert parse_network_interfaces([thread, untyped], thread_confirmed=True) == (
+        MLEID,
+    )
+    assert parse_network_interfaces([untyped], thread_confirmed=True) == (OMR,)
+    assert parse_network_interfaces([untyped, untyped], thread_confirmed=True) == ()

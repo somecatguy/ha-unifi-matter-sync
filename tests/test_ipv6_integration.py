@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from datetime import timedelta
 import ipaddress
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from homeassistant.components import persistent_notification as pn
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -30,7 +33,15 @@ from custom_components.unifi_matter_sync.const import (
 from custom_components.unifi_matter_sync.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.unifi_matter_sync.models import MatchState, MatchStrength
+from custom_components.unifi_matter_sync.matching import MISSING_UNCONFIRMED_MESSAGE
+from custom_components.unifi_matter_sync.models import (
+    HaMatterNode,
+    MatchResult,
+    MatchState,
+    MatchStrength,
+)
+from custom_components.unifi_matter_sync.sync import _WINDOW_FAILED_MESSAGE
+from custom_components.unifi_matter_sync.unifi.api import UnifiThreadClient
 
 from .conftest import add_ha_nodes
 from .fakes import FakeMatterClient, FakeUnifiClient
@@ -137,11 +148,13 @@ async def test_identical_trio_resolved_by_ipv6_end_to_end(
         MatchStrength.IPV6,
         "1000002",
     )
+    # Node 3 has own evidence that overlaps nothing: a confirmed, addable miss.
     assert by_id[3].state is MatchState.MISSING
-    # Learned exactly like name matches.
+    assert by_id[3].unconfirmed is False
+    # IPv6 matches are never persisted; they are derived again every run.
     store = setup_integration.runtime_data.store
-    assert store.mappings["1"] == "1000001"
-    assert store.mappings["2"] == "1000002"
+    assert "1" not in store.mappings
+    assert "2" not in store.mappings
 
     assert response["ipv6_evidence"] == {
         "matter_nodes": 3,
@@ -164,13 +177,13 @@ async def test_identical_trio_resolved_by_ipv6_end_to_end(
         for form in _all_address_forms():
             assert form not in text, form
 
-    # Second run: the learned mappings give the same pairs.
+    # Second run: the same pairs are derived again from the evidence.
     await _report(hass)
     again = {
         r.node.node_id: r
         for r in setup_integration.runtime_data.coordinator.data.results
     }
-    assert again[1].strength is MatchStrength.STORED
+    assert again[1].strength is MatchStrength.IPV6
     assert again[1].thread_client_id == "1000001"
     assert again[2].thread_client_id == "1000002"
     assert again[3].state is MatchState.MISSING
@@ -294,13 +307,13 @@ async def test_window_error_drops_message_and_cause(
 ) -> None:
     fake_matter_client.open_exc = SyntheticMatterError("secret parameter text", True)
     with pytest.raises(HomeAssistantError) as err:
-        await matter_source.async_open_commissioning_window(hass, 1, 200)
+        await matter_source.async_open_commissioning_window(hass, 1)
     assert isinstance(err.value, matter_source.CommissioningWindowError)
     assert err.value.error_code == "OTHER"
     assert err.value.__cause__ is None
     assert err.value.__suppress_context__ is True
     assert "secret parameter text" not in str(err.value)
-    assert fake_matter_client.open_call_args == [((1,), {"timeout": 200})]
+    assert fake_matter_client.open_call_args == [((1,), {})]
 
 
 async def test_cancel_during_window_open_still_propagates(
@@ -317,22 +330,92 @@ def test_default_window_is_300() -> None:
     assert SHARE_TIMEOUT_DEFAULT == 300
 
 
-@pytest.mark.parametrize(
-    ("data", "expected"),
-    [
-        ({}, ((6,), {})),
-        ({"timeout": 300}, ((6,), {})),
-        ({"timeout": 200}, ((6,), {"timeout": 200})),
-        ({"timeout": 10}, ((6,), {"timeout": 180})),
-    ],
-)
-async def test_write_run_window_call_arguments(
+async def test_write_run_window_uses_default_arguments_and_300_s(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
     fake_matter_client: FakeMatterClient,
-    data: dict[str, Any],
-    expected: tuple[tuple[Any, ...], dict[str, Any]],
 ) -> None:
-    response = await _apply(hass, **data)
+    before = dt_util.utcnow()
+    response = await _apply(hass)
     assert response["results"][0]["outcome"] == "added"
-    assert fake_matter_client.open_call_args == [expected]
+    # Never a timeout argument: the call that failed live is not made.
+    assert fake_matter_client.open_call_args == [((6,), {})]
+    assert fake_unifi.add_expiries[0] - before == timedelta(seconds=300)
+
+
+# ---------------------------------------------------------- review findings
+
+
+async def test_v1_unconfirmed_missing_is_never_added(
+    hass: HomeAssistant,
+    api_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    # Nodes 1 and 2 pair by evidence; node 3 has no readable addresses.
+    _give_trio_addresses(fake_matter_client)
+    del _attrs(fake_matter_client, 3)["0/51/0"]
+    response = await _apply(hass, max_devices=10)
+    outcomes = {r["name"]: r for r in response["results"]}
+    assert outcomes["Reading lamp"]["outcome"] == "missing_unconfirmed"
+    assert outcomes["Reading lamp"]["message"] == MISSING_UNCONFIRMED_MESSAGE
+    # Only the confirmed miss (Globe lamp) got a window.
+    assert fake_matter_client.open_call_args == [((6,), {})]
+    assert fake_unifi.add_names == ["Globe lamp"]
+    assert response["missing_unconfirmed"] == 1
+    row = next(d for d in response["devices"] if d["name"] == "Reading lamp")
+    assert row["unconfirmed"] is True
+
+
+async def test_v1_targeted_unconfirmed_missing_opens_no_window(
+    hass: HomeAssistant,
+    api_entry: MockConfigEntry,
+    ha_nodes: dict[int, str],
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    _give_trio_addresses(fake_matter_client)
+    del _attrs(fake_matter_client, 3)["0/51/0"]
+    response = await _apply(hass, device_id=ha_nodes[3])
+    assert [r["outcome"] for r in response["results"]] == ["missing_unconfirmed"]
+    assert fake_matter_client.open_calls == []
+    assert "add" not in fake_unifi.calls
+
+
+def test_messages_match_their_translation_strings() -> None:
+    strings = json.loads(
+        (
+            Path(__file__).parents[1]
+            / "custom_components"
+            / "unifi_matter_sync"
+            / "strings.json"
+        ).read_text()
+    )["exceptions"]
+    assert strings["missing_unconfirmed"]["message"] == MISSING_UNCONFIRMED_MESSAGE
+    assert (
+        strings["commissioning_window_open_failed"]["message"] == _WINDOW_FAILED_MESSAGE
+    )
+
+
+def test_v6_repr_never_contains_an_address() -> None:
+    node = HaMatterNode(
+        node_id=1,
+        name="Lamp",
+        vendor="V",
+        model="M",
+        available=True,
+        is_sleepy=False,
+        is_bridge=False,
+        is_thread=True,
+        is_test_node=False,
+        ha_device_id=None,
+        ipv6_addresses=(NODE_ONLY,),
+    )
+    client = UnifiThreadClient(
+        "1000001", "Lamp", "V", "M", None, None, None, ipv6_addresses=(NODE_ONLY,)
+    )
+    result = MatchResult(node, MatchState.MATCHED)
+    for text in (repr(node), repr(client), repr(result), str(node)):
+        assert "fd00" not in text
+        assert "db8" not in text

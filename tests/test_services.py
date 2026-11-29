@@ -15,6 +15,7 @@ from homeassistant.exceptions import (
     Unauthorized,
 )
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
+import probatio
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -197,23 +198,26 @@ async def test_share_code_only_in_response_and_never_logged(
     assert NOTIFICATION_ID not in pn._async_get_or_create_notifications(hass)
 
 
-@pytest.mark.parametrize(
-    ("given", "expected"), [(10, 180), (120, 180), (1000, 300), (240, 240)]
-)
-async def test_share_code_timeout_clamped(
+@pytest.mark.parametrize("service", ["generate_share_code", "sync"])
+async def test_timeout_field_is_gone(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     ha_nodes: dict[int, str],
     fake_matter_client: FakeMatterClient,
-    given: int,
-    expected: int,
+    service: str,
 ) -> None:
-    response = await _share(
-        hass, {"device_id": ha_nodes[1], "confirm": True, "timeout": given}
-    )
-    assert response["timeout"] == expected
-    # 300 s uses the default arguments; anything shorter passes timeout.
-    assert fake_matter_client.open_calls == [(1, None if expected == 300 else expected)]
+    # The window is fixed at the Matter server default until a shorter one
+    # is verified live, so the field is not accepted at all.
+    with pytest.raises(probatio.Invalid) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {"device_id": ha_nodes[1], "confirm": True, "timeout": 300},
+            blocking=True,
+            return_response=True,
+        )
+    assert "timeout" in str(err.value)
+    assert fake_matter_client.open_calls == []
 
 
 async def test_share_code_sleepy_device_warns(

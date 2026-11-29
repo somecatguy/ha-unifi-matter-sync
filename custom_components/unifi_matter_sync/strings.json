@@ -137,16 +137,12 @@
         "max_devices": {
           "name": "Maximum devices",
           "description": "How many missing devices to add in this run, 1 to 10. Default 1."
-        },
-        "timeout": {
-          "name": "Timeout",
-          "description": "How long each commissioning window stays open, 180 to 300 seconds. Default 300, which opens the window the same way the Home Assistant share button does."
         }
       }
     },
     "generate_share_code": {
       "name": "Generate share code",
-      "description": "Opens a Matter commissioning window on one device and returns the pairing code in the response only.",
+      "description": "Opens a Matter commissioning window on one device for the Matter server default of 300 seconds and returns the pairing code in the response only.",
       "fields": {
         "device_id": {
           "name": "Device",
@@ -155,10 +151,6 @@
         "confirm": {
           "name": "Confirm",
           "description": "Must be true to open the commissioning window."
-        },
-        "timeout": {
-          "name": "Timeout",
-          "description": "How long the window stays open, 180 to 300 seconds. Default 300, which opens the window the same way the Home Assistant share button does."
         }
       }
     }
@@ -175,6 +167,9 @@
     },
     "commissioning_window_failed": {
       "message": "Opening the commissioning window failed."
+    },
+    "missing_unconfirmed": {
+      "message": "Missing in UniFi is not confirmed: other devices of this model were matched by IPv6 address, and this device has no own address evidence that rules UniFi out. It is never added automatically. Check the UniFi UI, then map it manually or share it by hand."
     },
     "commissioning_window_open_failed": {
       "message": "Home Assistant's Matter server could not open a commissioning window ({error_class}). Nothing was sent to UniFi."

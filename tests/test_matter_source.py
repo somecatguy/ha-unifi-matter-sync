@@ -97,20 +97,13 @@ def test_model_is_sleepy() -> None:
     assert not matter_source.model_is_sleepy("X", "Y", ["", "  "])
 
 
-@pytest.mark.parametrize(
-    ("given", "expected"), [(None, 300), (1, 180), (120, 180), (999, 300), (200, 200)]
-)
-def test_clamp_timeout(given: int | None, expected: int) -> None:
-    assert matter_source.clamp_timeout(given) == expected
-
-
 async def test_open_window_maps_share_code(
     hass: HomeAssistant,
     matter_entry: MockConfigEntry,
     fake_matter_client: FakeMatterClient,
 ) -> None:
-    code = await matter_source.async_open_commissioning_window(hass, 1, 5000)
-    # Clamped to 300 s: called with default arguments, like HA's share button.
+    code = await matter_source.async_open_commissioning_window(hass, 1)
+    # Always the default arguments: no timeout is ever passed.
     assert fake_matter_client.open_call_args == [((1,), {})]
     assert code.manual_code == FAKE_MANUAL_CODE
     assert code.discriminator is None
@@ -217,5 +210,5 @@ async def test_incomplete_window_payload_is_revoked(
         setup_manual_code=FAKE_MANUAL_CODE, setup_qr_code=None
     )
     with pytest.raises(HomeAssistantError):
-        await matter_source.async_open_commissioning_window(hass, 1, 180)
+        await matter_source.async_open_commissioning_window(hass, 1)
     assert fake_matter_client.revoke_calls == [1]

@@ -24,16 +24,6 @@ sync:
           max: 10
           step: 1
           mode: box
-    timeout:
-      required: false
-      default: 300
-      selector:
-        number:
-          min: 180
-          max: 300
-          step: 1
-          unit_of_measurement: s
-          mode: box
 
 generate_share_code:
   fields:
@@ -47,13 +37,3 @@ generate_share_code:
       default: false
       selector:
         boolean:
-    timeout:
-      required: false
-      default: 300
-      selector:
-        number:
-          min: 180
-          max: 300
-          step: 1
-          unit_of_measurement: s
-          mode: box

@@ -35,7 +35,7 @@ class HaMatterNode:
     # (GeneralDiagnostics NetworkInterfaces, 0/51/0), canonical lowercase
     # text. Link-local, RLOC and other unstable forms are excluded. Empty when
     # nothing could be read. Matching evidence only: never logged or shown.
-    ipv6_addresses: tuple[str, ...] = ()
+    ipv6_addresses: tuple[str, ...] = field(default=(), repr=False)
 
     @property
     def fabrics_full(self) -> bool:
@@ -92,6 +92,9 @@ class MatchResult:
     reason: SkipReason | None = None
     thread_client_id: str | None = None
     message: str = ""
+    # MISSING, but IPv6 pairing in this bucket means the absence is not
+    # confirmed by this node's own evidence: reported, never added.
+    unconfirmed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +176,7 @@ class ApplyOutcome(StrEnum):
     TIMEOUT = "timeout"
     FAILED = "failed"
     WINDOW_FAILED = "window_failed"
+    MISSING_UNCONFIRMED = "missing_unconfirmed"
     IN_PROGRESS_ELSEWHERE = "in_progress_elsewhere"
     WRITE_UNSUPPORTED = "write_unsupported"
     ERROR = "error"

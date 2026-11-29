@@ -6,9 +6,9 @@ issue is created, so the integration stays in report-only mode.
 
 Accessed internals (unverified on the target HA version, see README):
 - hass.config_entries.async_loaded_entries("matter")[0].runtime_data.adapter.matter_client
-- MatterClient.get_nodes(), MatterClient.open_commissioning_window(node_id) (the
-  call Home Assistant's own share button makes, used for a 300 s window) or
-  MatterClient.open_commissioning_window(node_id, timeout=...) for shorter ones
+- MatterClient.get_nodes(), MatterClient.open_commissioning_window(node_id),
+  always with default arguments (believed, not verified, to be what Home
+  Assistant's own share button uses; live-sensitive, not yet verified live)
 - MatterNode.node_id, .available, .is_bridge_device, .device_info, .node_data.attributes
 - GeneralDiagnostics NetworkInterfaces (0/51/0), parsed tolerantly; anything
   that cannot be parsed is skipped and nothing here ever raises
@@ -36,11 +36,8 @@ from .const import (
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
     ISSUE_MATTER_UNAVAILABLE,
-    MATTER_DEFAULT_WINDOW,
     MATTER_DOMAIN,
     SHARE_TIMEOUT_DEFAULT,
-    SHARE_TIMEOUT_MAX,
-    SHARE_TIMEOUT_MIN,
     TEST_NODE_ID_MIN,
 )
 from .models import HaMatterNode
@@ -101,13 +98,6 @@ def _error_code(err: BaseException) -> str | None:
     if isinstance(value, int) and not isinstance(value, bool):
         value = str(value)
     return sanitize_error_code(value)
-
-
-def clamp_timeout(timeout: int | None) -> int:
-    """Clamp a commissioning window timeout to 180..300 seconds."""
-    if timeout is None:
-        return SHARE_TIMEOUT_DEFAULT
-    return max(SHARE_TIMEOUT_MIN, min(SHARE_TIMEOUT_MAX, int(timeout)))
 
 
 def _raise_unavailable(hass: HomeAssistant) -> NoReturn:
@@ -253,13 +243,14 @@ def parse_network_interfaces(value: Any, thread_confirmed: bool) -> tuple[str, .
     """Return the stable Thread IPv6 addresses from NetworkInterfaces.
 
     Interfaces of type Thread count. An interface without a type counts only
-    when the node is Thread confirmed. Never raises; unparsable parts are
-    skipped.
+    when it is the node's only interface and the node is Thread confirmed.
+    Never raises; unparsable parts are skipped.
     """
     try:
         if not isinstance(value, list | tuple):
             return ()
         found: list[str] = []
+        untyped_allowed = thread_confirmed and len(value) == 1
         for interface in value:
             addresses = _struct_field(
                 interface, _FIELD_IPV6_ADDRESSES, _IPV6_FIELD_NAMES
@@ -269,7 +260,7 @@ def parse_network_interfaces(value: Any, thread_confirmed: bool) -> tuple[str, .
             kind = _interface_type(
                 _struct_field(interface, _FIELD_TYPE, _TYPE_FIELD_NAMES)
             )
-            if kind is None and not thread_confirmed:
+            if kind is None and not untyped_allowed:
                 continue
             if kind is not None and kind != _INTERFACE_TYPE_THREAD:
                 continue
@@ -404,21 +395,17 @@ def _opt_int(value: Any) -> int | None:
 
 
 async def async_open_commissioning_window(
-    hass: HomeAssistant, node_id: int, timeout: int | None = SHARE_TIMEOUT_DEFAULT
+    hass: HomeAssistant, node_id: int
 ) -> MatterShareCode:
     """Open an enhanced commissioning window on a node and return its codes.
 
-    A 300 s window uses the default arguments, exactly like Home Assistant's
-    own share button; only a shorter window passes timeout. Live verified
-    area: no retries and no further parameters.
+    Always called with default arguments (the Matter server default window
+    of 300 s); a timeout is never passed. Live-sensitive, not yet verified
+    live: no retries and no further parameters.
     """
-    seconds = clamp_timeout(timeout)
     client = get_matter_client(hass)
     try:
-        if seconds == MATTER_DEFAULT_WINDOW:
-            params = await client.open_commissioning_window(node_id)
-        else:
-            params = await client.open_commissioning_window(node_id, timeout=seconds)
+        params = await client.open_commissioning_window(node_id)
     except Exception as err:  # noqa: BLE001 - unverified client API
         error_class = type(err).__name__
         code = _error_code(err)
@@ -444,7 +431,7 @@ async def async_open_commissioning_window(
         discriminator=_opt_int(getattr(params, "discriminator", None)),
         vendor_id=_opt_int(getattr(params, "vendor_id", None)),
         product_id=_opt_int(getattr(params, "product_id", None)),
-        expires_at=dt_util.utcnow() + timedelta(seconds=seconds),
+        expires_at=dt_util.utcnow() + timedelta(seconds=SHARE_TIMEOUT_DEFAULT),
     )
 
 

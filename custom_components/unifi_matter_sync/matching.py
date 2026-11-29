@@ -3,12 +3,18 @@
 No Home Assistant imports. Order of evaluation, strongest first:
 1. manual mapping from options (HA node id to thread_client_id)
 2. stored mapping
-3. stable IPv6 address overlap, one to one and exclusive
-4. normalized name plus vendor alias plus same model, one to one
+3. stable IPv6 address overlap, exclusive over every node and every client,
+   and only within a compatible vendor+model bucket
+4. normalized name plus vendor alias plus same model, one to one, never
+   against address evidence
 5. availability, only as a tie-breaker inside a vendor+model bucket
 6. vendor+model bucket rule on whatever is left
-A UniFi client is consumed at most once. Addresses are evidence only and
-never appear in a result.
+A UniFi client is consumed at most once. A stored mapping that address
+evidence contradicts is demoted to AMBIGUOUS; a manual mapping is kept and
+only noted. A MISSING node in a bucket where IPv6 pairing consumed clients is
+marked unconfirmed unless its own evidence rules UniFi out. IPv6 matches are
+derived again every run. Addresses are evidence only and never appear in a
+result.
 """
 
 from __future__ import annotations
@@ -37,6 +43,16 @@ VENDOR_ALIASES: Mapping[str, str] = {
 
 _OFFLINE_STATUSES = frozenset({"offline", "disconnected"})
 
+STORED_CONTRADICTED = "stored mapping contradicts address evidence"
+MANUAL_CONTRADICTED = "manual mapping contradicts address evidence"
+# Same text as the missing_unconfirmed exception string in strings.json.
+MISSING_UNCONFIRMED_MESSAGE = (
+    "Missing in UniFi is not confirmed: other devices of this model were "
+    "matched by IPv6 address, and this device has no own address evidence "
+    "that rules UniFi out. It is never added automatically. Check the UniFi "
+    "UI, then map it manually or share it by hand."
+)
+
 type BucketKey = tuple[str, str]
 type NameKey = tuple[str, str, str]
 
@@ -63,6 +79,97 @@ def _name_key(name: str, vendor: str, model: str) -> NameKey:
 
 def _is_online(client: UnifiThreadClient) -> bool:
     return client.status is None or normalize(client.status) not in _OFFLINE_STATUSES
+
+
+def _bucket_compatible(node: HaMatterNode, client: UnifiThreadClient) -> bool:
+    """Return True for the same bucket, or a client without a model."""
+    if not normalize(client.model):
+        return True
+    return bucket_key(node.vendor, node.model) == bucket_key(
+        client.vendor, client.model
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Evidence:
+    """IPv6 overlap over every node and every client, skipped or consumed."""
+
+    node_addrs: Mapping[int, frozenset[str]]
+    client_addrs: Mapping[str, frozenset[str]]
+    node_clients: Mapping[int, frozenset[str]]
+    client_nodes: Mapping[str, frozenset[int]]
+    pair_of_node: Mapping[int, str]
+    pair_of_client: Mapping[str, int]
+
+    @classmethod
+    def build(
+        cls, nodes: list[HaMatterNode], clients: list[UnifiThreadClient]
+    ) -> _Evidence:
+        node_addrs = {
+            n.node_id: addrs
+            for n in nodes
+            if (addrs := ipv6.stable_set(n.ipv6_addresses))
+        }
+        client_addrs = {
+            c.thread_client_id: addrs
+            for c in clients
+            if (addrs := ipv6.stable_set(c.ipv6_addresses))
+        }
+        node_clients: dict[int, set[str]] = defaultdict(set)
+        client_nodes: dict[str, set[int]] = defaultdict(set)
+        for node_id, naddrs in node_addrs.items():
+            for cid, caddrs in client_addrs.items():
+                if naddrs & caddrs:
+                    node_clients[node_id].add(cid)
+                    client_nodes[cid].add(node_id)
+        nodes_by_id = {n.node_id: n for n in nodes}
+        clients_by_id = {c.thread_client_id: c for c in clients}
+        pair_of_node: dict[int, str] = {}
+        pair_of_client: dict[str, int] = {}
+        for node_id, cids in node_clients.items():
+            # Exactly one client in total, and that client exactly one node.
+            if len(cids) != 1:
+                continue
+            (cid,) = cids
+            if client_nodes[cid] != {node_id}:
+                continue
+            if not _bucket_compatible(nodes_by_id[node_id], clients_by_id[cid]):
+                continue
+            pair_of_node[node_id] = cid
+            pair_of_client[cid] = node_id
+        return cls(
+            node_addrs,
+            client_addrs,
+            {k: frozenset(v) for k, v in node_clients.items()},
+            {k: frozenset(v) for k, v in client_nodes.items()},
+            pair_of_node,
+            pair_of_client,
+        )
+
+    def contradicts(self, node_id: int, cid: str) -> bool:
+        """Return True when evidence pairs the node or the client elsewhere."""
+        other_node = self.pair_of_client.get(cid)
+        other_client = self.pair_of_node.get(node_id)
+        return (other_node is not None and other_node != node_id) or (
+            other_client is not None and other_client != cid
+        )
+
+    def blocks_name_pair(self, node_id: int, cid: str) -> bool:
+        """Return True when evidence speaks against pairing these two by name."""
+        node_over = self.node_clients.get(node_id, frozenset())
+        client_over = self.client_nodes.get(cid, frozenset())
+        if (
+            node_id in self.node_addrs
+            and cid in self.client_addrs
+            and cid not in node_over
+        ):
+            # Both have evidence and it does not overlap.
+            return True
+        return bool(node_over - {cid}) or bool(client_over - {node_id})
+
+    def rules_out_unifi(self, node_id: int) -> bool:
+        """Return True when the node has own evidence that overlaps no client."""
+        return node_id in self.node_addrs and not self.node_clients.get(node_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +216,9 @@ def match_nodes(
     all_clients = sorted(clients, key=lambda c: c.thread_client_id)
     by_id = {c.thread_client_id: c for c in all_clients}
     consumed: set[str] = set()
+    ipv6_paired: set[str] = set()
     results: dict[int, MatchResult] = {}
+    evidence = _Evidence.build(all_nodes, all_clients)
 
     def done(result: MatchResult) -> None:
         results[result.node.node_id] = result
@@ -145,6 +254,7 @@ def match_nodes(
                 )
             )
         else:
+            # An explicit user decision: never demoted, only noted.
             consumed.add(cid)
             done(
                 MatchResult(
@@ -152,15 +262,29 @@ def match_nodes(
                     MatchState.MATCHED,
                     strength=MatchStrength.MANUAL,
                     thread_client_id=cid,
+                    message=MANUAL_CONTRADICTED
+                    if evidence.contradicts(node.node_id, cid)
+                    else "",
                 )
             )
 
     # 2. Stored mappings (silently ignored when stale or already consumed).
+    # One that address evidence contradicts is demoted, never trusted.
     for node in eligible:
         if node.node_id in results:
             continue
         cid = config.stored_mappings.get(node.key)
         if cid and cid in by_id and cid not in consumed:
+            if evidence.contradicts(node.node_id, cid):
+                done(
+                    MatchResult(
+                        node,
+                        MatchState.AMBIGUOUS,
+                        strength=MatchStrength.STORED,
+                        message=STORED_CONTRADICTED,
+                    )
+                )
+                continue
             consumed.add(cid)
             done(
                 MatchResult(
@@ -171,37 +295,15 @@ def match_nodes(
                 )
             )
 
-    # 3. Stable IPv6 overlap. A pair needs a shared stable address, the client
-    # must overlap exactly one eligible node (resolved ones included, so any
-    # conflict is ignored) and the node exactly one unconsumed client.
-    node_addrs = {
-        n.node_id: addrs
-        for n in eligible
-        if (addrs := ipv6.stable_set(n.ipv6_addresses))
-    }
-    client_addrs = {
-        c.thread_client_id: addrs
-        for c in all_clients
-        if (addrs := ipv6.stable_set(c.ipv6_addresses))
-    }
-    client_nodes: dict[str, set[int]] = defaultdict(set)
-    node_clients: dict[int, set[str]] = defaultdict(set)
-    for node_id, naddrs in node_addrs.items():
-        for cid, caddrs in client_addrs.items():
-            if naddrs & caddrs:
-                client_nodes[cid].add(node_id)
-                if cid not in consumed:
-                    node_clients[node_id].add(cid)
+    # 3. Stable IPv6 overlap: the exclusive, bucket compatible pairs.
     for node in eligible:
         if node.node_id in results:
             continue
-        cids = node_clients.get(node.node_id, set())
-        if len(cids) != 1:
-            continue
-        (cid,) = cids
-        if client_nodes[cid] != {node.node_id}:
+        cid = evidence.pair_of_node.get(node.node_id)
+        if cid is None or cid in consumed:
             continue
         consumed.add(cid)
+        ipv6_paired.add(cid)
         done(
             MatchResult(
                 node,
@@ -233,6 +335,8 @@ def match_nodes(
         if not node.available and _is_online(client) and key[1:] in available_buckets:
             # Availability tie-breaker: never pair an unavailable node with an
             # online client while an available node in the bucket exists.
+            continue
+        if evidence.blocks_name_pair(node.node_id, client.thread_client_id):
             continue
         consumed.add(client.thread_client_id)
         done(
@@ -266,9 +370,12 @@ def match_nodes(
     for node in remaining:
         ha_buckets[bucket_key(node.vendor, node.model)].append(node)
     unifi_buckets: dict[BucketKey, int] = defaultdict(int)
+    bucket_clients: dict[BucketKey, list[str]] = defaultdict(list)
     for client in all_clients:
+        ckey = bucket_key(client.vendor, client.model)
+        bucket_clients[ckey].append(client.thread_client_id)
         if client.thread_client_id not in consumed:
-            unifi_buckets[bucket_key(client.vendor, client.model)] += 1
+            unifi_buckets[ckey] += 1
 
     for bkey, group in ha_buckets.items():
         # An unavailable node cannot be commissioned, so it is never reported as
@@ -281,8 +388,23 @@ def match_nodes(
         unifi_count = unifi_buckets.get(bkey, 0)
         ha_count = len(group)
         if unifi_count == 0:
+            cids = bucket_clients.get(bkey, [])
+            ipv6_used = any(cid in ipv6_paired for cid in cids)
+            all_by_evidence = all(cid in ipv6_paired for cid in cids)
             for node in group:
-                done(MatchResult(node, MatchState.MISSING))
+                confirmed = not ipv6_used or (
+                    all_by_evidence and evidence.rules_out_unifi(node.node_id)
+                )
+                done(
+                    MatchResult(node, MatchState.MISSING)
+                    if confirmed
+                    else MatchResult(
+                        node,
+                        MatchState.MISSING,
+                        message=MISSING_UNCONFIRMED_MESSAGE,
+                        unconfirmed=True,
+                    )
+                )
         elif unifi_count >= ha_count:
             for node in group:
                 done(
@@ -316,12 +438,12 @@ def match_nodes(
         and bucket_key(c.vendor, c.model) not in ha_bucket_keys
     )
     ordered = tuple(results[n.node_id] for n in all_nodes)
-    evidence = Ipv6Evidence(
-        nodes=sum(1 for n in all_nodes if ipv6.stable_set(n.ipv6_addresses)),
+    counts = Ipv6Evidence(
+        nodes=len(evidence.node_addrs),
         nodes_total=len(all_nodes),
-        clients=len(client_addrs),
+        clients=len(evidence.client_addrs),
         clients_total=len(all_clients),
     )
     return MatchOutcome(
-        results=ordered, only_in_unifi=only_in_unifi, ipv6_evidence=evidence
+        results=ordered, only_in_unifi=only_in_unifi, ipv6_evidence=counts
     )

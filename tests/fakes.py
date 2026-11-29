@@ -135,6 +135,7 @@ class FakeUnifiClient:
         self.add_outcomes: list[AddResult | BaseException | FakeAdd] = []
         self.add_codes: list[str] = []
         self.add_names: list[str] = []
+        self.add_expiries: list[Any] = []
         self.new_client_vendor = ""
         self.new_client_model = ""
         self.new_client_name: str | None = None
@@ -180,6 +181,7 @@ class FakeUnifiClient:
         self.calls.append("add")
         self.add_codes.append(share_code.manual_code)
         self.add_names.append(name)
+        self.add_expiries.append(share_code.expires_at)
         attempt = attempt if attempt is not None else AddAttempt()
         if self.on_add is not None:
             await self.on_add()
