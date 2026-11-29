@@ -37,9 +37,16 @@ from custom_components.unifi_matter_sync.diagnostics import (
 from custom_components.unifi_matter_sync.health import (
     HealthData,
     ThreadHealthCoordinator,
+    build_topology,
     health_settings,
 )
+from custom_components.unifi_matter_sync.topology import (
+    build_forest,
+    render_markdown_tree,
+)
 from custom_components.unifi_matter_sync.unifi.api import (
+    ParentKind,
+    ThreadNetwork,
     UnifiAuthError,
     UnifiCertificateChanged,
     UnifiConnectionError,
@@ -845,3 +852,112 @@ async def test_nothing_leaks_into_states_repr_or_logs(
     for device_id in ha_nodes.values():
         assert device_id not in text
         assert device_id not in repr(data)
+
+
+async def test_topology_attributes_on_the_network_sensor(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await _setup(hass, config_entry, fake_unifi)
+    channel = _entity_id(hass, config_entry, "sensor", "thread_channel")
+    assert _state(hass, channel) == STATE_UNAVAILABLE
+    await _advance(hass, freezer, FIRST)
+    state = hass.states.get(channel)
+    assert state is not None
+    assert state.attributes["topology_tree"].splitlines() == [
+        "- Example Attic Router",
+        "  - Example Sensor",
+        "- Example Border Router",
+        "  - LAMPA G60 470lm (-58 dBm)",
+        "  - LAMPA G95 806lm (-62 dBm)",
+        "  - PLUGG smart plug",
+        "    - LAMPA G95 806lm (-70 dBm)",
+        "- Example Hub Router",
+    ]
+    mermaid = state.attributes["topology_mermaid"]
+    assert mermaid.startswith("graph TD\n")
+    assert "n1 --> n6" in mermaid and "n6 --> n7" in mermaid
+    # Large derived text stays out of the recorder and no id or address shows.
+    assert {"topology_mermaid", "topology_tree"} <= state.attributes.keys()
+    blob = mermaid + state.attributes["topology_tree"]
+    assert not [leak for leak in LEAKS if leak in blob]
+    assert "<" not in blob
+
+
+async def test_topology_attributes_are_capped(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    template = fake_unifi.clients[3]
+    fake_unifi.clients += [
+        replace(template, thread_client_id=str(2000000 + i), name=f"Bulb {i}")
+        for i in range(1500)
+    ]
+    await _setup(hass, config_entry, fake_unifi)
+    await _advance(hass, freezer, FIRST)
+    state = hass.states.get(_entity_id(hass, config_entry, "sensor", "thread_channel"))
+    assert state is not None
+    for key in ("topology_mermaid", "topology_tree"):
+        assert len(state.attributes[key]) <= 6000
+        assert " more" in state.attributes[key]
+
+
+def _client(cid: str, name: str, **kw: Any) -> Any:
+    return replace(fixture_thread_clients()[0], thread_client_id=cid, name=name, **kw)
+
+
+def test_build_topology_identical_names_and_unknown_parent() -> None:
+    routers = fixture_thread_networks()
+    clients = [
+        _client("a1", "Bulb", parent_id="b1", parent_kind=ParentKind.THREAD_DEVICE),
+        _client("a2", "Bulb", parent_id="gone", parent_kind=ParentKind.THREAD_DEVICE),
+        _client("b1", "Router", parent_kind=None, parent_chain=("Example Hub Router",)),
+        _client("a3", "Bulb", parent_kind=None, parent_chain=()),
+    ]
+    nodes, brs = build_topology({"a1": "Kitchen lamp"}, clients, tuple(routers))
+    assert [r.name for r in brs] == [
+        "Example Border Router",
+        "Example Hub Router",
+        "Example Attic Router",
+    ]
+    by_key = {n.key: n for n in nodes}
+    assert by_key["a1"].parent_key == "b1"
+    assert by_key["a1"].name == "Kitchen lamp"  # HA name wins
+    assert by_key["a2"].name == "Bulb"  # UniFi name otherwise
+    assert by_key["a2"].parent_key is None  # unknown thread parent
+    assert by_key["b1"].parent_key == "br:1"  # by unique router name
+    assert by_key["a3"].parent_key is None
+    forest = build_forest(nodes, brs)
+    rendered = render_markdown_tree(forest)
+    assert rendered.count("Bulb") == 2 and "Kitchen lamp" in rendered
+
+
+def test_build_topology_ambiguous_router_name_and_no_networks() -> None:
+    nets = fixture_thread_networks()
+    dup = ThreadNetwork(name="Other", border_routers=nets[0].border_routers[:1])
+    client = _client(
+        "c", "X", parent_kind=None, parent_chain=("Example Border Router",)
+    )
+    nodes, _ = build_topology({}, [client], (nets[0], dup))
+    assert nodes[0].parent_key is None  # two routers share the name
+    nodes, brs = build_topology({}, [client], None)
+    assert brs == () and nodes[0].parent_key is None
+    assert render_markdown_tree(build_forest(nodes, brs)).startswith("- Thread network")
+
+
+def test_build_topology_status() -> None:
+    clients = [
+        _client("on", "A", status="online"),
+        _client("off", "B", status="offline"),
+        _client("unk", "C", status=None),
+    ]
+    nodes, brs = build_topology({}, clients, None)
+    assert [n.status for n in nodes] == ["online", "offline", None]
+    tree = render_markdown_tree(build_forest(nodes, brs))
+    assert tree.count("offline)") == 1

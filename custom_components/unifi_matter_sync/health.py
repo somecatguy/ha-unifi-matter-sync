@@ -37,6 +37,7 @@ from .const import (
     OPT_HEALTH_POLLING,
 )
 from .models import MatchOutcome, MatchState
+from .topology import BorderRouter, TopologyNode
 from .unifi.api import (
     ParentKind,
     ThreadNetwork,
@@ -94,6 +95,10 @@ class HealthData:
     clients_total: int = 0
     unmatched_clients: int = 0
     created_at: datetime | None = field(default=None, compare=False)
+    # Inputs for the topology view. Keys are internal (UniFi client ids and
+    # positional router keys) and are never rendered.
+    topology_nodes: tuple[TopologyNode, ...] = field(default=(), repr=False)
+    topology_routers: tuple[BorderRouter, ...] = field(default=(), repr=False)
 
     @property
     def primary_network(self) -> ThreadNetwork | None:
@@ -101,6 +106,52 @@ class HealthData:
         if not self.networks:
             return None
         return max(self.networks, key=lambda n: n.device_count or 0)
+
+
+def build_topology(
+    names: Mapping[str, str],
+    clients: Sequence[UnifiThreadClient],
+    networks: tuple[ThreadNetwork, ...] | None,
+) -> tuple[tuple[TopologyNode, ...], tuple[BorderRouter, ...]]:
+    """Build topology inputs from UniFi ids; `names` maps client id to HA name.
+
+    A Thread device parent is linked by client id. A border router parent is
+    linked to a router only when the parent name matches exactly one router
+    name (UniFi gives no router id); otherwise the node falls back to the first
+    border router in the view.
+    """
+    routers = tuple(
+        BorderRouter(f"br:{i}", router.name)
+        for i, router in enumerate(r for n in networks or () for r in n.border_routers)
+    )
+    by_name: dict[str, list[str]] = {}
+    for router in routers:
+        by_name.setdefault(router.name, []).append(router.key)
+    ids = {c.thread_client_id for c in clients}
+    nodes: list[TopologyNode] = []
+    for client in clients:
+        parent: str | None = None
+        if client.parent_kind is ParentKind.THREAD_DEVICE:
+            if client.parent_id in ids:
+                parent = client.parent_id
+        else:
+            same = by_name.get(client.parent_name or "", [])
+            if len(same) == 1:
+                parent = same[0]
+        nodes.append(
+            TopologyNode(
+                key=client.thread_client_id,
+                name=names.get(client.thread_client_id) or client.name,
+                status="online"
+                if client.online
+                else "offline"
+                if client.online is False
+                else None,
+                signal_dbm=client.signal_dbm,
+                parent_key=parent,
+            )
+        )
+    return tuple(nodes), routers
 
 
 def build_health_data(
@@ -112,6 +163,7 @@ def build_health_data(
     by_id = {c.thread_client_id: c for c in clients}
     devices: dict[str, DeviceHealth] = {}
     matched_ids: set[str] = set()
+    names: dict[str, str] = {}
     for result in outcome.results:
         if result.state is not MatchState.MATCHED or not result.thread_client_id:
             continue
@@ -119,6 +171,8 @@ def build_health_data(
         if client is None:
             continue
         matched_ids.add(client.thread_client_id)
+        if result.node.name:
+            names[client.thread_client_id] = result.node.name
         if result.node.ha_device_id is None:
             continue
         devices[result.node.key] = DeviceHealth(
@@ -130,12 +184,15 @@ def build_health_data(
             parent_kind=client.parent_kind,
             network_name=client.network_name,
         )
+    topology_nodes, topology_routers = build_topology(names, clients, networks)
     return HealthData(
         devices=devices,
         networks=networks,
         clients_total=len(by_id),
         unmatched_clients=sum(1 for cid in by_id if cid not in matched_ids),
         created_at=dt_util.utcnow(),
+        topology_nodes=topology_nodes,
+        topology_routers=topology_routers,
     )
 
 

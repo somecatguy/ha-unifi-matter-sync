@@ -18,12 +18,13 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import UnifiMatterSyncConfigEntry
-from .health import ThreadHealthCoordinator
+from .health import HealthData, ThreadHealthCoordinator
 from .health_entity import (
     ThreadDeviceEntity,
     ThreadNetworkEntity,
     async_setup_device_entities,
 )
+from .topology import build_forest, render_markdown_tree, render_mermaid
 
 
 def _device_sensors(
@@ -110,6 +111,9 @@ class ThreadLastSeenSensor(ThreadDeviceEntity, SensorEntity):
 class ThreadChannelSensor(ThreadNetworkEntity, SensorEntity):
     """Channel of the Thread network (the one with the most devices)."""
 
+    # Large and derived: keep them out of the recorder database.
+    _unrecorded_attributes = frozenset({"topology_mermaid", "topology_tree"})
+
     @property
     def native_value(self) -> int | None:
         """Return the channel."""
@@ -125,6 +129,18 @@ class ThreadChannelSensor(ThreadNetworkEntity, SensorEntity):
         return {
             "network_name": primary.name if primary else None,
             "network_count": len(self.networks),
+            **self._topology_attributes(data),
+        }
+
+    @staticmethod
+    def _topology_attributes(data: HealthData | None) -> dict[str, str]:
+        """Return the drawable topology (names, signal and offline only)."""
+        if data is None:
+            return {}
+        forest = build_forest(data.topology_nodes, data.topology_routers)
+        return {
+            "topology_mermaid": render_mermaid(forest),
+            "topology_tree": render_markdown_tree(forest),
         }
 
 
