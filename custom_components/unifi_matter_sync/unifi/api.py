@@ -16,6 +16,8 @@ import re
 from typing import Any, Protocol, runtime_checkable
 
 _ERROR_CODE = re.compile(r"[A-Z0-9_]{1,64}")
+_ONLINE_STATUSES = frozenset({"online", "connected"})
+_OFFLINE_STATUSES = frozenset({"offline", "disconnected"})
 _STATUS = re.compile(r"[A-Z_]{1,32}")
 
 
@@ -136,13 +138,22 @@ class UnifiControllerInfo:
     site: str
 
 
+class ParentKind(StrEnum):
+    """What a Thread client hangs off in the mesh."""
+
+    BORDER_ROUTER = "border_router"
+    THREAD_DEVICE = "thread_device"
+
+
 @dataclass(frozen=True, slots=True)
 class UnifiThreadClient:
     """A Thread client as listed by UniFi Network.
 
     `parent_chain` holds parent display names (never MAC addresses).
-    `raw` is a filtered copy of the parsed fields and is excluded from repr
-    and comparisons.
+    `parent_id` is the raw parent reference (a border router MAC or another
+    Thread client id): matching evidence only, excluded from repr and never
+    shown. `raw` is a filtered copy of the parsed fields and is excluded from
+    repr and comparisons.
     """
 
     thread_client_id: str
@@ -156,6 +167,61 @@ class UnifiThreadClient:
     border_router: str | None = None
     parent_chain: tuple[str, ...] = ()
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    # Thread health fields. All optional: UniFi does not always send them.
+    signal_dbm: int | None = None
+    last_seen: datetime | None = None
+    parent_kind: ParentKind | None = None
+    parent_id: str | None = field(default=None, repr=False)
+    network_name: str | None = None
+
+    @property
+    def parent_name(self) -> str | None:
+        """Return the display name of the parent, if UniFi sent one."""
+        return self.parent_chain[0] if self.parent_chain else None
+
+    @property
+    def online(self) -> bool | None:
+        """Return True online, False offline, None when the status is unknown."""
+        status = (self.status or "").strip().casefold()
+        if status in _ONLINE_STATUSES:
+            return True
+        if status in _OFFLINE_STATUSES:
+            return False
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadBorderRouter:
+    """A Thread border router of one Thread network. No addresses or MACs.
+
+    `host_name` is kept out of repr and is never shown in an entity.
+    """
+
+    name: str
+    model_name: str | None = None
+    host_name: str | None = field(default=None, repr=False)
+    fresh: bool | None = None
+    last_seen: datetime | None = None
+
+    @property
+    def online(self) -> bool | None:
+        """Return the fresh flag, the only reachability signal UniFi gives."""
+        return self.fresh
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadNetwork:
+    """One Thread network as listed by UniFi. No extended PAN id or addresses."""
+
+    name: str
+    channel: int | None = None
+    device_count: int | None = None
+    border_routers: tuple[ThreadBorderRouter, ...] = ()
+
+    @property
+    def border_routers_online(self) -> int:
+        """Return how many border routers UniFi reports as fresh."""
+        return sum(1 for router in self.border_routers if router.online is True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +320,9 @@ class UnifiClientProtocol(Protocol):
 
     async def async_list_matter_nodes(self) -> list[MatterNode]:
         """Return the Matter nodes UniFi is commissioning or has commissioned."""
+
+    async def async_list_thread_networks(self) -> list[ThreadNetwork]:
+        """Return the Thread networks UniFi knows (read only)."""
 
     async def async_probe_write_support(self) -> bool:
         """Return whether the Matter node list is readable. Never mutates."""

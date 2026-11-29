@@ -37,6 +37,7 @@ def test_protocol_methods_are_exactly_the_contract() -> None:
         "async_get_controller_info",
         "async_list_thread_clients",
         "async_list_matter_nodes",
+        "async_list_thread_networks",
         "async_probe_write_support",
         "async_add_matter_device",
         "async_close",
@@ -67,6 +68,7 @@ def test_endpoint_allowlist_is_exact() -> None:
             "?includeMatterThreadClients=true",
         ),
         ("GET", nodes),
+        ("GET", "/proxy/network/v2/api/site/{site}/thread-networks"),
         ("POST", nodes),
     } == endpoints.ALLOWED_REQUESTS
     # Exactly two mutating requests: the login and the single Matter add.
