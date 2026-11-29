@@ -7,8 +7,8 @@ yet, and (new in 0.2, opt in) **adds** them to UniFi one at a time.
 
 Version 0.2 is **report only by default**. Write mode is new: it has been
 tested only against fakes and a captured request shape, not against a live
-console. Report only works with the **View Only** role for Network; the role
-write mode needs is not determined yet (see [UniFi account and
+console. Report only works with the **View Only** role for Network; write mode
+needs at least **Site Admin** (see [UniFi account and
 permissions](#unifi-account-and-permissions)). Keep it at one device per run
 until you have seen it work on your own console.
 
@@ -203,10 +203,15 @@ touch firewall rules, networks, other administrators or any setting.
 | Mode | UniFi OS role | Status |
 |---|---|---|
 | Report only (default) | **Network: View Only**, no other application | **Verified** on Network 11.0.104 (UCG Ultra): login, version check and the Matter Thread client list all work. |
-| Write mode | Lowest role that can add a Matter device in **Settings > Matter** | **Not determined yet.** With **View Only** the **Add Device** option is not offered, so View Only is not enough. Find the lowest working role with the test below. |
+| Write mode | **Network: Site Admin**, no other application | **Verified** on Network 11.0.104 (UCG Ultra): **Add Device** is offered in **Settings > Matter** and the console accepted an add request (tested with a fake pairing code, no device involved). With **View Only** the **Add Device** option is not offered, so View Only is not enough. **Hotspot** was not tested and is not expected to help (it is a guest portal role). **Full Admin** was not needed. |
 
-It is not yet known whether View Only may read `matter/nodes`. That request is
-only used in write mode.
+On the tested console the Network application offers these roles: None, View
+Only, Hotspot, Site Admin and Full Admin. Role names can differ on other
+UniFi OS versions. It is not known whether View Only may read `matter/nodes`;
+that request is only used in write mode, where the account has Site Admin
+anyway. The first add of a real device has not been run yet, so Site Admin is
+the lowest role known to work for the request, not a guarantee for every step
+of a real commissioning.
 
 ### Finding the lowest role that can add devices (no real device needed)
 
@@ -227,15 +232,16 @@ offers. Raise the role one step at a time and stop at the first that works:
    role is still too low.
 4. Remove the failed node in the UniFi UI. The integration never deletes
    anything itself.
-5. Use that role for the integration account, and nothing higher. Please
-   report the role name and your Network version in an issue so this table
-   can be completed.
+5. Use that role for the integration account, and nothing higher. On the
+   tested console the first role that worked was **Site Admin**. If your
+   console behaves differently, please report the role name and your Network
+   version in an issue so this table can be completed.
 
 ### Recommendations
 
 - Keep the account at **View Only** and `write_mode` at `report_only` for
-  everyday use. Raise the role and switch write mode on only while you add
-  devices, then lower both again.
+  everyday use. Raise the role to **Site Admin** and switch write mode on only
+  while you add devices, then lower both again.
 - Do not give the account Super Admin or Owner, access to other
   applications, remote access or administrator management.
 - The password is stored in the Home Assistant config entry, which is part of
@@ -414,8 +420,10 @@ the UniFi `error_code` is shown.
   Keep its log level at info or higher while generating codes.
 - **Write mode is verified only against fakes** and a request shape captured
   from the UniFi Network 11.0.104 web UI (`POST .../v2/api/site/<site>/matter/nodes`
-  with the 11 digit manual code, then polling the node list). Unverified: the
-  minimum UniFi role, whether UniFi would accept the `MT:` QR payload (only
+  with the 11 digit manual code, then polling the node list). The **Site
+  Admin** role was verified to be able to send the add request (with a fake
+  code). Unverified: that a real device commissions end to end, whether UniFi
+  would accept the `MT:` QR payload (only
   the 11 digit manual code is ever sent), the behaviour when a device has no
   free fabric slot, and whether revoking the commissioning window works on
   your Matter server version.

@@ -14,7 +14,8 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
 - [ ] Verify the items in "Verify on a real Home Assistant" in the build
       report (Matter runtime data path, commissioning window, View Only role).
 - [ ] For 0.2.0 also verify write mode live, with one device you can easily
-      re-pair: the minimum UniFi role that may add a Matter device, that the
+      re-pair (the UniFi role Site Admin is already verified to send the add
+      request with a fake code; check it also completes a real add), that the
       11 digit manual code is accepted (the QR payload is never sent), what
       UniFi reports when the device has no free fabric slot, and whether the
       commissioning window revoke works (log says "revoked" or "revoke
