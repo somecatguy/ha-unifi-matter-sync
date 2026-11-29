@@ -16,6 +16,9 @@ Version 0.3 matches identical devices (for example several bulbs of the same
 model and name) automatically by their IPv6 addresses, so a manual mapping is
 only a fallback. See [How devices are matched](#how-devices-are-matched).
 
+Version 0.4 adds an optional **automatic sync**, off by default. See
+[Automatic sync](#automatic-sync).
+
 ## What it does
 
 - Reads Matter nodes from Home Assistant's built-in Matter integration.
@@ -31,19 +34,49 @@ only a fallback. See [How devices are matched](#how-devices-are-matched).
   commissioning window on the device through Home Assistant, sends the
   11 digit manual pairing code to UniFi once and waits for UniFi to report
   the outcome.
+- Optionally (off by default) runs the report on a schedule, and in write
+  mode `api` adds at most one missing device per scheduled run.
 
 ## What it does not do
 
 - It **never deletes** anything, in UniFi, in Matter or in Home Assistant. A
   device UniFi failed to add stays in the UniFi list until you remove it in
   the UniFi Network UI.
-- It **never writes to UniFi** unless write mode is `api` and you call `sync`
-  with `dry_run: false` and `confirm: true`.
-- There is **no automatic sync** and no polling. Reports and writes only run
-  when you press the button or call the service.
+- It **never writes to UniFi** unless write mode is `api` and either you
+  call `sync` with `dry_run: false` and `confirm: true`, or you switched on
+  the optional automatic sync (see [Automatic sync](#automatic-sync)).
+- There is **no polling by default**. Reports and writes only run when you
+  press the button or call the service, unless you switch on the optional
+  automatic sync (off by default).
 - **Thread only.** Wi-Fi and Ethernet Matter devices are skipped.
 - No renaming of devices, in UniFi or anywhere else.
-- It never adds a device reported as ambiguous or skipped.
+- It never adds a device reported as ambiguous, skipped, `present_offline` or
+  missing with the note `missing_unconfirmed`.
+
+## How it works
+
+- **What a report reads.** From UniFi: the Network version (sysinfo), the
+  list of live Matter Thread clients and, since 0.3.1, the Matter node list
+  (Settings > Matter). From Home Assistant: the devices of its Matter
+  integration, with their model, vendor, availability and, when present,
+  the addresses they report.
+- **How matching works.** Manual mappings first, then stored mappings
+  learned from earlier name matches, then IPv6 address evidence, then names
+  plus vendor and model, then a count per vendor and model. See [How
+  devices are matched](#how-devices-are-matched).
+- **The states.** `matched`, `missing`, missing with the note
+  `missing_unconfirmed`, `present_offline`, `ambiguous` and `skipped`. See
+  [States](#states). Only plain `missing` devices are ever added.
+- **What an add does, step by step.** The device is matched again against a
+  fresh UniFi list; if UniFi already lists it, nothing happens. Otherwise
+  Home Assistant opens a commissioning window on the device (default
+  arguments, 300 seconds), the integration sends the 11 digit manual
+  pairing code to UniFi in exactly one POST, then waits and polls the
+  UniFi node list for the outcome. On a failure the window is revoked when
+  that is safe. There are no retries.
+- **When it runs.** Nothing runs unless you press the button, call a
+  service, or switch on the optional automatic sync.
+- **Nothing is ever deleted** in UniFi, in Matter or in Home Assistant.
 
 ## Safety model
 
@@ -276,6 +309,9 @@ offers. Raise the role one step at a time and stop at the first that works:
   vendor/model, state and reason, and one line "IPv6 evidence for N of M
   Matter nodes and K of L UniFi clients". It contains no codes, addresses or
   serials.
+- **Sensor** "Last automatic sync": when the last automatic run happened
+  (timestamp), with the result keyword and counts as attributes. Unknown
+  until the first automatic run.
 
 ### How devices are matched
 
@@ -414,7 +450,8 @@ Clients that only exist in UniFi are listed as "Only in UniFi (no action)".
   (both per device, see above). After the write latch switched
   write mode off,
   the settings show `report_only`; choosing `api` again clears the latch and
-  allows one more try.
+  allows one more try. Also "Automatic sync" and "Automatic sync interval",
+  see [Automatic sync](#automatic-sync).
 - **Map a device manually:** pick a Home Assistant Matter device, then pick
   the matching UniFi Thread client from a live list. Pick "(no manual
   mapping)" to clear a mapping.
@@ -517,6 +554,53 @@ response_variable: share
 - **Generating a code adds nothing to any fabric** unless someone uses the
   code within the window.
 
+## Automatic sync
+
+Off by default. Switch it on under **Settings > Devices & services > UniFi
+Matter Sync > Configure > Settings > Automatic sync** and pick an interval:
+15 minutes, 1 hour (the default), 6 hours or 24 hours. The interval is only
+used while the toggle is on.
+
+What it does:
+
+- The first run starts 5 minutes after the toggle is switched on, after
+  Home Assistant starts, or after the interval changes, so Matter and UniFi
+  are ready. Then it runs every interval. Manual runs never wait.
+- With write mode `report_only`, each run is the normal read-only report
+  (notification and sensors are updated). So you can stay on report only
+  and still get scheduled reports.
+- With write mode `api` (which needs the **Site Admin** role for adds, see
+  [UniFi account and permissions](#unifi-account-and-permissions)), each run
+  is the normal guarded write run with **at most one device per run**. It
+  uses exactly the same checks as a manual write run.
+- A run is skipped quietly while a manual report, write run or share code is
+  active. Runs never overlap, and a failing run never stops the schedule.
+
+Never added automatically: devices that are ambiguous, skipped, sleepy
+(battery and ICD devices are never added automatically), unavailable,
+`present_offline`, missing with the note `missing_unconfirmed`, blocked by a
+pending attempt or an add record, and anything while write mode is latched
+off or the UniFi version is not cleared for writes.
+
+**Pausing.** After any failed automatic add (`failed`, `window_failed`,
+`outcome_unknown`, `timeout`, `error` or `write_unsupported`), automatic adds
+pause themselves. The pause is stored and survives restarts. A repair issue
+"Automatic adds paused" names the outcome and the sanitized code, and a
+notification shows the device name and outcome. Automatic reports keep
+running, and the failed device additionally stays blocked by the usual
+pending rules, so there is no retry storm. `in_progress_elsewhere` is not a
+failure: the next run simply tries again.
+
+**Resuming.** While adds are paused, the Automatic sync toggle in the
+settings shows off. Switch it on again and save to resume (saving it off
+turns automatic sync off and clears the pause). Choosing write mode `api`
+again after a latch works the same way.
+
+Recommendation: first watch at least one manual write run on your own
+console before you let it run unattended. An automatic sync in write mode
+`api` adds devices to UniFi without anyone watching; the notification and
+the repair issue are how you find out what happened.
+
 ## Fabric slot warning
 
 Matter devices support a limited number of fabrics (often 5). Every device
@@ -534,6 +618,24 @@ the UniFi `error_code` is shown.
 - To remove this integration: delete it under **Settings > Devices &
   services**, then uninstall it in HACS. It stores only its config entry and a
   small mapping file (`.storage/unifi_matter_sync.<entry_id>`).
+
+## Troubleshooting
+
+**COMMISSIONING_REJECTED on a real add.** UniFi accepted the add request but
+the device refused to join. A likely cause is a stale fabric: the device
+still holds a UniFi fabric (vendor name Ubiquiti) from an earlier pairing,
+even though UniFi no longer lists the node. Fix it in Home Assistant: open
+the device page, open the Matter actions menu, choose **Manage fabrics**
+and remove only the stale **Ubiquiti** entry. Never remove Home Assistant's
+own fabric or those of other ecosystems. Then run the report again.
+
+**Opening the commissioning window fails** (`window_failed`). A device can
+misbehave here; restarting it (power cycling) helped once. The failure
+message names the failing step, so you can tell a window failure apart
+from a UniFi failure.
+
+**The device must be online.** A device that Home Assistant shows as
+unavailable is skipped and is never added.
 
 ## Known limitations
 
@@ -590,6 +692,23 @@ the UniFi `error_code` is shown.
   mapping is the fallback.
 - Only one UniFi console and the first loaded Matter entry are used by the
   services.
+
+## Roadmap and feature requests
+
+Planned, not implemented yet:
+
+- **Stale UniFi fabric detection**
+  ([issue 1](https://github.com/somecatguy/ha-unifi-matter-sync/issues/1)).
+  Read the device's fabric table (attribute path 0/62/1), recognise a UniFi
+  fabric by vendor id 5587 and report a new state instead of attempting an
+  add that UniFi would reject. Fabrics will never be removed automatically.
+  This is not implemented yet; until then, see
+  [Troubleshooting](#troubleshooting).
+- A security review before 1.0.
+- Submission to the HACS default list.
+
+Found a bug or want a feature? Please file a
+[GitHub issue](https://github.com/somecatguy/ha-unifi-matter-sync/issues).
 
 ## Development
 
