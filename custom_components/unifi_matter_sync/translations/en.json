@@ -192,6 +192,9 @@
     "missing_unconfirmed": {
       "message": "Missing in UniFi is not confirmed: other devices of this model were matched by IPv6 address, and this device has no own address evidence that rules UniFi out. It is never added automatically. Check the UniFi UI, then map it manually or share it by hand."
     },
+    "stale_unifi_fabric": {
+      "message": "This device still holds UniFi's fabric although UniFi does not list it. Remove the stale Ubiquiti fabric in Home Assistant (device menu, Manage fabrics), then run the report again."
+    },
     "commissioning_window_open_failed": {
       "message": "Home Assistant's Matter server could not open a commissioning window ({error_class}). Nothing was sent to UniFi."
     },

@@ -12,6 +12,8 @@ Accessed internals (unverified on the target HA version, see README):
 - MatterNode.node_id, .available, .is_bridge_device, .device_info, .node_data.attributes
 - GeneralDiagnostics NetworkInterfaces (0/51/0), parsed tolerantly; anything
   that cannot be parsed is skipped and nothing here ever raises
+- OperationalCredentials Fabrics (0/62/1), parsed just as tolerantly; only
+  the vendor id and a boolean from the label are read, unreadable is unknown
 - Device registry identifiers ("matter", "deviceid_<fabric>-<node>-MatterNodeDevice")
 """
 
@@ -69,6 +71,19 @@ _INTERFACE_TYPE_THREAD = 4
 _INTERFACE_TYPE_OTHER = -1
 _HEX_ADDRESS = re.compile(r"[0-9A-Fa-f]{32}")
 _OCTET_PREFIXES = ("hex:", "b64:", "base64:")
+# OperationalCredentials Fabrics. Struct field ids: 1 RootPublicKey,
+# 2 VendorID, 3 FabricID, 4 NodeID, 5 Label, 254 FabricIndex. Only the vendor
+# id and a boolean derived from the label are ever read; the other fields are
+# never touched or kept.
+_FABRICS = "0/62/1"
+_FIELD_VENDOR_ID = 2
+_FIELD_LABEL = 5
+_VENDOR_FIELD_NAMES = ("VendorID", "vendorId", "vendor_id", "vendorID")
+_LABEL_FIELD_NAMES = ("Label", "label")
+# Connectivity Standards Alliance vendor id of Ubiquiti Inc.
+UNIFI_VENDOR_ID = 5587
+_UNIFI_LABEL_WORDS = ("unifi", "ubiquiti")
+_SCALARS = (str, bytes, bytearray, int, float, list, tuple)
 
 # A revoke that hangs must not hold the sync lock forever.
 REVOKE_TIMEOUT = 10.0
@@ -274,6 +289,67 @@ def parse_network_interfaces(value: Any, thread_confirmed: bool) -> tuple[str, .
         return ()
 
 
+def _vendor_id(value: Any) -> int | None:
+    """Return a vendor id from an int, a decimal or 0x hex string, else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isdigit():
+            return int(text)
+        if text[:2].casefold() == "0x" and text[2:] and _is_hex(text[2:]):
+            return int(text[2:], 16)
+    return None
+
+
+def _is_hex(text: str) -> bool:
+    return all(char in "0123456789abcdefABCDEF" for char in text)
+
+
+def _label_says_unifi(value: Any) -> bool | None:
+    """Return whether a label names UniFi, None when there is no text label."""
+    if not isinstance(value, str):
+        return None
+    folded = value.casefold()
+    return any(word in folded for word in _UNIFI_LABEL_WORDS)
+
+
+def _fabric_is_unifi(entry: Any) -> bool | None:
+    """Return True or False for one fabric entry, None when it is unreadable.
+
+    UniFi's fabric is recognised by vendor id; the label is only a fallback
+    when the vendor id is missing or unreadable.
+    """
+    if entry is None or isinstance(entry, _SCALARS):
+        return None
+    vendor = _vendor_id(_struct_field(entry, _FIELD_VENDOR_ID, _VENDOR_FIELD_NAMES))
+    if vendor is not None:
+        return vendor == UNIFI_VENDOR_ID
+    return _label_says_unifi(_struct_field(entry, _FIELD_LABEL, _LABEL_FIELD_NAMES))
+
+
+def parse_fabrics(value: Any) -> tuple[bool | None, int | None]:
+    """Return (UniFi fabric present, number of fabrics) from 0/62/1.
+
+    (None, None) when the attribute is not a list. With an unreadable entry
+    the answer is True only when another entry is UniFi's, else None
+    (unknown). Never raises and never keeps an identifier, key or label.
+    """
+    try:
+        if not isinstance(value, list | tuple):
+            return None, None
+        verdicts = [_fabric_is_unifi(entry) for entry in value]
+        if any(verdict is True for verdict in verdicts):
+            return True, len(verdicts)
+        if any(verdict is None for verdict in verdicts):
+            return None, len(verdicts)
+        return False, len(verdicts)
+    except Exception:  # noqa: BLE001 - unknown live encoding, never raise
+        return None, None
+
+
 def _is_battery_or_icd(attributes: Mapping[str, Any]) -> bool:
     for path, value in attributes.items():
         parts = path.split("/")
@@ -365,6 +441,7 @@ async def async_get_nodes(
         model = (device.model if device else None) or _info(raw, "productName")
         attributes = _node_attributes(raw)
         thread_confirmed = _thread_confirmed(attributes)
+        unifi_fabric, fabric_count = parse_fabrics(attributes.get(_FABRICS))
         nodes.append(
             HaMatterNode(
                 node_id=node_id,
@@ -385,6 +462,8 @@ async def async_get_nodes(
                 ipv6_addresses=parse_network_interfaces(
                     attributes.get(_NETWORK_INTERFACES), thread_confirmed
                 ),
+                unifi_fabric=unifi_fabric,
+                fabric_count=fabric_count,
             )
         )
     return nodes

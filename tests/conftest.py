@@ -103,6 +103,7 @@ def add_ha_nodes(
                 vendor=spec.get("vendor", ""),
                 model=spec.get("model", ""),
                 fabrics=spec.get("fabrics"),
+                fabric_table=spec.get("fabric_table"),
             )
         )
         device = registry.async_get_or_create(

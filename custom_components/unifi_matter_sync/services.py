@@ -88,6 +88,10 @@ def summarize_report(report: SyncReport) -> dict[str, Any]:
         "ipv6_evidence": report.ipv6_evidence.as_dict()
         if report.ipv6_evidence is not None
         else None,
+        "stale_unifi_fabric": report.count(MatchState.STALE_UNIFI_FABRIC),
+        "fabric_evidence": report.fabric_evidence.as_dict()
+        if report.fabric_evidence is not None
+        else None,
         "devices": [
             {
                 "name": r.node.name,
