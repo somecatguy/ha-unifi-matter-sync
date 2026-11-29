@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -97,7 +98,7 @@ def test_model_is_sleepy() -> None:
 
 
 @pytest.mark.parametrize(
-    ("given", "expected"), [(None, 180), (1, 120), (999, 300), (200, 200)]
+    ("given", "expected"), [(None, 180), (1, 180), (120, 180), (999, 300), (200, 200)]
 )
 def test_clamp_timeout(given: int | None, expected: int) -> None:
     assert matter_source.clamp_timeout(given) == expected
@@ -165,3 +166,55 @@ def test_build_revoke_command_without_chip() -> None:
 async def test_node_id_for_device_unknown(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError):
         matter_source.node_id_for_device(hass, "missing")
+
+
+async def test_hanging_revoke_times_out(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    fake_matter_client: FakeMatterClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # F7: a revoke that never answers is cut off and reported as unsupported.
+    caplog.set_level("INFO")
+    fake_matter_client.revoke_wait = asyncio.Event()  # never set
+    with patch.object(matter_source, "REVOKE_TIMEOUT", 0.05):
+        assert await matter_source.async_revoke_commissioning(hass, 1) is False
+    assert fake_matter_client.revoke_calls == [1]
+    assert "revoke unsupported" in caplog.text
+    assert "revoked" not in caplog.text.replace("revoke unsupported", "")
+
+
+async def test_fabric_and_thread_confirmation_attributes(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    add_ha_nodes(
+        hass,
+        matter_entry,
+        fake_matter_client,
+        [
+            {"node_id": 1, "name": "a", "feature_map": 2, "fabrics": (5, 5)},
+            {"node_id": 2, "name": "b", "feature_map": None},
+            {"node_id": 3, "name": "c", "feature_map": 1},
+        ],
+    )
+    nodes = {n.node_id: n for n in await matter_source.async_get_nodes(hass)}
+    assert nodes[1].thread_confirmed and nodes[1].fabrics_full
+    # Unknown transport: still Thread for the report, never confirmed.
+    assert nodes[2].is_thread and not nodes[2].thread_confirmed
+    assert not nodes[2].fabrics_full
+    assert not nodes[3].is_thread and not nodes[3].thread_confirmed
+
+
+async def test_incomplete_window_payload_is_revoked(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    fake_matter_client.open_result = SimpleNamespace(
+        setup_manual_code=FAKE_MANUAL_CODE, setup_qr_code=None
+    )
+    with pytest.raises(HomeAssistantError):
+        await matter_source.async_open_commissioning_window(hass, 1, 180)
+    assert fake_matter_client.revoke_calls == [1]

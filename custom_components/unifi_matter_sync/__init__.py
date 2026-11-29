@@ -5,13 +5,20 @@ Adding is opt in (write mode api), guarded and one device per run by default.
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, ISSUE_CERTIFICATE_CHANGED
+from .const import (
+    DOMAIN,
+    ISSUE_CERTIFICATE_CHANGED,
+    LATCH_STORE_RESET,
+    OPT_WRITE_HISTORY,
+)
 from .coordinator import (
     UnifiMatterSyncConfigEntry,
     UnifiMatterSyncCoordinator,
@@ -66,9 +73,26 @@ async def async_setup_entry(
 
     store = MappingStore(hass, entry.entry_id)
     await store.async_load()
+
+    def _update_options(options: dict[str, Any]) -> None:
+        hass.config_entries.async_update_entry(entry, options=options)
+
     sync_manager = SyncManager(
-        hass, client, store, entry.options, entry_data=entry.data
+        hass,
+        client,
+        store,
+        entry.options,
+        entry_data=entry.data,
+        options_updater=_update_options,
     )
+    if (
+        entry.options.get(OPT_WRITE_HISTORY)
+        and not store.has_write_history
+        and store.write_latch is None
+    ):
+        # An add was sent before, but the records are gone: without them a
+        # device could be added twice, so write mode waits for the user.
+        await sync_manager.async_latch(LATCH_STORE_RESET, None)
     coordinator = UnifiMatterSyncCoordinator(hass, entry, sync_manager)
     entry.runtime_data = UnifiMatterSyncData(
         client=client, store=store, sync_manager=sync_manager, coordinator=coordinator

@@ -102,6 +102,7 @@ def add_ha_nodes(
                 bridge=spec.get("bridge", False),
                 vendor=spec.get("vendor", ""),
                 model=spec.get("model", ""),
+                fabrics=spec.get("fabrics"),
             )
         )
         device = registry.async_get_or_create(

@@ -24,6 +24,22 @@ class HaMatterNode:
     is_test_node: bool
     ha_device_id: str | None
     added_at: datetime | None = None
+    # True only when the NetworkCommissioning feature map says Thread. The
+    # report treats an unknown transport as Thread; write mode never does.
+    thread_confirmed: bool = False
+    # OperationalCredentials SupportedFabrics (0/62/2) and CommissionedFabrics
+    # (0/62/3), when Home Assistant has them.
+    supported_fabrics: int | None = None
+    commissioned_fabrics: int | None = None
+
+    @property
+    def fabrics_full(self) -> bool:
+        """Return True when the device reports no free fabric slot."""
+        return (
+            self.supported_fabrics is not None
+            and self.commissioned_fabrics is not None
+            and self.commissioned_fabrics >= self.supported_fabrics
+        )
 
     @property
     def key(self) -> str:
@@ -112,6 +128,11 @@ class ApplyOutcome(StrEnum):
 
     ADDED = "added"
     ALREADY_PRESENT = "already_present"
+    ALREADY_ADDED = "already_added"
+    MAPPED_CLIENT_ABSENT = "mapped_client_absent"
+    THREAD_NOT_CONFIRMED = "thread_not_confirmed"
+    FABRICS_FULL = "fabrics_full"
+    OUTCOME_UNKNOWN = "outcome_unknown"
     NOT_MISSING = "not_missing"
     PENDING_RETRY = "pending_retry"
     TIMEOUT = "timeout"
@@ -131,6 +152,7 @@ class DeviceApplyResult:
     error_code: str | None = None
     unifi_node_id: int | None = None
     message: str = ""
+    reauth_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,3 +164,4 @@ class ApplyReport:
     aborted: bool = False
     latched_reason: str | None = None
     guidance: tuple[str, ...] = ()
+    reauth_reason: str | None = None

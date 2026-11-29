@@ -13,6 +13,7 @@ Accessed internals (unverified on the target HA version, see README):
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping
 from datetime import timedelta
 import logging
@@ -50,6 +51,11 @@ _POWER_SOURCE_CLUSTER = 47
 _POWER_SOURCE_BATTERY_BIT = 0x02
 _ICD_MANAGEMENT_CLUSTER = 70
 _FEATURE_MAP_ATTRIBUTE = 65532
+_SUPPORTED_FABRICS = "0/62/2"
+_COMMISSIONED_FABRICS = "0/62/3"
+
+# A revoke that hangs must not hold the sync lock forever.
+REVOKE_TIMEOUT = 10.0
 
 
 def clamp_timeout(timeout: int | None) -> int:
@@ -91,6 +97,15 @@ def _node_attributes(node: Any) -> Mapping[str, Any]:
     node_data = getattr(node, "node_data", None)
     attributes = getattr(node_data, "attributes", None)
     return attributes if isinstance(attributes, Mapping) else {}
+
+
+def _thread_confirmed(attributes: Mapping[str, Any]) -> bool:
+    feature_map = attributes.get(_NETWORK_COMMISSIONING_FEATURE_MAP)
+    return (
+        isinstance(feature_map, int)
+        and not isinstance(feature_map, bool)
+        and bool(feature_map & _THREAD_FEATURE_BIT)
+    )
 
 
 def _is_thread(attributes: Mapping[str, Any]) -> bool:
@@ -205,6 +220,9 @@ async def async_get_nodes(
                 is_test_node=node_id >= TEST_NODE_ID_MIN,
                 ha_device_id=device.id if device else None,
                 added_at=getattr(device, "created_at", None) if device else None,
+                thread_confirmed=_thread_confirmed(attributes),
+                supported_fabrics=_opt_int(attributes.get(_SUPPORTED_FABRICS)),
+                commissioned_fabrics=_opt_int(attributes.get(_COMMISSIONED_FABRICS)),
             )
         )
     return nodes
@@ -224,6 +242,8 @@ async def async_open_commissioning_window(
     manual = getattr(params, "setup_manual_code", None)
     qr_code = getattr(params, "setup_qr_code", None)
     if not isinstance(manual, str) or not isinstance(qr_code, str):
+        # The window was opened by this call, so close it again.
+        await async_revoke_commissioning(hass, node_id)
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="commissioning_window_failed"
         )
@@ -248,20 +268,21 @@ def _build_revoke_command() -> Any:
 
 
 async def async_revoke_commissioning(hass: HomeAssistant, node_id: int) -> bool:
-    """Best effort revoke of an open commissioning window."""
+    """Best effort revoke of an open commissioning window (10 s at most)."""
     try:
         client = get_matter_client(hass)
         revoke = getattr(client, "revoke_commissioning", None)
-        if callable(revoke):
-            await revoke(node_id)
-        else:
-            command = _build_revoke_command()
-            send = getattr(client, "send_device_command", None)
-            if command is None or not callable(send):
-                _LOGGER.info("revoke unsupported")
-                return False
-            await send(node_id, 0, command, timed_request_timeout_ms=5000)
-    except Exception:  # noqa: BLE001 - best effort only
+        async with asyncio.timeout(REVOKE_TIMEOUT):
+            if callable(revoke):
+                await revoke(node_id)
+            else:
+                command = _build_revoke_command()
+                send = getattr(client, "send_device_command", None)
+                if command is None or not callable(send):
+                    _LOGGER.info("revoke unsupported")
+                    return False
+                await send(node_id, 0, command, timed_request_timeout_ms=5000)
+    except Exception:  # noqa: BLE001 - best effort only, includes TimeoutError
         _LOGGER.info("revoke unsupported")
         return False
     _LOGGER.info("revoked")

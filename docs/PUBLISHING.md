@@ -18,8 +18,13 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
       11 digit manual code is accepted (the QR payload is never sent), what
       UniFi reports when the device has no free fabric slot, and whether the
       commissioning window revoke works (log says "revoked" or "revoke
-      unsupported"). Until then keep the README wording that write mode is
-      tested only against fakes.
+      unsupported"). Also check whether the matter/nodes `client_id` equals
+      the active client list id (if not, added devices keep showing as
+      missing), that a 180 s window is accepted, whether the fabric table
+      attributes 0/62/2 and 0/62/3 are present in Home Assistant, and the
+      real `created_at` clock against Home Assistant's clock (reconcile by
+      time needs them to agree). Until then keep the README wording that
+      write mode is tested only against fakes.
 - [ ] Pin every GitHub Action to a full commit SHA. Search for
       `TODO_PIN_SHA` in `.github/workflows/` and replace each `@tag` or
       `@branch` with `@<40 character SHA>  # <tag>`. Look up a SHA with, for

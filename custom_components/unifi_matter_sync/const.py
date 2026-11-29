@@ -23,8 +23,16 @@ OPT_IGNORED_DEVICES: Final = "ignored_devices"
 OPT_MANUAL_MAPPINGS: Final = "manual_mappings"
 OPT_SLEEPY_MODELS: Final = "sleepy_models"
 OPT_ALLOW_UNTESTED_VERSION: Final = "allow_untested_version"
-# Not stored: a one shot toggle in the settings step that clears pending adds.
+# Writes on an untested version need this separate toggle. It is bound to the
+# first untested version it is used on and switched off when that changes.
+OPT_ALLOW_UNTESTED_VERSION_WRITE: Final = "allow_untested_version_write"
+OPT_UNTESTED_WRITE_VERSION: Final = "untested_write_version"
+# Set before the first add POST. If storage later loads without write history,
+# write mode latches off (store_reset) until the user re-arms it.
+OPT_WRITE_HISTORY: Final = "write_history"
+# Not stored: one shot toggles in the settings step.
 OPT_CLEAR_PENDING: Final = "clear_pending"
+OPT_CLEAR_ADD_RECORDS: Final = "clear_add_records"
 
 DEFAULT_SLEEPY_MODELS: Final[tuple[str, ...]] = ("BILRESA", "HEIMAN Smoke")
 
@@ -38,7 +46,8 @@ MAX_DEVICES_DEFAULT: Final = 1
 MAX_DEVICES_LIMIT: Final = 10
 
 # Commissioning window (seconds)
-SHARE_TIMEOUT_MIN: Final = 120
+# Matter enhanced commissioning windows must stay open at least 180 s.
+SHARE_TIMEOUT_MIN: Final = 180
 SHARE_TIMEOUT_MAX: Final = 300
 SHARE_TIMEOUT_DEFAULT: Final = 180
 
@@ -59,6 +68,8 @@ ISSUE_MATTER_UNAVAILABLE: Final = "matter_unavailable"
 ISSUE_CERTIFICATE_CHANGED: Final = "certificate_changed"
 ISSUE_UNTESTED_VERSION: Final = "untested_version"
 ISSUE_WRITE_UNSUPPORTED: Final = "write_unsupported"
+ISSUE_UNTESTED_VERSION_WRITE: Final = "untested_version_write"
+LATCH_STORE_RESET: Final = "store_reset"
 
 # Storage
 STORAGE_VERSION: Final = 1

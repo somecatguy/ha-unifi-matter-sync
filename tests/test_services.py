@@ -197,7 +197,9 @@ async def test_share_code_only_in_response_and_never_logged(
     assert NOTIFICATION_ID not in pn._async_get_or_create_notifications(hass)
 
 
-@pytest.mark.parametrize(("given", "expected"), [(10, 120), (1000, 300), (240, 240)])
+@pytest.mark.parametrize(
+    ("given", "expected"), [(10, 180), (120, 180), (1000, 300), (240, 240)]
+)
 async def test_share_code_timeout_clamped(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
@@ -223,7 +225,7 @@ async def test_share_code_sleepy_device_warns(
     assert "sleepy" in response["warnings"][0]
 
 
-async def test_share_code_failure_revokes_and_hides_code(
+async def test_share_code_open_failure_does_not_revoke(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     ha_nodes: dict[int, str],
@@ -235,8 +237,8 @@ async def test_share_code_failure_revokes_and_hides_code(
     with pytest.raises(HomeAssistantError) as err:
         await _share(hass, {"device_id": ha_nodes[1], "confirm": True})
     assert err.value.translation_key == "commissioning_window_failed"
-    assert fake_matter_client.revoke_calls == [1]
-    assert "revoked" in caplog.text
+    # F5: this call never got a window, so it must not revoke one.
+    assert fake_matter_client.revoke_calls == []
 
 
 async def test_share_code_incomplete_payload_revokes(
@@ -256,7 +258,7 @@ async def test_share_code_incomplete_payload_revokes(
     assert FAKE_MANUAL_CODE not in caplog.text
 
 
-async def test_share_code_cancelled_revokes(
+async def test_share_code_cancelled_during_open_does_not_revoke(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     ha_nodes: dict[int, str],
@@ -265,7 +267,7 @@ async def test_share_code_cancelled_revokes(
     fake_matter_client.open_exc = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await _share(hass, {"device_id": ha_nodes[1], "confirm": True})
-    assert fake_matter_client.revoke_calls == [1]
+    assert fake_matter_client.revoke_calls == []
 
 
 async def test_share_code_non_matter_device(

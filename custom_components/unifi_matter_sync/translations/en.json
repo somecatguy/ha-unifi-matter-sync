@@ -70,15 +70,19 @@
           "write_mode": "Write mode",
           "ignored_devices": "Ignored devices",
           "sleepy_models": "Sleepy models",
-          "allow_untested_version": "Allow untested UniFi Network version",
-          "clear_pending": "Clear pending add attempts"
+          "allow_untested_version": "Allow reports on an untested UniFi Network version",
+          "clear_pending": "Clear pending add attempts",
+          "allow_untested_version_write": "Allow writes on an untested UniFi Network version",
+          "clear_add_records": "Clear add records and stored mappings"
         },
         "data_description": {
           "ignored_devices": "These Matter nodes are never reported.",
           "sleepy_models": "Battery devices matching these vendor or model words are skipped from bulk reports.",
-          "allow_untested_version": "Run reports and writes on a UniFi Network version that has not been tested. Off by default.",
+          "allow_untested_version": "Run reports on a UniFi Network version that has not been tested. Writes need the separate toggle below. Off by default.",
           "write_mode": "report_only never writes. api allows guarded adds through the sync service. Choosing api again after write mode was switched off by an error retries once more.",
-          "clear_pending": "A failed or timed out add blocks new attempts for that device for 30 minutes. Turn this on to clear that block now."
+          "clear_pending": "A failed add blocks that device for 30 minutes, and an add whose outcome is unknown blocks it until a later run finds it in UniFi. Turn this on, after checking the UniFi UI, to clear those blocks now.",
+          "allow_untested_version_write": "Lets write mode add devices on an untested version. It is bound to the first untested version it is used on and switches itself off when the detected version changes. Off by default.",
+          "clear_add_records": "A device added by this integration, or with a stored mapping, is never added again automatically. Turn this on only after checking the UniFi UI, to allow new adds. Stored name matches are learned again by the next report."
         }
       },
       "map_node": {
@@ -136,7 +140,7 @@
         },
         "timeout": {
           "name": "Timeout",
-          "description": "How long each commissioning window stays open, 120 to 300 seconds."
+          "description": "How long each commissioning window stays open, 180 to 300 seconds."
         }
       }
     },
@@ -154,7 +158,7 @@
         },
         "timeout": {
           "name": "Timeout",
-          "description": "How long the window stays open, 120 to 300 seconds."
+          "description": "How long the window stays open, 180 to 300 seconds."
         }
       }
     }
@@ -201,6 +205,9 @@
     },
     "apply_failed": {
       "message": "The write run could not be completed. Check the repairs and the log."
+    },
+    "session_throttled": {
+      "message": "The UniFi session expired and a new login is throttled. Try again in about a minute."
     }
   },
   "issues": {
@@ -218,7 +225,11 @@
     },
     "write_unsupported": {
       "title": "UniFi write mode switched off",
-      "description": "UniFi Network {version} did not accept adding a Matter device ({reason}). Write mode is switched off for this entry and the integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After updating UniFi or the account role, choose write mode api in the options to try again."
+      "description": "Write mode is switched off for this entry ({reason}, UniFi Network {version}). Reasons: http_403, http_404 or http_405 (UniFi refused the add), unexpected_response or unknown_status:<STATUS> (UniFi answered in a way this version does not understand), store_reset (the local add records are gone, so a device could be added twice). The integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After checking the cause, choose write mode api in the options to try again."
+    },
+    "untested_version_write": {
+      "title": "Writes paused on untested UniFi Network version",
+      "description": "UniFi Network {version} has not been tested with write mode (tested: {tested}). No device is added until you enable 'allow writes on an untested UniFi Network version' in the options. The toggle switches itself off when the detected version changes."
     }
   },
   "selector": {

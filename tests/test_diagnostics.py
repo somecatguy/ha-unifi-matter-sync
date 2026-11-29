@@ -24,6 +24,7 @@ from .fakes import (
     FAKE_PASSWORD,
     FAKE_PIN,
     FAKE_QR_CODE,
+    code_leaks,
 )
 
 
@@ -83,11 +84,16 @@ async def test_diagnostics_write_section_redacted(
         "write_mode": WRITE_MODE_API,
         "write_enabled": False,
         "latch": {"reason": "http_403", "version": "11.0.104"},
-        "pending_count": 1,
+        # A 403 means nothing was processed, so nothing stays pending.
+        "pending_count": 0,
+        "unresolved_count": 0,
+        "added_count": 0,
+        "write_history": True,
     }
     text = json.dumps(diag, default=str)
     for secret in (FAKE_MANUAL_CODE, FAKE_QR_CODE, str(FAKE_PIN)):
         assert secret not in text
+    assert code_leaks(text) == []
 
 
 def test_diagnostics_redacts_new_fields() -> None:

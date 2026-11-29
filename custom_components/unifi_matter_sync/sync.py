@@ -2,21 +2,27 @@
 
 Apply rules, all enforced here:
 - write mode must be api and not latched, and confirm must be True;
-- only MISSING nodes are candidates (never AMBIGUOUS or SKIPPED, never a
-  MISSING node whose manual mapping points at an absent client);
+- an untested Network version needs its own write toggle, bound to it;
+- only MISSING nodes with a confirmed Thread transport are candidates (never
+  AMBIGUOUS or SKIPPED), and never a node with any manual or stored mapping
+  or a recorded earlier add;
 - sleepy nodes only when explicitly targeted, mains powered nodes first;
 - devices strictly one at a time, at most max_devices (default 1);
-- a node already present in UniFi costs no window and no fabric slot;
-- any non-success exit revokes the commissioning window (best effort);
+- a node that matches a fresh UniFi list costs no window;
+- the window is revoked only when this run opened it and UniFi is not
+  queued or commissioning it;
 - a failure, timeout or unexpected error aborts the run;
-- a failed or timed out attempt blocks a new window for ADD_PENDING_TTL.
+- an attempt whose POST may have reached UniFi stays blocked until reconcile
+  or a manual clear; a FAILED attempt blocks for ADD_PENDING_TTL.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 import logging
 from typing import Any
 
@@ -32,13 +38,17 @@ from .const import (
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
     ISSUE_UNTESTED_VERSION,
+    ISSUE_UNTESTED_VERSION_WRITE,
     ISSUE_WRITE_UNSUPPORTED,
     MAX_DEVICES_DEFAULT,
     MAX_DEVICES_LIMIT,
     OPT_ALLOW_UNTESTED_VERSION,
+    OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_SLEEPY_MODELS,
+    OPT_UNTESTED_WRITE_VERSION,
+    OPT_WRITE_HISTORY,
     SHARE_TIMEOUT_DEFAULT,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
@@ -55,18 +65,24 @@ from .models import (
     SyncReport,
 )
 from .notify import async_publish_report
-from .store import MappingStore
+from .store import MappingStore, PendingAttempt
 from .unifi.api import (
+    AddAttempt,
     AddStatus,
     UnifiAddInProgress,
+    UnifiAddOutcomeUnknown,
+    UnifiAuthError,
+    UnifiCertificateChanged,
     UnifiClientProtocol,
     UnifiCommissioningFailed,
     UnifiError,
     UnifiInvalidSetupCode,
+    UnifiSessionExpired,
     UnifiWriteUnsupported,
 )
 from .unifi.endpoints import (
     NODE_STATUS_COMMISSIONED,
+    NODE_STATUS_FAILED,
     NODE_STATUSES_IN_PROGRESS,
     TESTED_NETWORK_VERSIONS,
 )
@@ -74,7 +90,23 @@ from .unifi.endpoints import (
 _LOGGER = logging.getLogger(__name__)
 
 # Outcomes that let the run continue with the next device.
-_CONTINUE = frozenset({ApplyOutcome.ADDED, ApplyOutcome.ALREADY_PRESENT})
+_CONTINUE = frozenset(
+    {ApplyOutcome.ADDED, ApplyOutcome.ALREADY_PRESENT, ApplyOutcome.NOT_MISSING}
+)
+_SESSION_MESSAGE = (
+    "the UniFi session expired and a new login is throttled; try again in "
+    "about a minute"
+)
+
+
+def _reauth_reason(err: BaseException) -> str | None:
+    """Return the reauth translation key for auth and certificate errors."""
+    cause = err.cause if isinstance(err, UnifiAddOutcomeUnknown) else err
+    if isinstance(cause, UnifiCertificateChanged):
+        return "certificate_changed"
+    if isinstance(cause, UnifiAuthError):
+        return "invalid_auth"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +142,7 @@ class SyncManager:
         store: MappingStore,
         options: Mapping[str, Any],
         entry_data: Mapping[str, Any] | None = None,
+        options_updater: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         """Initialize the manager."""
         self._hass = hass
@@ -117,11 +150,32 @@ class SyncManager:
         self._store = store
         self._options = options
         self._entry_data: Mapping[str, Any] = entry_data or {}
+        self._options_updater = options_updater
         self._lock = asyncio.Lock()
 
     def update_options(self, options: Mapping[str, Any]) -> None:
         """Replace the options snapshot used by the next plan."""
         self._options = options
+
+    def _set_options(self, options: dict[str, Any]) -> None:
+        self._options = options
+        if self._options_updater is not None:
+            self._options_updater(options)
+
+    @property
+    def busy(self) -> bool:
+        """Return True while a report, write run or share holds the lock."""
+        return self._lock.locked()
+
+    @asynccontextmanager
+    async def async_exclusive(self) -> AsyncIterator[None]:
+        """Hold the lock without waiting; refuse when anything else holds it."""
+        if self._lock.locked():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="sync_in_progress"
+            )
+        async with self._lock:
+            yield
 
     @property
     def write_mode(self) -> str:
@@ -268,16 +322,103 @@ class SyncManager:
                 translation_domain=DOMAIN, translation_key="confirm_required_for_write"
             )
         self.check_write_allowed()
-        if self._lock.locked():
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="sync_in_progress"
-            )
-        async with self._lock:
+        async with self.async_exclusive():
             return await self._async_apply_locked(
                 list(device_ids or ()),
                 max(1, min(MAX_DEVICES_LIMIT, int(max_devices))),
                 matter_source.clamp_timeout(timeout),
             )
+
+    def _untested_write_block(self, version: str | None) -> str | None:
+        """Return a blocked reason when writes on this version are not allowed."""
+        if version in TESTED_NETWORK_VERSIONS:
+            ir.async_delete_issue(self._hass, DOMAIN, ISSUE_UNTESTED_VERSION_WRITE)
+            return None
+        options = dict(self._options)
+        allowed = bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False))
+        bound = options.get(OPT_UNTESTED_WRITE_VERSION)
+        if allowed and bound is not None and bound != version:
+            # The version changed since the toggle was used: switch it off.
+            options[OPT_ALLOW_UNTESTED_VERSION_WRITE] = False
+            options.pop(OPT_UNTESTED_WRITE_VERSION, None)
+            self._set_options(options)
+            allowed = False
+        if not allowed:
+            ir.async_create_issue(
+                self._hass,
+                DOMAIN,
+                ISSUE_UNTESTED_VERSION_WRITE,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_UNTESTED_VERSION_WRITE,
+                translation_placeholders={
+                    "version": str(version),
+                    "tested": ", ".join(sorted(TESTED_NETWORK_VERSIONS)),
+                },
+            )
+            return (
+                f"Writes on untested UniFi Network {version} need 'allow writes "
+                "on an untested version' in the options."
+            )
+        if bound is None:
+            options[OPT_UNTESTED_WRITE_VERSION] = version
+            self._set_options(options)
+        return None
+
+    def _skip_reason(
+        self, result: MatchResult, now: datetime
+    ) -> DeviceApplyResult | None:
+        """Return why a MISSING node must not be added, or None."""
+        node = result.node
+        if result.strength is MatchStrength.MANUAL:
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.MAPPED_CLIENT_ABSENT,
+                message="the manual mapping points at a client UniFi does not "
+                "list; fix the mapping in the options",
+            )
+        if not node.thread_confirmed:
+            return DeviceApplyResult(
+                node, ApplyOutcome.THREAD_NOT_CONFIRMED, message="Thread not confirmed"
+            )
+        if (record := self._store.added.get(node.key)) is not None:
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.ALREADY_ADDED,
+                unifi_node_id=record.unifi_node_id,
+                message="added before by this integration; check the UniFi UI, "
+                "then clear add records in the options to allow a new add",
+            )
+        if node.key in self._store.mappings:
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.MAPPED_CLIENT_ABSENT,
+                message="the stored mapping points at a client UniFi does not "
+                "list; check the UniFi UI, then clear add records or map it "
+                "manually in the options",
+            )
+        if self._store.is_blocked(node.key, now, ADD_PENDING_TTL):
+            pending = self._store.pending[node.key]
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.PENDING_RETRY,
+                unifi_node_id=pending.unifi_node_id,
+                message=(
+                    "an earlier add may still be in UniFi and its outcome is "
+                    "unknown; check the UniFi UI, then clear pending attempts "
+                    "in the options"
+                    if pending.unresolved
+                    else "a recent attempt failed; wait 30 minutes or clear "
+                    "pending attempts in the options"
+                ),
+            )
+        if node.fabrics_full:
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.FABRICS_FULL,
+                message="the device reports no free fabric slot",
+            )
+        return None
 
     async def _async_apply_locked(
         self, device_ids: list[str], max_devices: int, timeout: int
@@ -287,9 +428,15 @@ class SyncManager:
             for device_id in device_ids
         )
         plan = await self._async_build(None, target_node_ids=targets)
-        if not plan.report.blocked_reason and await self._async_reconcile():
+        if not plan.report.blocked_reason and await self._async_reconcile(
+            plan.report.controller_version
+        ):
             plan = await self._async_build(None, target_node_ids=targets)
         report = plan.report
+        if not report.blocked_reason and (
+            blocked := self._untested_write_block(report.controller_version)
+        ):
+            report = replace(report, blocked_reason=blocked)
         if report.blocked_reason:
             async_publish_report(self._hass, report)
             return ApplyReport(report=report)
@@ -301,9 +448,7 @@ class SyncManager:
             node = result.node
             if targets and node.node_id not in targets:
                 continue
-            if result.state is not MatchState.MISSING or (
-                result.strength is MatchStrength.MANUAL
-            ):
+            if result.state is not MatchState.MISSING:
                 if targets:
                     devices.append(
                         DeviceApplyResult(
@@ -313,15 +458,8 @@ class SyncManager:
                         )
                     )
                 continue
-            if self._store.pending_since(node.key, now, ADD_PENDING_TTL):
-                devices.append(
-                    DeviceApplyResult(
-                        node,
-                        ApplyOutcome.PENDING_RETRY,
-                        message="a recent attempt failed or timed out; wait 30 "
-                        "minutes or clear pending attempts in the options",
-                    )
-                )
+            if (skip := self._skip_reason(result, now)) is not None:
+                devices.append(skip)
                 continue
             candidates.append(node)
         # Mains powered first, then by node id. Strictly one at a time.
@@ -335,9 +473,9 @@ class SyncManager:
             attempted += 1
             outcome = await self._async_apply_one(node, plan, report, timeout)
             devices.append(outcome)
-            if outcome.outcome is ApplyOutcome.WRITE_UNSUPPORTED:
-                latched = outcome.error_code
-            if outcome.outcome not in _CONTINUE:
+            if self._store.write_latch is not None:
+                latched = self._store.write_latch["reason"]
+            if outcome.outcome not in _CONTINUE or latched is not None:
                 aborted = True
                 break
         devices.extend(
@@ -373,9 +511,13 @@ class SyncManager:
             aborted=aborted,
             latched_reason=latched,
             guidance=guidance,
+            reauth_reason=next(
+                (d.reauth_reason for d in devices if d.reauth_reason), None
+            ),
         )
 
-    async def _async_latch(self, reason: str, version: str | None) -> None:
+    async def async_latch(self, reason: str, version: str | None) -> None:
+        """Switch write mode off for this entry and raise the repair issue."""
         detected = version or "unknown"
         await self._store.async_latch_write(reason, detected)
         ir.async_create_issue(
@@ -389,25 +531,61 @@ class SyncManager:
         )
         _LOGGER.warning("UniFi write mode switched off: %s", reason)
 
-    async def _async_reconcile(self) -> bool:
-        """Adopt earlier timed out adds that UniFi has since commissioned."""
-        pending = self._store.pending_unifi_nodes
-        if not pending:
+    async def _async_reconcile(self, version: str | None) -> bool:
+        """Resolve attempts whose outcome was unknown, using the node list.
+
+        Without a node id, the one node created at or after the attempt that
+        no other record claims is adopted; zero or several keep it blocked.
+        """
+        unresolved = {k: p for k, p in self._store.pending.items() if p.unresolved}
+        if not unresolved:
             return False
         try:
-            nodes = {n.node_id: n for n in await self._client.async_list_matter_nodes()}
+            nodes = await self._client.async_list_matter_nodes()
         except UnifiError as err:
             _LOGGER.debug("Reconcile skipped: %s", type(err).__name__)
             return False
+        by_id = {n.node_id: n for n in nodes}
+        claimed = {
+            p.unifi_node_id
+            for p in self._store.pending.values()
+            if p.unifi_node_id is not None
+        } | {
+            r.unifi_node_id
+            for r in self._store.added.values()
+            if r.unifi_node_id is not None
+        }
         changed = False
-        for key, unifi_node_id in pending.items():
-            node = nodes.get(unifi_node_id)
-            if node is not None and node.status == NODE_STATUS_COMMISSIONED:
-                await self._store.async_update(
-                    {key: node.client_id or str(node.node_id)}
+        for key, attempt in unresolved.items():
+            node_id = attempt.unifi_node_id
+            if node_id is None:
+                since_ms = attempt.since.timestamp() * 1000
+                found = [
+                    n
+                    for n in nodes
+                    if n.created_at is not None
+                    and n.created_at >= since_ms
+                    and n.node_id not in claimed
+                ]
+                if len(found) != 1:
+                    continue
+                node_id = found[0].node_id
+                claimed.add(node_id)
+                await self._store.async_set_pending(
+                    key, replace(attempt, unifi_node_id=node_id)
                 )
-                await self._store.async_clear_pending(key)
+            node = by_id.get(node_id)
+            if node is None:
+                continue
+            if node.status == NODE_STATUS_COMMISSIONED:
+                await self._store.async_record_added(
+                    key, dt_util.utcnow(), node_id, version, node.client_id
+                )
                 changed = True
+            elif node.status == NODE_STATUS_FAILED:
+                await self._store.async_set_pending(
+                    key, PendingAttempt(attempt.since, node_id, unresolved=False)
+                )
         return changed
 
     async def _async_current_result(
@@ -421,6 +599,33 @@ class SyncManager:
         await self._async_learn(outcome.results)
         return next(r for r in outcome.results if r.node.node_id == node.node_id)
 
+    async def _async_mark_write_history(self) -> None:
+        await self._store.async_mark_write_history()
+        if not self._options.get(OPT_WRITE_HISTORY):
+            self._set_options({**self._options, OPT_WRITE_HISTORY: True})
+
+    async def _async_settle(
+        self,
+        node: HaMatterNode,
+        attempt: AddAttempt,
+        since: datetime,
+        opened: bool,
+        *,
+        deadline_passed: bool = False,
+    ) -> None:
+        """Record an unclean exit and revoke when that is safe."""
+        if attempt.post_sent:
+            await self._store.async_set_pending(
+                node.key, PendingAttempt(since, attempt.node_id, unresolved=True)
+            )
+        else:
+            await self._store.async_clear_pending(node.key)
+        in_progress = attempt.last_status in NODE_STATUSES_IN_PROGRESS
+        if opened and (deadline_passed or not in_progress):
+            await matter_source.async_revoke_commissioning(self._hass, node.node_id)
+        elif opened:
+            _LOGGER.info("window left open while UniFi is commissioning")
+
     async def _async_apply_one(
         self, node: HaMatterNode, plan: _Plan, report: SyncReport, timeout: int
     ) -> DeviceApplyResult:
@@ -428,27 +633,24 @@ class SyncManager:
         try:
             current = await self._async_current_result(node, plan)
             if current.state is MatchState.MATCHED:
-                # Already in UniFi: no window, no fabric slot.
+                # Matches a fresh UniFi list: no window is opened.
                 return DeviceApplyResult(node, ApplyOutcome.ALREADY_PRESENT)
-            if current.state is not MatchState.MISSING or (
-                current.strength is MatchStrength.MANUAL
-            ):
+            if current.state is not MatchState.MISSING:
                 return DeviceApplyResult(
                     node,
                     ApplyOutcome.NOT_MISSING,
                     message=f"state {current.state.value}, not added",
                 )
+            if (skip := self._skip_reason(current, dt_util.utcnow())) is not None:
+                return skip
             unifi_nodes = await self._client.async_list_matter_nodes()
         except UnifiWriteUnsupported as err:
-            await self._async_latch(err.reason, version)
+            await self.async_latch(err.reason, version)
             return DeviceApplyResult(
                 node, ApplyOutcome.WRITE_UNSUPPORTED, error_code=err.reason
             )
         except UnifiError as err:
-            _LOGGER.warning("Write run aborted: %s", type(err).__name__)
-            return DeviceApplyResult(
-                node, ApplyOutcome.ERROR, message=type(err).__name__
-            )
+            return self._error_result(node, err)
         if any(n.status in NODE_STATUSES_IN_PROGRESS for n in unifi_nodes):
             return DeviceApplyResult(
                 node,
@@ -456,24 +658,29 @@ class SyncManager:
                 message="another add is queued or commissioning in UniFi",
             )
 
-        await self._store.async_mark_pending(node.key, dt_util.utcnow())
+        since = dt_util.utcnow()
+        # Blocked before anything is sent, so a crash mid add stays blocked.
+        await self._store.async_set_pending(node.key, PendingAttempt(since))
+        await self._async_mark_write_history()
+        attempt = AddAttempt()
+        opened = False
         try:
             code = await matter_source.async_open_commissioning_window(
                 self._hass, node.node_id, timeout
             )
-            result = await self._client.async_add_matter_device(code, node.name)
-        except UnifiWriteUnsupported as err:
-            # Pending stays: an unexpected answer may still have queued an add.
-            await matter_source.async_revoke_commissioning(self._hass, node.node_id)
-            await self._async_latch(err.reason, version)
-            return DeviceApplyResult(
-                node, ApplyOutcome.WRITE_UNSUPPORTED, error_code=err.reason
+            opened = True
+            result = await self._client.async_add_matter_device(
+                code, node.name, attempt
             )
         except UnifiCommissioningFailed as err:
-            await matter_source.async_revoke_commissioning(self._hass, node.node_id)
-            await self._store.async_mark_pending(
-                node.key, dt_util.utcnow(), err.node_id
+            # Terminal: UniFi said FAILED (or rejected the request outright).
+            if opened:
+                await matter_source.async_revoke_commissioning(self._hass, node.node_id)
+            await self._store.async_set_pending(
+                node.key, PendingAttempt(since, err.node_id, unresolved=False)
             )
+            if err.latch_reason:
+                await self.async_latch(err.latch_reason, version)
             _LOGGER.warning("UniFi commissioning failed: %s", err.error_code)
             return DeviceApplyResult(
                 node,
@@ -482,44 +689,92 @@ class SyncManager:
                 unifi_node_id=err.node_id,
                 message="the failed node stays in UniFi until you remove it there",
             )
-        except (UnifiAddInProgress, UnifiInvalidSetupCode) as err:
-            # Nothing was sent to UniFi.
-            await matter_source.async_revoke_commissioning(self._hass, node.node_id)
-            await self._store.async_clear_pending(node.key)
-            if isinstance(err, UnifiAddInProgress):
-                return DeviceApplyResult(
-                    node,
-                    ApplyOutcome.IN_PROGRESS_ELSEWHERE,
-                    message="another add is queued or commissioning in UniFi",
-                )
-            return DeviceApplyResult(
-                node, ApplyOutcome.ERROR, message="invalid manual pairing code"
-            )
         except BaseException as err:
-            await matter_source.async_revoke_commissioning(self._hass, node.node_id)
+            await self._async_settle(node, attempt, since, opened)
             if not isinstance(err, Exception):
                 raise
-            _LOGGER.warning("Write run aborted: %s", type(err).__name__)
-            return DeviceApplyResult(
-                node, ApplyOutcome.ERROR, message=type(err).__name__
-            )
+            return await self._async_unclean_result(node, err, attempt, version)
 
-        if (
-            result.success
-            and result.status is AddStatus.COMMISSIONED
-            and result.thread_client_id
-        ):
-            # Authoritative: the UniFi client id of the node this run added.
-            await self._store.async_update({node.key: result.thread_client_id})
-            await self._store.async_clear_pending(node.key)
-            return DeviceApplyResult(
-                node, ApplyOutcome.ADDED, unifi_node_id=result.node_id
+        if result.status is AddStatus.COMMISSIONED:
+            # Permanent record: this node is never added again automatically.
+            await self._store.async_record_added(
+                node.key,
+                dt_util.utcnow(),
+                result.node_id,
+                version,
+                result.thread_client_id,
             )
-        await matter_source.async_revoke_commissioning(self._hass, node.node_id)
-        await self._store.async_mark_pending(node.key, dt_util.utcnow(), result.node_id)
+            if result.latch_reason:
+                await self.async_latch(result.latch_reason, version)
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.ADDED,
+                unifi_node_id=result.node_id,
+                message=""
+                if result.thread_client_id
+                else "UniFi gave no client id; the add is recorded",
+            )
+        attempt.post_sent = True
+        attempt.node_id = result.node_id
+        await self._async_settle(node, attempt, since, opened, deadline_passed=True)
+        if result.latch_reason:
+            await self.async_latch(result.latch_reason, version)
         return DeviceApplyResult(
             node,
             ApplyOutcome.TIMEOUT,
             unifi_node_id=result.node_id,
-            message="no outcome from UniFi in time; a later run reconciles it",
+            message="no outcome from UniFi in time; it stays blocked until a "
+            "later run reconciles it or you clear pending attempts",
         )
+
+    def _error_result(self, node: HaMatterNode, err: Exception) -> DeviceApplyResult:
+        _LOGGER.warning("Write run aborted: %s", type(err).__name__)
+        message = (
+            _SESSION_MESSAGE
+            if isinstance(err, UnifiSessionExpired)
+            else type(err).__name__
+        )
+        return DeviceApplyResult(
+            node,
+            ApplyOutcome.ERROR,
+            message=message,
+            reauth_reason=_reauth_reason(err),
+        )
+
+    async def _async_unclean_result(
+        self,
+        node: HaMatterNode,
+        err: Exception,
+        attempt: AddAttempt,
+        version: str | None,
+    ) -> DeviceApplyResult:
+        if isinstance(err, UnifiAddOutcomeUnknown):
+            if err.latch_reason:
+                await self.async_latch(err.latch_reason, version)
+            _LOGGER.warning("UniFi add outcome unknown: %s", err.reason)
+            cause = err.cause
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.OUTCOME_UNKNOWN,
+                unifi_node_id=attempt.node_id,
+                message=_SESSION_MESSAGE
+                if isinstance(cause, UnifiSessionExpired)
+                else "UniFi may still add it; it stays blocked until reconciled",
+                reauth_reason=_reauth_reason(err),
+            )
+        if isinstance(err, UnifiWriteUnsupported):
+            await self.async_latch(err.reason, version)
+            return DeviceApplyResult(
+                node, ApplyOutcome.WRITE_UNSUPPORTED, error_code=err.reason
+            )
+        if isinstance(err, UnifiAddInProgress):
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.IN_PROGRESS_ELSEWHERE,
+                message="another add is queued or commissioning in UniFi",
+            )
+        if isinstance(err, UnifiInvalidSetupCode):
+            return DeviceApplyResult(
+                node, ApplyOutcome.ERROR, message="invalid manual pairing code"
+            )
+        return self._error_result(node, err)

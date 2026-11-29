@@ -22,6 +22,7 @@ from custom_components.unifi_matter_sync.const import (
     CONF_WRITE_MODE,
     DOMAIN,
     OPT_ALLOW_UNTESTED_VERSION,
+    OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_SLEEPY_MODELS,
@@ -316,6 +317,7 @@ async def test_options_settings(
         OPT_IGNORED_DEVICES: ["6"],
         OPT_SLEEPY_MODELS: ["BILRESA"],
         OPT_ALLOW_UNTESTED_VERSION: True,
+        OPT_ALLOW_UNTESTED_VERSION_WRITE: False,
     }
 
 
@@ -476,3 +478,38 @@ async def test_options_write_mode(
         await hass.config_entries.options.async_configure(
             result["flow_id"], {CONF_WRITE_MODE: "bogus"}
         )
+
+
+async def test_options_untested_write_toggle_rebinds(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.unifi_matter_sync.const import OPT_UNTESTED_WRITE_VERSION
+
+    async def save(**data: object) -> None:
+        result = await hass.config_entries.options.async_init(
+            setup_integration.entry_id
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "settings"}
+        )
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API, **data}
+        )
+        await hass.async_block_till_done()
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            OPT_ALLOW_UNTESTED_VERSION_WRITE: True,
+            OPT_UNTESTED_WRITE_VERSION: "11.9.999",
+        },
+    )
+    # Kept on: the binding stays.
+    await save(**{OPT_ALLOW_UNTESTED_VERSION_WRITE: True})
+    assert setup_integration.options[OPT_UNTESTED_WRITE_VERSION] == "11.9.999"
+    # Switched off, then on again: bound afresh to the next detected version.
+    await save(**{OPT_ALLOW_UNTESTED_VERSION_WRITE: False})
+    assert OPT_UNTESTED_WRITE_VERSION not in setup_integration.options
+    await save(**{OPT_ALLOW_UNTESTED_VERSION_WRITE: True})
+    assert OPT_UNTESTED_WRITE_VERSION not in setup_integration.options
+    assert setup_integration.options[OPT_ALLOW_UNTESTED_VERSION_WRITE] is True

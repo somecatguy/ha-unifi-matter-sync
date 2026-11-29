@@ -44,10 +44,14 @@ from .const import (
     ISSUE_WRITE_UNSUPPORTED,
     MATTER_DOMAIN,
     OPT_ALLOW_UNTESTED_VERSION,
+    OPT_ALLOW_UNTESTED_VERSION_WRITE,
+    OPT_CLEAR_ADD_RECORDS,
     OPT_CLEAR_PENDING,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_SLEEPY_MODELS,
+    OPT_UNTESTED_WRITE_VERSION,
+    OPT_WRITE_HISTORY,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
     WRITE_MODES,
@@ -367,20 +371,32 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 # Choosing api while latched is an explicit request to try again.
                 if write_mode == WRITE_MODE_API and latched:
                     await runtime.store.async_clear_write_latch()
+                    if options.get(OPT_WRITE_HISTORY):
+                        # Re-armed after a store reset: history starts again.
+                        await runtime.store.async_mark_write_history()
                     ir.async_delete_issue(self.hass, DOMAIN, ISSUE_WRITE_UNSUPPORTED)
                 if user_input.get(OPT_CLEAR_PENDING):
                     await runtime.store.async_clear_pending()
-            return self.async_create_entry(
-                data={
-                    **options,
-                    CONF_WRITE_MODE: write_mode,
-                    OPT_IGNORED_DEVICES: list(user_input.get(OPT_IGNORED_DEVICES, [])),
-                    OPT_SLEEPY_MODELS: list(user_input.get(OPT_SLEEPY_MODELS, [])),
-                    OPT_ALLOW_UNTESTED_VERSION: bool(
-                        user_input.get(OPT_ALLOW_UNTESTED_VERSION, False)
-                    ),
-                }
-            )
+                if user_input.get(OPT_CLEAR_ADD_RECORDS):
+                    await runtime.store.async_clear_add_records()
+            data = {
+                **options,
+                CONF_WRITE_MODE: write_mode,
+                OPT_IGNORED_DEVICES: list(user_input.get(OPT_IGNORED_DEVICES, [])),
+                OPT_SLEEPY_MODELS: list(user_input.get(OPT_SLEEPY_MODELS, [])),
+                OPT_ALLOW_UNTESTED_VERSION: bool(
+                    user_input.get(OPT_ALLOW_UNTESTED_VERSION, False)
+                ),
+                OPT_ALLOW_UNTESTED_VERSION_WRITE: bool(
+                    user_input.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
+                ),
+            }
+            if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE] or not options.get(
+                OPT_ALLOW_UNTESTED_VERSION_WRITE
+            ):
+                # Switched on now (or off): bind it to the next detected version.
+                data.pop(OPT_UNTESTED_WRITE_VERSION, None)
+            return self.async_create_entry(data=data)
         nodes = await self._async_nodes()
         if nodes is None:
             return self.async_abort(reason="matter_unavailable")
@@ -422,7 +438,14 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                     OPT_ALLOW_UNTESTED_VERSION,
                     default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
                 ): BooleanSelector(),
+                probatio.Optional(
+                    OPT_ALLOW_UNTESTED_VERSION_WRITE,
+                    default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)),
+                ): BooleanSelector(),
                 probatio.Optional(OPT_CLEAR_PENDING, default=False): BooleanSelector(),
+                probatio.Optional(
+                    OPT_CLEAR_ADD_RECORDS, default=False
+                ): BooleanSelector(),
             }
         )
         return self.async_show_form(step_id="settings", data_schema=schema)

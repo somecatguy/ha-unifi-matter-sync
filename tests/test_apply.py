@@ -19,11 +19,14 @@ from custom_components.unifi_matter_sync.const import (
     CONF_WRITE_MODE,
     DOMAIN,
     ISSUE_UNTESTED_VERSION,
+    ISSUE_UNTESTED_VERSION_WRITE,
     ISSUE_WRITE_UNSUPPORTED,
     NOTIFICATION_ID,
     OPT_ALLOW_UNTESTED_VERSION,
+    OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_CLEAR_PENDING,
     OPT_MANUAL_MAPPINGS,
+    OPT_UNTESTED_WRITE_VERSION,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
@@ -38,6 +41,7 @@ from custom_components.unifi_matter_sync.unifi.api import (
     AddStatus,
     MatterNode,
     UnifiAddInProgress,
+    UnifiAddOutcomeUnknown,
     UnifiCommissioningFailed,
     UnifiConnectionError,
     UnifiInvalidSetupCode,
@@ -50,8 +54,10 @@ from .fakes import (
     FAKE_MANUAL_CODE,
     FAKE_PIN,
     FAKE_QR_CODE,
+    FakeAdd,
     FakeMatterClient,
     FakeUnifiClient,
+    code_leaks,
 )
 
 SECRETS = (FAKE_MANUAL_CODE, FAKE_QR_CODE, str(FAKE_PIN))
@@ -94,6 +100,27 @@ def _assert_no_secrets(*texts: str) -> None:
     for text in texts:
         for secret in SECRETS:
             assert secret not in text
+        assert code_leaks(text) == [], text
+
+
+def _assert_full_log(caplog: pytest.LogCaptureFixture) -> None:
+    """The whole log (all loggers) never holds the code in any common form."""
+    code = FAKE_MANUAL_CODE
+    for form in (
+        *SECRETS,
+        f"{code[:4]}-{code[4:7]}-{code[7:]}",
+        f"{code[:4]} {code[4:7]} {code[7:]}",
+    ):
+        assert form not in caplog.text
+
+
+def _our_logs(caplog: pytest.LogCaptureFixture) -> str:
+    """Messages from this integration only (HA line numbers are random)."""
+    return "\n".join(
+        r.getMessage()
+        for r in caplog.records
+        if r.name.startswith("custom_components.unifi_matter_sync")
+    )
 
 
 async def test_dry_run_in_api_mode_makes_no_write_calls(
@@ -160,7 +187,10 @@ async def test_add_one_then_idempotent_second_run(
     assert fake_unifi.calls.count("add") == 1
     notification = pn._async_get_or_create_notifications(hass)[NOTIFICATION_ID]
     assert "Nothing to add." in notification["message"]
-    _assert_no_secrets(caplog.text, repr(first), repr(second), notification["message"])
+    _assert_full_log(caplog)
+    _assert_no_secrets(
+        _our_logs(caplog), repr(first), repr(second), notification["message"]
+    )
 
 
 async def test_identical_name_pair_resolved_by_stored_mapping(
@@ -183,6 +213,7 @@ async def test_identical_name_pair_resolved_by_stored_mapping(
     )
     freezer.tick(timedelta(hours=1))
     # UniFi lists the new clients with the same name, vendor and model.
+    fake_unifi.new_client_name = "Twin lamp"
     fake_unifi.new_client_vendor = twin["vendor"]
     fake_unifi.new_client_model = twin["model"]
     manager = _manager(api_entry)
@@ -311,7 +342,7 @@ async def test_manual_mapping_to_absent_client_is_never_added(
     await hass.async_block_till_done()
     response = await _apply(hass)
     assert response["missing"] == 1
-    assert response["results"] == []
+    assert _outcomes(response) == [("Globe lamp", "mapped_client_absent")]
     assert fake_matter_client.open_calls == []
 
 
@@ -341,7 +372,8 @@ async def test_abort_on_failure_and_no_further_devices(
     assert fake_matter_client.revoke_calls == [6]
     assert fake_unifi.calls.count("add") == 1
     assert "revoked" in caplog.text
-    _assert_no_secrets(caplog.text, repr(response))
+    _assert_full_log(caplog)
+    _assert_no_secrets(_our_logs(caplog), repr(response))
 
 
 @pytest.mark.parametrize(
@@ -353,11 +385,14 @@ async def test_abort_on_failure_and_no_further_devices(
             "timeout",
             True,
         ),
-        (RuntimeError("synthetic"), "error", True),
-        (UnifiConnectionError("TimeoutError"), "error", True),
+        # Nothing was sent: the block is lifted again.
+        (RuntimeError("synthetic"), "error", False),
+        (UnifiConnectionError("TimeoutError"), "error", False),
         (UnifiAddInProgress(), "in_progress_elsewhere", False),
         (UnifiInvalidSetupCode("bad"), "error", False),
-        (UnifiWriteUnsupported("http_403"), "write_unsupported", True),
+        (UnifiWriteUnsupported("http_403"), "write_unsupported", False),
+        # Sent, outcome unknown: stays blocked.
+        (UnifiAddOutcomeUnknown("x", 1000101), "outcome_unknown", True),
     ],
 )
 async def test_every_failure_path_revokes(
@@ -379,10 +414,11 @@ async def test_every_failure_path_revokes(
     assert "revoked" in caplog.text
     assert (api_entry.runtime_data.store.pending_count == 1) is pending
     assert "6" not in api_entry.runtime_data.store.mappings
-    _assert_no_secrets(caplog.text, repr(response))
+    _assert_full_log(caplog)
+    _assert_no_secrets(_our_logs(caplog), repr(response))
 
 
-async def test_window_open_failure_revokes_and_aborts(
+async def test_window_open_failure_does_not_revoke_and_aborts(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
@@ -393,7 +429,9 @@ async def test_window_open_failure_revokes_and_aborts(
     fake_matter_client.open_exc = RuntimeError("synthetic")
     response = await _apply(hass)
     assert _outcomes(response) == [("Globe lamp", "error")]
-    assert fake_matter_client.revoke_calls == [6]
+    # F5: this run never got a window, so it revokes nothing.
+    assert fake_matter_client.revoke_calls == []
+    assert api_entry.runtime_data.store.pending_count == 0
     assert "add" not in fake_unifi.calls
 
 
@@ -421,10 +459,18 @@ async def test_cancel_revokes_and_propagates(
     fake_unifi: FakeUnifiClient,
     fake_matter_client: FakeMatterClient,
 ) -> None:
-    fake_unifi.add_outcomes = [asyncio.CancelledError()]
+    fake_unifi.add_outcomes = [
+        FakeAdd(asyncio.CancelledError(), post_sent=True, node_id=1000101)
+    ]
+    manager = _manager(api_entry)
     with pytest.raises(asyncio.CancelledError):
-        await _manager(api_entry).async_apply(None, confirm=True)
+        await manager.async_apply(None, confirm=True)
     assert fake_matter_client.revoke_calls == [6]
+    # F15: the lock is released and the node stays blocked, with its id.
+    assert manager.busy is False
+    store = api_entry.runtime_data.store
+    assert store.pending["6"].unresolved is True
+    assert store.pending["6"].unifi_node_id == 1000101
 
 
 async def test_pending_ttl_blocks_second_window(
@@ -642,13 +688,45 @@ async def test_untested_version_blocks_writes(
     assert fake_matter_client.open_calls == []
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_UNTESTED_VERSION)
 
+    # F6: the report toggle alone does not unlock writes.
     hass.config_entries.async_update_entry(
         api_entry,
         options={CONF_WRITE_MODE: WRITE_MODE_API, OPT_ALLOW_UNTESTED_VERSION: True},
     )
     await hass.async_block_till_done()
     response = await _apply(hass)
+    assert "untested" in response["blocked_reason"]
+    assert fake_matter_client.open_calls == []
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_UNTESTED_VERSION_WRITE)
+    assert issue is not None
+
+    hass.config_entries.async_update_entry(
+        api_entry,
+        options={
+            **api_entry.options,
+            OPT_ALLOW_UNTESTED_VERSION_WRITE: True,
+        },
+    )
+    await hass.async_block_till_done()
+    response = await _apply(hass)
     assert _outcomes(response) == [("Globe lamp", "added")]
+    assert api_entry.options[OPT_UNTESTED_WRITE_VERSION] == "11.9.999"
+    record = api_entry.runtime_data.store.added["6"]
+    assert record.version == "11.9.999"
+
+    # A different untested version switches the write toggle off by itself.
+    fake_unifi.version = "11.9.1000"
+    response = await _apply(hass)
+    assert "untested" in response["blocked_reason"]
+    assert api_entry.options[OPT_ALLOW_UNTESTED_VERSION_WRITE] is False
+    assert OPT_UNTESTED_WRITE_VERSION not in api_entry.options
+
+    # Back on the tested version the write issue goes away.
+    fake_unifi.version = "11.0.104"
+    await _apply(hass)
+    assert (
+        ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_UNTESTED_VERSION_WRITE) is None
+    )
 
 
 async def test_timeout_is_reconciled_by_a_later_run(
@@ -663,7 +741,8 @@ async def test_timeout_is_reconciled_by_a_later_run(
     response = await _apply(hass)
     assert _outcomes(response) == [("Globe lamp", "timeout")]
     store = api_entry.runtime_data.store
-    assert store.pending_unifi_nodes == {"6": 1000101}
+    assert store.pending["6"].unifi_node_id == 1000101
+    assert store.pending["6"].unresolved is True
     # UniFi finished it later.
     fake_unifi.matter_nodes = [
         MatterNode(1000101, "1000101", "COMMISSIONED", None, 1700000000000, 1)
@@ -675,6 +754,7 @@ async def test_timeout_is_reconciled_by_a_later_run(
     assert response["missing"] == 0
     assert response["results"] == []
     assert store.mappings["6"] == "1000101"
+    assert store.added["6"].unifi_node_id == 1000101
     assert store.pending_count == 0
     assert len(fake_matter_client.open_calls) == 1
 

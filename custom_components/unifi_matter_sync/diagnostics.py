@@ -98,6 +98,11 @@ async def async_get_config_entry_diagnostics(
                 "write_enabled": data.sync_manager.write_enabled,
                 "latch": dict(latch) if (latch := data.store.write_latch) else None,
                 "pending_count": data.store.pending_count,
+                "unresolved_count": sum(
+                    1 for p in data.store.pending.values() if p.unresolved
+                ),
+                "added_count": len(data.store.added),
+                "write_history": data.store.has_write_history,
             },
             "report": report_dict,
         },

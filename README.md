@@ -60,17 +60,31 @@ until you have seen it work on your own console.
 - **No secrets in logs.** Response bodies are never logged. Share and setup
   codes, passwords, fingerprints and addresses never appear in logs,
   notifications, diagnostics, exceptions or the `sync` response. UniFi returns
-  the setup code masked; the client drops that field when parsing. Tests check
-  this at DEBUG level and on every error path.
+  the setup code masked; the client drops that field when parsing. UniFi
+  error codes are reduced to `[A-Z0-9_]` (anything else becomes `OTHER`)
+  before they are logged or shown. Tests check this at DEBUG level and on
+  every error path.
 - **Version gate.** Only UniFi Network 11.0.104 has been tested. Any other
-  version creates a repair issue and pauses reports and writes until you
-  enable "Allow untested UniFi Network version" in the options.
-- **Write latch.** If UniFi answers an add with 403, 404 or 405, with an
-  unexpected response shape, or lists a Matter node with an unknown status,
-  write mode is switched off for the entry (stored, survives restarts), a
+  version creates a repair issue and pauses reports until you enable "Allow
+  reports on an untested UniFi Network version". Writes on an untested
+  version need a second, separate toggle, "Allow writes on an untested UniFi
+  Network version" (off by default). It is bound to the first untested
+  version it is used on and switches itself off when the detected version
+  changes. Each add record stores the Network version it was made on.
+- **Write latch.** If UniFi refuses an add with 403, 404 or 405, answers in a
+  way this version does not understand (`unexpected_response`), or lists a
+  Matter node with an unknown status (`unknown_status:<STATUS>`), write mode
+  is switched off for the entry (stored, survives restarts), a
   `write_unsupported` repair issue names the reason and the Network version,
-  and the run returns `generate_share_code` guidance instead. The write
-  endpoint is never probed with a test request.
+  and the run returns `generate_share_code` guidance instead. When UniFi
+  accepted the add (any 2xx) but the answer was unusable, the integration
+  first waits for the outcome in the node list and latches afterwards. The
+  write endpoint is never probed with a test request.
+- **Store reset guard.** The first add sets a `write_history` marker in the
+  config entry options. If the local store later loads without its history
+  (deleted or restored from an old backup), write mode latches off with
+  reason `store_reset`, because without the add records a device could be
+  added twice. Choose write mode `api` in the options to re-arm it.
 - **Fails closed.** If the Matter integration or its client is not reachable,
   a repair issue is raised and nothing else happens.
 - **Admin only.** Both services are registered as admin services. Note that
@@ -82,28 +96,51 @@ until you have seen it work on your own console.
 - One device per run by default (`max_devices: 1`, at most 10), strictly one
   at a time, mains powered devices first.
 - Only devices in state **missing** are added. Ambiguous and skipped devices
-  never are, and neither is a device whose manual mapping points at a UniFi
-  client that is gone (fix the mapping instead). Sleepy devices are only added
-  when targeted with `device_id`.
+  never are. Sleepy devices are only added when targeted with `device_id`.
+- A device is never added when it has a manual mapping, a stored mapping or
+  an add record from an earlier run, even if UniFi no longer lists that
+  client (`mapped_client_absent` or `already_added`). Check the UniFi UI,
+  then fix the mapping or use "Clear add records and stored mappings".
+- Only devices whose NetworkCommissioning feature map confirms Thread are
+  added (`thread_not_confirmed` otherwise). The report still treats an
+  unknown transport as Thread, as in 0.1.
+- When Home Assistant knows the device's fabric table (SupportedFabrics and
+  CommissionedFabrics) and it is full, no window is opened (`fabrics_full`).
+  When those attributes are missing nothing is checked.
 - Right before opening a window the device is matched again against a fresh
-  UniFi list, so a device that is already there costs no window and no fabric
-  slot.
+  UniFi list. This only catches a device UniFi lists under a mapping or a
+  unique name, vendor and model. A device someone added in the UniFi UI that
+  UniFi lists as "Node <id>" without vendor or model is **not** recognised,
+  so it would cost a window and UniFi decides what happens.
 - UniFi gets exactly one add request per device. It is never retried
   automatically. If the response is lost, the integration looks for the new
   node in the UniFi node list instead of sending again. The only repeat is
   after a 401, which means UniFi did not process the request.
 - If UniFi is already adding a device (queued or commissioning), the run
   refuses before opening any window.
-- On any failure, timeout or cancellation the commissioning window is revoked
-  (best effort, the log only says "revoked" or "revoke unsupported"), and the
-  rest of the run is aborted.
-- After a failed or timed out attempt the same device is not tried again for
-  30 minutes. "Clear pending add attempts" in the options lifts that block.
-  A timed out add that UniFi finishes later is picked up by the next run.
-- When UniFi reports success, the new UniFi client id is stored as the mapping
-  for that device, so a second run reports nothing missing and opens no
-  window, even for identical devices.
-- Only one write run at a time; a second concurrent call is refused.
+- A failure, timeout, unknown outcome or cancellation aborts the rest of the
+  run. The commissioning window is revoked (best effort, at most 10 seconds;
+  the log only says "revoked" or "revoke unsupported") only when this run
+  opened it, and never while UniFi still reports the device as queued or
+  commissioning; then the window is left to expire by itself.
+- After UniFi reports FAILED, the device is not tried again for 30 minutes.
+  When the add may have reached UniFi but the outcome is unknown (timeout,
+  lost response, auth error while waiting, cancellation), the device stays
+  blocked with no time limit. A later run resolves it from the UniFi node
+  list (by the node id, or by the single new node created after the attempt;
+  several candidates keep it blocked). "Clear pending add attempts" in the
+  options lifts all blocks.
+- When UniFi reports success, a permanent add record (UniFi node id, time,
+  Network version) is stored, plus the mapping to the UniFi client id when
+  UniFi gives one. **What is guaranteed:** that device is never added again
+  automatically. **What is not:** that the next report shows it as matched.
+  That only happens when the UniFi client id from the node list equals the
+  id in the active client list, which has not been verified; otherwise the
+  device keeps showing as missing (with `already_added` in write runs) until
+  you map it manually.
+- Only one write run or share code at a time; a concurrent call is refused.
+- A Matter node that gets a new node id in Home Assistant (for example after
+  re-pairing it) is treated as a new device.
 
 ## Requirements
 
@@ -170,8 +207,11 @@ Clients that only exist in UniFi are listed as "Only in UniFi (no action)".
 
 - **Settings:** write mode (`report_only` or `api`), ignored devices, sleepy
   model words (defaults: `BILRESA`, `HEIMAN Smoke`; battery powered and ICD
-  nodes are also treated as sleepy), allow untested UniFi Network version, and
-  "Clear pending add attempts". After the write latch switched write mode off,
+  nodes are also treated as sleepy), allow reports on an untested UniFi
+  Network version, allow writes on an untested version, "Clear pending add
+  attempts" and "Clear add records and stored mappings" (stored name matches
+  are learned again by the next report). After the write latch switched
+  write mode off,
   the settings show `report_only`; choosing `api` again clears the latch and
   allows one more try.
 - **Map a device manually:** pick a Home Assistant Matter device, then pick
@@ -214,13 +254,20 @@ response_variable: result
   is refused with a translated error and nothing is sent.
 - `device_id` limits the run to that device (this is also the only way a
   sleepy device is added).
-- `timeout` is the commissioning window length, clamped to 120..300 seconds.
-  The integration waits for UniFi for the window length plus 30 seconds.
+- `timeout` is the commissioning window length, clamped to 180..300 seconds
+  (180 is the Matter minimum for an enhanced window; to be verified live).
+  The integration polls UniFi every 5 seconds for the window length plus 30
+  seconds.
 - The response holds the report plus `results` (one entry per device:
-  `added`, `already_present`, `not_missing`, `pending_retry`, `timeout`,
-  `failed` with the UniFi `error_code`, `in_progress_elsewhere`,
-  `write_unsupported`, `error` or `not_attempted`), `aborted`,
-  `latched_reason` and `guidance`. It never contains a code.
+  `added`, `already_present`, `already_added`, `mapped_client_absent`,
+  `thread_not_confirmed`, `fabrics_full`, `not_missing`, `pending_retry`,
+  `timeout`, `outcome_unknown`, `failed` with the UniFi `error_code`,
+  `in_progress_elsewhere`, `write_unsupported`, `error` or `not_attempted`),
+  `aborted`, `latched_reason` and `guidance`. It never contains a code.
+- An auth or certificate error during a write run starts re-authentication
+  (and the certificate repair issue), like a report does. A session that
+  expired while logins are throttled gives a clear "try again in about a
+  minute" error.
 
 Generate a share code for one device:
 
@@ -234,12 +281,16 @@ response_variable: share
 ```
 
 - `confirm: true` is required.
-- `timeout` is clamped to 120..300 seconds (default 180).
+- `timeout` is clamped to 180..300 seconds (default 180).
 - The code is returned **only** in the service response. It is never put in a
-  notification or a log.
-- If anything fails after the window was requested, the integration tries to
-  revoke the window. If the call succeeds, the window simply expires after
-  the timeout.
+  notification or a log by this integration. If you call it from an
+  automation or script with `response_variable`, the response (with the code)
+  can end up in the saved automation trace.
+- It is refused while a write run is active, and a write run is refused while
+  a share is being generated.
+- The integration revokes a window only if this call opened it and something
+  failed afterwards. If the call succeeds, the window simply expires after the
+  timeout.
 - For a sleepy device the response contains a warning: wake the device right
   before using the code.
 - **Generating a code adds nothing to any fabric** unless someone uses the
@@ -285,6 +336,11 @@ the UniFi `error_code` is shown.
 - **UniFi field mapping** for the V2 active client list is based on the
   documented field names and has only been tested against synthetic data.
   Missing keys are tolerated.
+- UniFi keeps the **last 4 digits** of every setup code it was given (the
+  node list shows it masked as `*******1234`). The integration never stores
+  or logs it.
+- The Matter server add-on may log commissioning parameters at debug level.
+  Keep its log level at info or higher while generating codes.
 - **Write mode is verified only against fakes** and a request shape captured
   from the UniFi Network 11.0.104 web UI (`POST .../v2/api/site/<site>/matter/nodes`
   with the 11 digit manual code, then polling the node list). Unverified: the

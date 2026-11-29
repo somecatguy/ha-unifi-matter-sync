@@ -1,0 +1,13 @@
+[
+  {
+    "type": "MATTER_THREAD",
+    "id": "2000007",
+    "display_name": "Node 1000007",
+    "status": "online",
+    "first_seen": 1767400000,
+    "ipv6_address": ["fd00:db8::7:1"],
+    "network_name": "ExampleThread",
+    "uplink_name": "Example Border Router",
+    "matter": {"status": "COMMISSIONED", "setup_code": "*******0000"}
+  }
+]

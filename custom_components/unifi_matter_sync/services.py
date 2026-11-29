@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from contextlib import AbstractAsyncContextManager, nullcontext
+from typing import Any, NoReturn
 
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -28,9 +29,14 @@ from .const import (
     SHARE_TIMEOUT_MAX,
     SHARE_TIMEOUT_MIN,
 )
-from .coordinator import UnifiMatterSyncConfigEntry
+from .coordinator import UnifiMatterSyncConfigEntry, async_create_certificate_issue
 from .models import ApplyReport, MatchState, SyncReport
-from .unifi.api import UnifiError
+from .unifi.api import (
+    UnifiAuthError,
+    UnifiCertificateChanged,
+    UnifiError,
+    UnifiSessionExpired,
+)
 
 SYNC_SCHEMA = probatio.Schema(
     {
@@ -101,6 +107,19 @@ def summarize_report(report: SyncReport) -> dict[str, Any]:
     }
 
 
+def _raise_reauth(
+    hass: HomeAssistant,
+    entry: UnifiMatterSyncConfigEntry,
+    reason: str,
+    err: Exception | None,
+) -> NoReturn:
+    """Raise like the coordinator does: repair issue if needed, then reauth."""
+    if reason == "certificate_changed":
+        async_create_certificate_issue(hass)
+    entry.async_start_reauth(hass)
+    raise HomeAssistantError(translation_domain=DOMAIN, translation_key=reason) from err
+
+
 def summarize_apply(applied: ApplyReport) -> dict[str, Any]:
     """Return the write run response. Never contains a code."""
     return {
@@ -144,11 +163,21 @@ async def _async_sync(call: ServiceCall) -> dict[str, Any] | None:
                 confirm=True,
                 timeout=call.data[ATTR_TIMEOUT],
             )
+        except UnifiCertificateChanged as err:
+            _raise_reauth(hass, entry, "certificate_changed", err)
+        except UnifiAuthError as err:
+            _raise_reauth(hass, entry, "invalid_auth", err)
+        except UnifiSessionExpired as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="session_throttled"
+            ) from err
         except UnifiError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="apply_failed"
             ) from err
         data.coordinator.async_set_updated_data(applied.report)
+        if applied.reauth_reason:
+            _raise_reauth(hass, entry, applied.reauth_reason, None)
         return summarize_apply(applied) if call.return_response else None
     if device_id:
         try:
@@ -191,24 +220,37 @@ async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
     # A sleepy device is only ever targeted explicitly here, so it is allowed
     # with a warning instead of being refused.
     warnings = [SLEEPY_WARNING] if node.is_sleepy else []
-    try:
-        code = await matter_source.async_open_commissioning_window(
-            hass, node_id, timeout
-        )
-        return {
-            "manual_code": code.manual_code,
-            "qr_code": code.qr_code,
-            "expires_at": code.expires_at.isoformat(),
-            "timeout": timeout,
-            "warnings": warnings,
-        }
-    except BaseException as err:
-        await matter_source.async_revoke_commissioning(hass, node_id)
-        if isinstance(err, HomeAssistantError) or not isinstance(err, Exception):
-            raise
-        raise HomeAssistantError(
-            translation_domain=DOMAIN, translation_key="commissioning_window_failed"
-        ) from err
+    # Never share while a write run (or another share) is using a window.
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    guard: AbstractAsyncContextManager[None] = (
+        entries[0].runtime_data.sync_manager.async_exclusive()
+        if entries
+        else nullcontext()
+    )
+    async with guard:
+        opened = False
+        try:
+            code = await matter_source.async_open_commissioning_window(
+                hass, node_id, timeout
+            )
+            opened = True
+            return {
+                "manual_code": code.manual_code,
+                "qr_code": code.qr_code,
+                "expires_at": code.expires_at.isoformat(),
+                "timeout": timeout,
+                "warnings": warnings,
+            }
+        except BaseException as err:
+            # Only revoke a window this call opened.
+            if opened:
+                await matter_source.async_revoke_commissioning(hass, node_id)
+            if isinstance(err, HomeAssistantError) or not isinstance(err, Exception):
+                raise
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="commissioning_window_failed",
+            ) from err
 
 
 @callback

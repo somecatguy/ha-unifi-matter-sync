@@ -6,6 +6,7 @@ Codes used here are obviously fake 11 digit strings.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from datetime import UTC, datetime, timedelta
 import logging
@@ -18,15 +19,18 @@ import pytest
 
 from custom_components.unifi_matter_sync.unifi import client as client_mod, endpoints
 from custom_components.unifi_matter_sync.unifi.api import (
+    AddAttempt,
     AddStatus,
     MatterShareCode,
     UnifiAddInProgress,
+    UnifiAddOutcomeUnknown,
     UnifiAuthError,
     UnifiCommissioningFailed,
     UnifiConnectionError,
     UnifiError,
     UnifiInvalidSetupCode,
     UnifiRateLimited,
+    UnifiSessionExpired,
     UnifiWriteUnsupported,
 )
 from custom_components.unifi_matter_sync.unifi.client import (
@@ -42,6 +46,7 @@ from .fakes import (
     FAKE_QR_CODE,
     FakeResponse,
     FakeSession,
+    code_leaks,
     load_fixture,
 )
 
@@ -149,7 +154,7 @@ async def test_add_happy_path_queued_commissioning_commissioned() -> None:
     assert len(sent) == 1
     assert sent[0]["json"] == {"setup_code": FAKE_MANUAL_CODE}
     assert sent[0]["headers"]["x-csrf-token"] == "csrf-1"
-    assert clock.sleeps == [3.0, 3.0, 3.0]
+    assert clock.sleeps == [5.0, 5.0, 5.0]
     assert_only_allowlisted(session)
 
 
@@ -163,7 +168,7 @@ async def test_add_strips_spaces_and_dashes() -> None:
             history(node("COMMISSIONED")),
         ]
     )
-    await make(session, clock).async_add_matter_device(share("1111-111 1111"), "n")
+    await make(session, clock).async_add_matter_device(share("7391-582 6041"), "n")
     assert posts(session)[0]["json"] == {"setup_code": FAKE_MANUAL_CODE}
 
 
@@ -190,8 +195,8 @@ async def test_invalid_code_refused_before_any_request(bad: str) -> None:
 
 def test_normalize_manual_code_non_string() -> None:
     with pytest.raises(UnifiInvalidSetupCode):
-        normalize_manual_code(11111111111)
-    assert normalize_manual_code(" 1111 1111 111 ") == FAKE_MANUAL_CODE
+        normalize_manual_code(73915826041)
+    assert normalize_manual_code(" 7391 5826 041 ") == FAKE_MANUAL_CODE
 
 
 async def test_failed_raises_with_error_code_and_deletes_nothing() -> None:
@@ -232,7 +237,7 @@ async def test_timeout_returns_timeout_result_with_node_id() -> None:
     assert result.success is False
     assert result.status is AddStatus.TIMEOUT
     assert result.node_id == 1000099
-    assert len(clock.sleeps) == 10
+    assert len(clock.sleeps) == 6
     assert len(posts(session)) == 1
 
 
@@ -245,7 +250,7 @@ async def test_timeout_budget_is_window_plus_grace() -> None:
     result = await make(session, clock).async_add_matter_device(share(seconds=120), "n")
     assert result.status is AddStatus.TIMEOUT
     # 120 s window plus 30 s grace, polled every 3 s.
-    assert 49 <= len(clock.sleeps) <= 50
+    assert 29 <= len(clock.sleeps) <= 30
 
 
 @pytest.mark.parametrize(
@@ -282,15 +287,18 @@ async def test_post_lost_response_and_nothing_appears_times_out() -> None:
     assert len(posts(session)) == 1
 
 
-async def test_reconcile_with_two_new_nodes_is_a_failure() -> None:
+async def test_reconcile_with_two_new_nodes_is_outcome_unknown() -> None:
     clock = Clock()
     other = node("QUEUED", node_id=1000098, client_id="1000098")
     session = FakeSession(
         [login_ok(), history(), TimeoutError(), history(node("QUEUED"), other)]
     )
-    with pytest.raises(UnifiCommissioningFailed) as err:
-        await make(session, clock).async_add_matter_device(share(), "n")
-    assert err.value.error_code == "RECONCILE_AMBIGUOUS"
+    attempt = AddAttempt()
+    with pytest.raises(UnifiAddOutcomeUnknown) as err:
+        await make(session, clock).async_add_matter_device(share(), "n", attempt)
+    assert err.value.reason == "reconcile_ambiguous"
+    assert err.value.post_sent is True
+    assert attempt.post_sent is True and attempt.node_id is None
     assert len(posts(session)) == 1
 
 
@@ -408,35 +416,140 @@ async def test_unknown_status_in_snapshot_latches_before_post() -> None:
     session = FakeSession([login_ok(), history(node("REMOVING", node_id=1000050))])
     with pytest.raises(UnifiWriteUnsupported) as err:
         await make(session, Clock()).async_add_matter_device(share(), "n")
-    assert err.value.reason == "unknown_status"
+    # F9: the sanitized status is part of the latch reason.
+    assert err.value.reason == "unknown_status:REMOVING"
     assert posts(session) == []
 
 
-async def test_unknown_status_while_polling_latches() -> None:
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [("PAUSED", "unknown_status:PAUSED"), ("odd-status 1", "unknown_status:OTHER")],
+)
+async def test_unknown_status_while_polling_is_outcome_unknown(
+    status: str, reason: str
+) -> None:
     session = FakeSession(
-        [login_ok(), history(), FakeResponse(202, node()), history(node("PAUSED"))]
+        [
+            login_ok(),
+            history(),
+            FakeResponse(202, node()),
+            history(node("COMMISSIONING")),
+            history(node(status)),
+        ]
     )
-    with pytest.raises(UnifiWriteUnsupported) as err:
-        await make(session, Clock()).async_add_matter_device(share(), "n")
-    assert err.value.reason == "unknown_status"
+    attempt = AddAttempt()
+    with pytest.raises(UnifiAddOutcomeUnknown) as err:
+        await make(session, Clock()).async_add_matter_device(share(), "n", attempt)
+    assert err.value.latch_reason == reason
+    assert err.value.node_id == 1000099
+    assert attempt.last_status == "COMMISSIONING"
     assert len(posts(session)) == 1
 
 
 @pytest.mark.parametrize(
     "response",
     [
+        FakeResponse(202, None),
         FakeResponse(202, {"unexpected": True}),
         FakeResponse(202, [1, 2]),
         FakeResponse(202, ValueError("not json")),
         FakeResponse(202, node(node_id="1000099")),
     ],
+    ids=["empty", "dict", "list", "not_json", "string_id"],
 )
-async def test_unexpected_add_response_shape_latches(response: FakeResponse) -> None:
-    session = FakeSession([login_ok(), history(), response])
-    with pytest.raises(UnifiWriteUnsupported) as err:
-        await make(session, Clock()).async_add_matter_device(share(), "n")
-    assert err.value.reason == "unexpected_response"
+async def test_unusable_2xx_body_waits_for_outcome_then_latches(
+    response: FakeResponse,
+) -> None:
+    # F3: a 2xx means UniFi took it. Reconcile by diff, latch only afterwards.
+    clock = Clock()
+    session = FakeSession(
+        [login_ok(), history(), response, history(node("COMMISSIONED"))]
+    )
+    attempt = AddAttempt()
+    result = await make(session, clock).async_add_matter_device(share(), "n", attempt)
+    assert result.status is AddStatus.COMMISSIONED
+    assert result.node_id == 1000099
+    assert result.latch_reason == "unexpected_response"
+    assert attempt.post_sent is True
     assert len(posts(session)) == 1
+
+
+async def test_unusable_2xx_body_then_failed_carries_latch_reason() -> None:
+    session = FakeSession(
+        [
+            login_ok(),
+            history(),
+            FakeResponse(202, None),
+            history(node("FAILED", error_code="COMMISSIONING_REJECTED")),
+        ]
+    )
+    with pytest.raises(UnifiCommissioningFailed) as err:
+        await make(session, Clock()).async_add_matter_device(share(), "n")
+    assert err.value.latch_reason == "unexpected_response"
+    assert err.value.node_id == 1000099
+
+
+async def test_auth_error_during_poll_keeps_node_id() -> None:
+    # F2: an error after the POST never loses the node id.
+    clock = Clock()
+    session = FakeSession([login_ok()])
+    client = make(session, clock)
+    await client.async_login()
+    clock.now += 61
+    session.queue(
+        history(), FakeResponse(202, node()), FakeResponse(401), FakeResponse(401)
+    )
+    attempt = AddAttempt()
+    with pytest.raises(UnifiAddOutcomeUnknown) as err:
+        await client.async_add_matter_device(share(), "n", attempt)
+    assert isinstance(err.value.cause, UnifiAuthError)
+    assert err.value.node_id == 1000099
+    assert attempt.post_sent is True and attempt.node_id == 1000099
+
+
+async def test_session_expiry_with_throttled_login_is_explicit() -> None:
+    # F12: a 401 that needs a login inside the 60 s throttle is reported as
+    # an expired session, not as a generic rate limit.
+    clock = Clock()
+    session = FakeSession(
+        [login_ok(), history(), FakeResponse(202, node()), FakeResponse(401)]
+    )
+    with pytest.raises(UnifiAddOutcomeUnknown) as err:
+        await make(session, clock).async_add_matter_device(share(), "n")
+    assert isinstance(err.value.cause, UnifiSessionExpired)
+    session = FakeSession([login_ok(), FakeResponse(401)])
+    with pytest.raises(UnifiSessionExpired):
+        await make(session, Clock()).async_list_thread_clients()
+
+
+async def test_cancel_after_post_keeps_attempt_state() -> None:
+    clock = Clock()
+
+    async def cancel(seconds: float) -> None:
+        raise asyncio.CancelledError
+
+    session = FakeSession([login_ok(), history(), FakeResponse(202, node())])
+    client = make(session, clock)
+    client._sleep = cancel
+    attempt = AddAttempt()
+    with pytest.raises(asyncio.CancelledError):
+        await client.async_add_matter_device(share(), "n", attempt)
+    assert attempt.post_sent is True and attempt.node_id == 1000099
+    assert not client_mod._ADD_LOCK.locked()
+
+
+async def test_error_codes_are_sanitized() -> None:
+    session = FakeSession(
+        [
+            login_ok(),
+            history(),
+            FakeResponse(202, node()),
+            history(node("FAILED", error_code="bad code; 7391 drop")),
+        ]
+    )
+    with pytest.raises(UnifiCommissioningFailed) as err:
+        await make(session, Clock()).async_add_matter_device(share(), "n")
+    assert err.value.error_code == "OTHER"
 
 
 async def test_wrapped_payloads_are_accepted() -> None:
@@ -449,8 +562,10 @@ async def test_wrapped_payloads_are_accepted() -> None:
         ]
     )
     result = await make(session, Clock()).async_add_matter_device(share(), "n")
-    # client_id missing on a commissioned node falls back to the node id.
-    assert result.thread_client_id == "1000099"
+    # F1: no fallback to the node id when UniFi gives no client_id.
+    assert result.status is AddStatus.COMMISSIONED
+    assert result.thread_client_id is None
+    assert result.node_id == 1000099
 
 
 async def test_poll_errors_are_tolerated_until_outcome() -> None:
@@ -581,6 +696,7 @@ async def test_codes_never_logged_or_in_errors(
         await client.async_add_matter_device(share("MT:FAKEQRPAYLOAD0000"), "n")
     errors.append(repr(invalid.value) + str(invalid.value))
     text = caplog.text + "".join(errors)
-    for secret in (FAKE_MANUAL_CODE, FAKE_QR_CODE, "*******", "MT:FAKE", FAKE_PASSWORD):
+    for secret in (FAKE_QR_CODE, "*******", "MT:FAKE", FAKE_PASSWORD):
         assert secret not in text
+    assert code_leaks(text) == []
     assert "setup_code" not in caplog.text

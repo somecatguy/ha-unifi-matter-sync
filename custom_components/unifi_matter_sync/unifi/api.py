@@ -12,7 +12,27 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+import re
 from typing import Any, Protocol, runtime_checkable
+
+_ERROR_CODE = re.compile(r"[A-Z0-9_]{1,64}")
+_STATUS = re.compile(r"[A-Z_]{1,32}")
+
+
+def sanitize_error_code(value: object) -> str | None:
+    """Return a UniFi error code if it is [A-Z0-9_]{1,64}, else "OTHER"."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and _ERROR_CODE.fullmatch(value):
+        return value
+    return "OTHER"
+
+
+def sanitize_status(value: object) -> str:
+    """Return a status string if it is [A-Z_]{1,32}, else "OTHER"."""
+    if isinstance(value, str) and _STATUS.fullmatch(value):
+        return value
+    return "OTHER"
 
 
 class UnifiError(Exception):
@@ -31,6 +51,10 @@ class UnifiRateLimited(UnifiError):
     """Login is throttled locally or by the controller (HTTP 429)."""
 
 
+class UnifiSessionExpired(UnifiRateLimited):
+    """A 401 needed a fresh login, but logins are throttled for a minute."""
+
+
 class UnifiWriteUnsupported(UnifiError):
     """Adding devices is not supported by this console, role or version.
 
@@ -45,15 +69,50 @@ class UnifiWriteUnsupported(UnifiError):
 
 
 class UnifiCommissioningFailed(UnifiError):
-    """Adding a Matter device to UniFi failed. Nothing is deleted."""
+    """Adding a Matter device to UniFi failed. Nothing is deleted.
+
+    `latch_reason` is set when the add answer itself was unusable, so write
+    mode must be switched off now that the outcome is known.
+    """
 
     def __init__(
-        self, error_code: str | None = None, node_id: int | None = None
+        self,
+        error_code: str | None = None,
+        node_id: int | None = None,
+        latch_reason: str | None = None,
     ) -> None:
-        """Store the UniFi error code and the UniFi node id."""
-        super().__init__(error_code or "commissioning failed")
-        self.error_code = error_code
+        """Store the sanitized UniFi error code and the UniFi node id."""
+        code = sanitize_error_code(error_code)
+        super().__init__(code or "commissioning failed")
+        self.error_code = code
         self.node_id = node_id
+        self.latch_reason = latch_reason
+
+
+class UnifiAddOutcomeUnknown(UnifiError):
+    """The add POST may have been accepted, but the outcome is not known.
+
+    Raised for every error after the POST that is not a terminal status. The
+    caller must keep the device blocked until it reconciles the node list.
+    `cause` is the underlying UniFi error, when there is one.
+    """
+
+    def __init__(
+        self,
+        reason: str,
+        node_id: int | None = None,
+        *,
+        post_sent: bool = True,
+        latch_reason: str | None = None,
+        cause: UnifiError | None = None,
+    ) -> None:
+        """Store what is known about the add."""
+        super().__init__(reason)
+        self.reason = reason
+        self.node_id = node_id
+        self.post_sent = post_sent
+        self.latch_reason = latch_reason
+        self.cause = cause
 
 
 class UnifiAddInProgress(UnifiError):
@@ -140,6 +199,20 @@ class MatterShareCode:
         return "MatterShareCode(<redacted>)"
 
 
+@dataclass(slots=True)
+class AddAttempt:
+    """Progress of one add, updated by the client as it goes.
+
+    The caller keeps a reference, so even after a cancellation it knows
+    whether the POST may have reached UniFi, which node it became and the last
+    status seen.
+    """
+
+    post_sent: bool = False
+    node_id: int | None = None
+    last_status: str | None = None
+
+
 class AddStatus(StrEnum):
     """Terminal outcome of one add that did not raise."""
 
@@ -160,6 +233,7 @@ class AddResult:
     message: str = ""
     node_id: int | None = None
     status: AddStatus = AddStatus.TIMEOUT
+    latch_reason: str | None = None
 
 
 @runtime_checkable
@@ -182,7 +256,10 @@ class UnifiClientProtocol(Protocol):
         """Return whether the Matter node list is readable. Never mutates."""
 
     async def async_add_matter_device(
-        self, share_code: MatterShareCode, name: str
+        self,
+        share_code: MatterShareCode,
+        name: str,
+        attempt: AddAttempt | None = None,
     ) -> AddResult:
         """Add one Matter device to UniFi with a manual pairing code."""
 

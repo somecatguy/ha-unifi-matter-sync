@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 import json
 from pathlib import Path
+import re
 from types import SimpleNamespace
 from typing import Any
 
 from multidict import CIMultiDict
 
 from custom_components.unifi_matter_sync.unifi.api import (
+    AddAttempt,
     AddResult,
     AddStatus,
     MatterNode,
     MatterShareCode,
+    UnifiAddOutcomeUnknown,
+    UnifiCommissioningFailed,
     UnifiControllerInfo,
     UnifiThreadClient,
 )
@@ -31,11 +36,45 @@ FIXTURES = Path(__file__).parent / "fixtures"
 FAKE_PASSWORD = "fake-password-not-real"
 FAKE_FINGERPRINT = "ab" * 32
 OTHER_FINGERPRINT = "cd" * 32
-# Obviously fake 11 digit manual pairing code (shape only, never a real code).
-FAKE_MANUAL_CODE = "11111111111"
+# Synthetic 11 digit manual pairing code: valid shape, distinctive digits so
+# any leak of a 4 digit run is detectable. Not the code of any real device.
+FAKE_MANUAL_CODE = "73915826041"
 FAKE_QR_CODE = "FAKEQR-SYNTHETIC-PAYLOAD-0001"
 FAKE_PIN = 4242
 FAKE_FABRIC = "00000000000000AA"
+
+
+_SCRUB = (
+    # Timestamps, 32 hex ids and ULIDs contain random digits that could match
+    # a 4 digit run of the fake code by chance.
+    re.compile(r"\d{4}-\d{2}-\d{2}[T ][0-9:.+]+"),
+    re.compile(r"[0-9a-fA-F]{32}"),
+    re.compile(r"[0-9A-HJKMNP-TV-Z]{26}"),
+)
+
+
+def code_leaks(text: str, code: str = FAKE_MANUAL_CODE) -> list[str]:
+    """Return every form of the fake code found in text.
+
+    Checks the code itself, common formatted variants (4-3-4 with dashes or
+    spaces) and, after scrubbing random ids and timestamps, every run of 4 or
+    more consecutive digits of the code.
+    """
+    found = []
+    for form in (
+        code,
+        f"{code[:4]}-{code[4:7]}-{code[7:]}",
+        f"{code[:4]} {code[4:7]} {code[7:]}",
+    ):
+        if form in text:
+            found.append(form)
+    scrubbed = text
+    for pattern in _SCRUB:
+        scrubbed = pattern.sub(" ", scrubbed)
+    found.extend(
+        code[i : i + 4] for i in range(len(code) - 3) if code[i : i + 4] in scrubbed
+    )
+    return found
 
 
 def load_fixture(name: str) -> Any:
@@ -57,11 +96,23 @@ def fixture_matter_nodes() -> list[MatterNode]:
     return [parse_matter_node(r) for r in load_fixture("unifi_matter_nodes.json")]
 
 
+@dataclass
+class FakeAdd:
+    """One scripted add outcome plus what the client knew when it ended."""
+
+    outcome: AddResult | BaseException | None = None
+    post_sent: bool = False
+    node_id: int | None = None
+    last_status: str | None = None
+
+
 class FakeUnifiClient:
     """In-memory UnifiClientProtocol implementation.
 
     A successful add appends a new Thread client, the way UniFi lists a
-    commissioned device, so a second run sees it.
+    commissioned device: by default named "Node <id>" with no vendor or model.
+    `active_id_offset` makes the active client id differ from the matter/nodes
+    client_id, and `commission_without_client_id` returns no client id at all.
     """
 
     def __init__(
@@ -81,11 +132,14 @@ class FakeUnifiClient:
         self.nodes_exc: Exception | None = None
         self.matter_nodes: list[MatterNode] = []
         # Queue of AddResult or exceptions; empty means "commission it".
-        self.add_outcomes: list[AddResult | BaseException] = []
+        self.add_outcomes: list[AddResult | BaseException | FakeAdd] = []
         self.add_codes: list[str] = []
         self.add_names: list[str] = []
         self.new_client_vendor = ""
         self.new_client_model = ""
+        self.new_client_name: str | None = None
+        self.active_id_offset = 0
+        self.commission_without_client_id = False
         self.next_client_id = 1000100
         self.on_add: Any = None
         self.closed = False
@@ -118,24 +172,37 @@ class FakeUnifiClient:
         return self.nodes_exc is None
 
     async def async_add_matter_device(
-        self, share_code: MatterShareCode, name: str
+        self,
+        share_code: MatterShareCode,
+        name: str,
+        attempt: AddAttempt | None = None,
     ) -> AddResult:
         self.calls.append("add")
         self.add_codes.append(share_code.manual_code)
         self.add_names.append(name)
+        attempt = attempt if attempt is not None else AddAttempt()
         if self.on_add is not None:
             await self.on_add()
         if self.add_outcomes:
-            outcome = self.add_outcomes.pop(0)
-            if isinstance(outcome, BaseException):
-                raise outcome
-            return outcome
-        client_id = str(self.next_client_id)
+            scripted = self.add_outcomes.pop(0)
+            if not isinstance(scripted, FakeAdd):
+                scripted = _default_fake_add(scripted)
+            attempt.post_sent = scripted.post_sent
+            attempt.node_id = scripted.node_id
+            attempt.last_status = scripted.last_status
+            if isinstance(scripted.outcome, BaseException):
+                raise scripted.outcome
+            if scripted.outcome is not None:
+                return scripted.outcome
+        node_id = self.next_client_id
         self.next_client_id += 1
+        attempt.post_sent = True
+        attempt.node_id = node_id
+        attempt.last_status = "COMMISSIONED"
         self.clients.append(
             UnifiThreadClient(
-                client_id,
-                name,
+                str(node_id + self.active_id_offset),
+                self.new_client_name or f"Node {node_id}",
                 self.new_client_vendor,
                 self.new_client_model,
                 "COMMISSIONED",
@@ -145,15 +212,28 @@ class FakeUnifiClient:
         )
         return AddResult(
             success=True,
-            thread_client_id=client_id,
+            thread_client_id=None
+            if self.commission_without_client_id
+            else str(node_id),
             message="commissioned",
-            node_id=int(client_id),
+            node_id=node_id,
             status=AddStatus.COMMISSIONED,
         )
 
     async def async_close(self) -> None:
         self.calls.append("close")
         self.closed = True
+
+
+def _default_fake_add(outcome: AddResult | BaseException) -> FakeAdd:
+    """Derive what the client would have known for a plain scripted outcome."""
+    if isinstance(outcome, UnifiAddOutcomeUnknown):
+        return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
+    if isinstance(outcome, UnifiCommissioningFailed):
+        return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
+    if isinstance(outcome, AddResult):
+        return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
+    return FakeAdd(outcome)
 
 
 def make_matter_node(
@@ -166,12 +246,15 @@ def make_matter_node(
     vendor: str = "",
     model: str = "",
     label: str = "",
+    fabrics: tuple[int, int] | None = None,
 ) -> SimpleNamespace:
     """Build an object shaped like matter_server MatterNode."""
     attributes: dict[str, Any] = {}
     if feature_map is not None:
         attributes["0/49/65532"] = feature_map
     attributes["0/47/65532"] = 2 if battery else 1
+    if fabrics is not None:
+        attributes["0/62/2"], attributes["0/62/3"] = fabrics
     return SimpleNamespace(
         node_id=node_id,
         available=available,
@@ -190,9 +273,11 @@ class FakeMatterClient:
     nodes: list[SimpleNamespace] = field(default_factory=list)
     open_calls: list[tuple[int, int]] = field(default_factory=list)
     revoke_calls: list[int] = field(default_factory=list)
-    open_exc: Exception | None = None
+    open_exc: BaseException | None = None
     open_result: Any = None
     get_nodes_exc: Exception | None = None
+    open_wait: asyncio.Event | None = None
+    revoke_wait: asyncio.Event | None = None
 
     def get_nodes(self) -> list[SimpleNamespace]:
         if self.get_nodes_exc:
@@ -201,6 +286,8 @@ class FakeMatterClient:
 
     async def open_commissioning_window(self, node_id: int, timeout: int = 300) -> Any:
         self.open_calls.append((node_id, timeout))
+        if self.open_wait is not None:
+            await self.open_wait.wait()
         if self.open_exc:
             raise self.open_exc
         if self.open_result is not None:
@@ -213,6 +300,8 @@ class FakeMatterClient:
 
     async def revoke_commissioning(self, node_id: int) -> None:
         self.revoke_calls.append(node_id)
+        if self.revoke_wait is not None:
+            await self.revoke_wait.wait()
 
 
 # ---------------------------------------------------------------- aiohttp fakes
