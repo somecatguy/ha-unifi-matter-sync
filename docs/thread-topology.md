@@ -4,11 +4,8 @@ A dashboard card that draws the Thread parent chain: which border router each
 device hangs off, which devices act as Thread routers for others, the signal
 strength where UniFi reports one, and which devices are offline.
 
-> **Status:** the attributes described here arrive together with the Thread
-> health sensors (issue 6). Until that release the Thread network sensor does
-> not exist and the example card below shows nothing. The rendering code
-> (`topology.py`) is already in the integration and has no Home Assistant
-> dependency.
+The view is built from the Thread health data, so it needs Thread health
+polling to be on (the default). It is read only: no extra request is made.
 
 ## What the view shows
 
@@ -18,8 +15,16 @@ strength where UniFi reports one, and which devices are offline.
   word `offline` when UniFi reports the device offline.
 - Offline devices are also drawn with a dashed red outline in the Mermaid
   graph.
-- A device whose parent is not known is shown directly under the first border
-  router. A reference loop in the data is broken safely instead of drawn.
+- Device names are the Home Assistant device names for matched devices and the
+  UniFi names for the rest.
+- A device that hangs off another Thread device is drawn under that device,
+  linked by UniFi's own client id, so several devices with the same name stay
+  separate. A device that hangs off a border router is drawn under the router
+  whose name matches the parent name, when exactly one router has that name.
+  UniFi gives no router id, so a device with an unknown parent, or with a
+  parent name shared by two routers, is shown under the first border router
+  (sorted by name). A reference loop in the data is broken safely instead of
+  drawn.
 - No MAC addresses, IPv6 addresses or UniFi ids are ever shown. Edges are built
   from ids internally, so several devices with the same name stay separate.
 - Names are cleaned for display: markup characters, quotes, backticks, pipes
@@ -29,8 +34,9 @@ strength where UniFi reports one, and which devices are offline.
 
 ## Attributes
 
-Both are state attributes of the Thread network sensor (they arrive with the
-health sensors):
+Both are state attributes of the Thread network sensor named Channel
+(`sensor.thread_network_channel` by default). They are excluded from the
+recorder database:
 
 | Attribute | Content |
 |---|---|
@@ -39,7 +45,8 @@ health sensors):
 
 ## Example Lovelace card
 
-Replace the entity id with the id of your Thread network sensor. Home
+Check the entity id of the Channel sensor on your Thread network device and
+change it if yours differs. Home
 Assistant's Markdown card does not render Mermaid on its own; the first card
 below uses the nested list (works everywhere), the second needs a Mermaid
 capable card such as the community Mermaid card from HACS.
@@ -50,7 +57,7 @@ Markdown card with the tree:
 type: markdown
 title: Thread topology
 content: >-
-  {{ state_attr('sensor.thread_network', 'topology_tree') }}
+  {{ state_attr('sensor.thread_network_channel', 'topology_tree') }}
 ````
 
 Markdown card with a Mermaid code block (when your frontend or a custom card
@@ -62,7 +69,7 @@ title: Thread topology
 content: >-
   ```mermaid
 
-  {{ state_attr('sensor.thread_network', 'topology_mermaid') }}
+  {{ state_attr('sensor.thread_network_channel', 'topology_mermaid') }}
 
   ```
 ````

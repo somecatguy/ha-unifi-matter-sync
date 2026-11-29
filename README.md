@@ -39,7 +39,7 @@ Version 0.4 adds an optional **automatic sync**, off by default. See
 - Fires an event, creates repair issues and can call a notify service when devices
   become missing: see [Events and notifications](docs/events-and-notifications.md).
 
-Planned: a Thread topology card, see [docs/thread-topology.md](docs/thread-topology.md).
+A Thread topology card is available, see [docs/thread-topology.md](docs/thread-topology.md).
 
 ## What it does not do
 
