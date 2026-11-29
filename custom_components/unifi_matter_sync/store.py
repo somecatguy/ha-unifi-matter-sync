@@ -61,6 +61,7 @@ class _StoreData(TypedDict):
     pending: NotRequired[dict[str, dict[str, Any]]]
     added: NotRequired[dict[str, dict[str, Any]]]
     write_history: NotRequired[bool]
+    last_missing: NotRequired[list[str]]
 
 
 def _opt_int(value: Any) -> int | None:
@@ -90,6 +91,7 @@ class MappingStore:
         self._pending: dict[str, PendingAttempt] = {}
         self._added: dict[str, AddRecord] = {}
         self._write_history = False
+        self._last_missing: frozenset[str] = frozenset()
 
     async def async_load(self) -> None:
         """Load everything from disk, ignoring malformed entries."""
@@ -143,6 +145,11 @@ class MappingStore:
                     version=version if isinstance(version, str) else None,
                 )
         self._write_history = data.get("write_history") is True
+        last_missing = data.get("last_missing")
+        if isinstance(last_missing, list):
+            self._last_missing = frozenset(
+                str(k) for k in last_missing if isinstance(k, str)
+            )
 
     async def _async_save(self) -> None:
         await self._store.async_save(
@@ -168,6 +175,7 @@ class MappingStore:
                     for k, v in self._added.items()
                 },
                 "write_history": self._write_history,
+                "last_missing": sorted(self._last_missing),
             }
         )
 
@@ -280,6 +288,20 @@ class MappingStore:
         """Remember that an add POST may be sent."""
         if not self._write_history:
             self._write_history = True
+            await self._async_save()
+
+    # ------------------------------------------------------- missing set
+
+    @property
+    def last_missing(self) -> frozenset[str]:
+        """Return the node keys that were missing in the last report."""
+        return self._last_missing
+
+    async def async_set_last_missing(self, keys: Iterable[str]) -> None:
+        """Persist the missing set so a restart does not fire the event again."""
+        new = frozenset(keys)
+        if new != self._last_missing:
+            self._last_missing = new
             await self._async_save()
 
     # -------------------------------------------------------------- pending

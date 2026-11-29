@@ -26,6 +26,7 @@ from .coordinator import (
     UnifiMatterSyncData,
     async_create_certificate_issue,
 )
+from .events import MissingTracker
 from .services import async_setup_services
 from .store import MappingStore
 from .sync import SyncManager
@@ -85,6 +86,7 @@ async def async_setup_entry(
         entry.options,
         entry_data=entry.data,
         options_updater=_update_options,
+        tracker=MissingTracker(hass, entry.entry_id, store, lambda: entry.options),
     )
     if (
         entry.options.get(OPT_WRITE_HISTORY)

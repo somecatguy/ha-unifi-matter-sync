@@ -30,6 +30,8 @@ OPT_UNTESTED_WRITE_VERSION: Final = "untested_write_version"
 # Set before the first add POST. If storage later loads without write history,
 # write mode latches off (store_reset) until the user re-arms it.
 OPT_WRITE_HISTORY: Final = "write_history"
+# Optional notify service, for example notify.mobile_app_phone. Empty: off.
+OPT_NOTIFY_SERVICE: Final = "notify_service"
 # Not stored: one shot toggles in the settings step.
 OPT_CLEAR_PENDING: Final = "clear_pending"
 OPT_CLEAR_ADD_RECORDS: Final = "clear_add_records"
@@ -76,6 +78,11 @@ ATTR_MAX_DEVICES: Final = "max_devices"
 NOTIFICATION_ID: Final = "unifi_matter_sync_report"
 AUTO_NOTIFICATION_ID: Final = "unifi_matter_sync_auto_add"
 
+# Event fired when the set of missing devices changes and after every add.
+EVENT_CHANGED: Final = "unifi_matter_sync_changed"
+EVENT_REASON_MISSING_CHANGED: Final = "missing_changed"
+EVENT_REASON_ADD: Final = "add"
+
 # Repair issue ids
 ISSUE_MATTER_UNAVAILABLE: Final = "matter_unavailable"
 ISSUE_CERTIFICATE_CHANGED: Final = "certificate_changed"
@@ -83,6 +90,10 @@ ISSUE_UNTESTED_VERSION: Final = "untested_version"
 ISSUE_WRITE_UNSUPPORTED: Final = "write_unsupported"
 ISSUE_UNTESTED_VERSION_WRITE: Final = "untested_version_write"
 ISSUE_AUTO_SYNC_PAUSED: Final = "auto_sync_paused"
+# One repair issue per missing device (id is a hash of the device key), capped.
+ISSUE_MISSING_PREFIX: Final = "missing_device_"
+ISSUE_MISSING_SUMMARY: Final = "missing_summary"
+MAX_MISSING_ISSUES: Final = 20
 LATCH_STORE_RESET: Final = "store_reset"
 
 # Storage
