@@ -98,7 +98,7 @@ def test_model_is_sleepy() -> None:
 
 
 @pytest.mark.parametrize(
-    ("given", "expected"), [(None, 180), (1, 180), (120, 180), (999, 300), (200, 200)]
+    ("given", "expected"), [(None, 300), (1, 180), (120, 180), (999, 300), (200, 200)]
 )
 def test_clamp_timeout(given: int | None, expected: int) -> None:
     assert matter_source.clamp_timeout(given) == expected
@@ -110,7 +110,8 @@ async def test_open_window_maps_share_code(
     fake_matter_client: FakeMatterClient,
 ) -> None:
     code = await matter_source.async_open_commissioning_window(hass, 1, 5000)
-    assert fake_matter_client.open_calls == [(1, 300)]
+    # Clamped to 300 s: called with default arguments, like HA's share button.
+    assert fake_matter_client.open_call_args == [((1,), {})]
     assert code.manual_code == FAKE_MANUAL_CODE
     assert code.discriminator is None
     assert FAKE_MANUAL_CODE not in repr(code)

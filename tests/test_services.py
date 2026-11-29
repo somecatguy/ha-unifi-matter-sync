@@ -182,10 +182,10 @@ async def test_share_code_only_in_response_and_never_logged(
         response = await _share(hass, {"device_id": ha_nodes[1], "confirm": True})
     assert response["manual_code"] == FAKE_MANUAL_CODE
     assert response["qr_code"] == FAKE_QR_CODE
-    assert response["timeout"] == 180
+    assert response["timeout"] == 300
     assert response["warnings"] == []
     assert "setup_pin_code" not in response
-    assert fake_matter_client.open_calls == [(1, 180)]
+    assert fake_matter_client.open_call_args == [((1,), {})]
     assert fake_matter_client.revoke_calls == []
     notify_create.assert_not_called()
     from homeassistant.components import persistent_notification as pn
@@ -212,7 +212,8 @@ async def test_share_code_timeout_clamped(
         hass, {"device_id": ha_nodes[1], "confirm": True, "timeout": given}
     )
     assert response["timeout"] == expected
-    assert fake_matter_client.open_calls == [(1, expected)]
+    # 300 s uses the default arguments; anything shorter passes timeout.
+    assert fake_matter_client.open_calls == [(1, None if expected == 300 else expected)]
 
 
 async def test_share_code_sleepy_device_warns(
@@ -236,7 +237,9 @@ async def test_share_code_open_failure_does_not_revoke(
     fake_matter_client.open_exc = RuntimeError("synthetic failure")
     with pytest.raises(HomeAssistantError) as err:
         await _share(hass, {"device_id": ha_nodes[1], "confirm": True})
-    assert err.value.translation_key == "commissioning_window_failed"
+    assert err.value.translation_key == "commissioning_window_open_failed"
+    assert err.value.translation_placeholders == {"error_class": "RuntimeError"}
+    assert "synthetic failure" not in caplog.text
     # F5: this call never got a window, so it must not revoke one.
     assert fake_matter_client.revoke_calls == []
 

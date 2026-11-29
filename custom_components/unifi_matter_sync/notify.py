@@ -24,6 +24,8 @@ def _reason(result: MatchResult) -> str:
         # Name and stored matches render identically so reports stay stable
         # once a name match has been learned.
         parts.append("via manual mapping")
+    elif result.strength is MatchStrength.IPV6:
+        parts.append("via ipv6")
     if result.message:
         parts.append(result.message)
     return "; ".join(parts)
@@ -41,6 +43,9 @@ def render_report(report: SyncReport) -> str:
         f"matched: {report.count(MatchState.MATCHED)}, "
         f"skipped: {report.count(MatchState.SKIPPED)}."
     )
+    if report.ipv6_evidence is not None:
+        lines.append("")
+        lines.append(f"{report.ipv6_evidence.summary()}.")
     lines.append("")
     if report.apply_lines:
         lines.append("Write run (no codes are shown here):")

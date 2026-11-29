@@ -167,7 +167,7 @@ async def test_add_one_then_idempotent_second_run(
     assert _outcomes(first) == [("Globe lamp", "added")]
     assert first["aborted"] is False
     assert first["missing"] == 0
-    assert fake_matter_client.open_calls == [(6, 180)]
+    assert fake_matter_client.open_calls == [(6, None)]
     assert fake_matter_client.revoke_calls == []
     assert fake_unifi.add_codes == [FAKE_MANUAL_CODE]
     store = api_entry.runtime_data.store
@@ -183,7 +183,7 @@ async def test_add_one_then_idempotent_second_run(
     second = await _apply(hass)
     assert second["missing"] == 0
     assert second["results"] == []
-    assert fake_matter_client.open_calls == [(6, 180)]
+    assert fake_matter_client.open_calls == [(6, None)]
     assert fake_unifi.calls.count("add") == 1
     notification = pn._async_get_or_create_notifications(hass)[NOTIFICATION_ID]
     assert "Nothing to add." in notification["message"]
@@ -368,7 +368,7 @@ async def test_abort_on_failure_and_no_further_devices(
     ]
     assert response["aborted"] is True
     assert response["results"][0]["error_code"] == "COMMISSIONING_REJECTED"
-    assert fake_matter_client.open_calls == [(6, 180)]
+    assert fake_matter_client.open_calls == [(6, None)]
     assert fake_matter_client.revoke_calls == [6]
     assert fake_unifi.calls.count("add") == 1
     assert "revoked" in caplog.text
@@ -428,7 +428,7 @@ async def test_window_open_failure_does_not_revoke_and_aborts(
     caplog.set_level(logging.DEBUG)
     fake_matter_client.open_exc = RuntimeError("synthetic")
     response = await _apply(hass)
-    assert _outcomes(response) == [("Globe lamp", "error")]
+    assert _outcomes(response) == [("Globe lamp", "window_failed")]
     # F5: this run never got a window, so it revokes nothing.
     assert fake_matter_client.revoke_calls == []
     assert api_entry.runtime_data.store.pending_count == 0

@@ -92,6 +92,9 @@ def summarize_report(report: SyncReport) -> dict[str, Any]:
         "matched": report.count(MatchState.MATCHED),
         "skipped": report.count(MatchState.SKIPPED),
         "only_in_unifi": len(report.only_in_unifi),
+        "ipv6_evidence": report.ipv6_evidence.as_dict()
+        if report.ipv6_evidence is not None
+        else None,
         "devices": [
             {
                 "name": r.node.name,

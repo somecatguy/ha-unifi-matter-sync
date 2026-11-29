@@ -11,7 +11,8 @@ Apply rules, all enforced here:
 - a node that matches a fresh UniFi list costs no window;
 - the window is revoked only when this run opened it and UniFi is not
   queued or commissioning it;
-- a failure, timeout or unexpected error aborts the run;
+- a failure, timeout, commissioning window error or unexpected error aborts
+  the run;
 - an attempt whose POST may have reached UniFi stays blocked until reconcile
   or a manual clear; a FAILED attempt blocks for ADD_PENDING_TTL.
 """
@@ -94,6 +95,12 @@ _LOGGER = logging.getLogger(__name__)
 # Outcomes that let the run continue with the next device.
 _CONTINUE = frozenset(
     {ApplyOutcome.ADDED, ApplyOutcome.ALREADY_PRESENT, ApplyOutcome.NOT_MISSING}
+)
+# Learned like name matches: both are persisted as stored mappings.
+_LEARNED = frozenset({MatchStrength.NAME, MatchStrength.IPV6})
+_WINDOW_FAILED_MESSAGE = (
+    "Home Assistant's Matter server could not open a commissioning window "
+    "({error_class}). Nothing was sent to UniFi."
 )
 _SESSION_MESSAGE = (
     "the UniFi session expired and a new login is throttled; try again in "
@@ -274,7 +281,7 @@ class SyncManager:
         learned = {
             r.node.key: r.thread_client_id
             for r in results
-            if r.strength is MatchStrength.NAME and r.thread_client_id
+            if r.strength in _LEARNED and r.thread_client_id
         }
         await self._store.async_update(learned)
 
@@ -339,6 +346,7 @@ class SyncManager:
                 only_in_unifi=only_in_unifi,
                 targeted_device_id=target_device_id,
                 warnings=tuple(warnings),
+                ipv6_evidence=outcome.ipv6_evidence,
             ),
             nodes=tuple(nodes),
             target_node_ids=target_node_ids,
@@ -539,6 +547,7 @@ class SyncManager:
             results=final.results,
             only_in_unifi=final.only_in_unifi,
             warnings=final.warnings,
+            ipv6_evidence=final.ipv6_evidence,
             apply_lines=tuple(_apply_line(d) for d in devices) or ("Nothing to add.",),
         )
         async_publish_report(self._hass, final)
@@ -795,6 +804,14 @@ class SyncManager:
         attempt: AddAttempt,
         version: str | None,
     ) -> DeviceApplyResult:
+        if isinstance(err, matter_source.CommissioningWindowError):
+            # Logged by matter_source; nothing was sent, pending was cleared.
+            return DeviceApplyResult(
+                node,
+                ApplyOutcome.WINDOW_FAILED,
+                error_code=err.error_code,
+                message=_WINDOW_FAILED_MESSAGE.format(error_class=err.error_class),
+            )
         if isinstance(err, UnifiAddOutcomeUnknown):
             if err.latch_reason:
                 await self.async_latch(err.latch_reason, version)

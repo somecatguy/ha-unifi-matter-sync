@@ -293,7 +293,7 @@ async def test_f2_reconcile_failed_node_becomes_ttl_block(
     fake_unifi.matter_nodes = [_node(1000150, "FAILED", since_ms + 1000)]
     await _manager(api_entry).async_apply(None, confirm=True)
     store = api_entry.runtime_data.store
-    assert store.pending["6"] == PendingAttempt(pending.since, 1000150, False, 180)
+    assert store.pending["6"] == PendingAttempt(pending.since, 1000150, False, 300)
     freezer.tick(timedelta(minutes=31))
     fake_unifi.matter_nodes = []
     result = await _manager(api_entry).async_apply(None, confirm=True)

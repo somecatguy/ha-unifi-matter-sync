@@ -247,6 +247,7 @@ def make_matter_node(
     model: str = "",
     label: str = "",
     fabrics: tuple[int, int] | None = None,
+    interfaces: Any = None,
 ) -> SimpleNamespace:
     """Build an object shaped like matter_server MatterNode."""
     attributes: dict[str, Any] = {}
@@ -255,6 +256,9 @@ def make_matter_node(
     attributes["0/47/65532"] = 2 if battery else 1
     if fabrics is not None:
         attributes["0/62/2"], attributes["0/62/3"] = fabrics
+    if interfaces is not None:
+        # GeneralDiagnostics NetworkInterfaces, synthetic addresses only.
+        attributes["0/51/0"] = interfaces
     return SimpleNamespace(
         node_id=node_id,
         available=available,
@@ -271,7 +275,12 @@ class FakeMatterClient:
     """Object shaped like matter_server MatterClient (only what we use)."""
 
     nodes: list[SimpleNamespace] = field(default_factory=list)
-    open_calls: list[tuple[int, int]] = field(default_factory=list)
+    # (node_id, timeout) per call; timeout is None when it was not passed.
+    open_calls: list[tuple[int, int | None]] = field(default_factory=list)
+    # The exact positional and keyword arguments of every call.
+    open_call_args: list[tuple[tuple[Any, ...], dict[str, Any]]] = field(
+        default_factory=list
+    )
     revoke_calls: list[int] = field(default_factory=list)
     open_exc: BaseException | None = None
     open_result: Any = None
@@ -284,8 +293,9 @@ class FakeMatterClient:
             raise self.get_nodes_exc
         return list(self.nodes)
 
-    async def open_commissioning_window(self, node_id: int, timeout: int = 300) -> Any:
-        self.open_calls.append((node_id, timeout))
+    async def open_commissioning_window(self, *args: Any, **kwargs: Any) -> Any:
+        self.open_call_args.append((args, dict(kwargs)))
+        self.open_calls.append((args[0], kwargs.get("timeout")))
         if self.open_wait is not None:
             await self.open_wait.wait()
         if self.open_exc:

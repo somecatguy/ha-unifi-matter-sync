@@ -2,6 +2,9 @@
 
 All versions are published from `main`. Version 0.2.0 added the opt in write
 mode, and 0.2.1 is a documentation only release (UniFi account permissions).
+Version 0.3.0 adds automatic matching by IPv6 address, the window_failed
+outcome and a 300 s default commissioning window opened with the Matter
+server's default arguments.
 These are the manual steps to publish. Run them from the repository root. Each
 step is a deliberate decision; none of them is automated.
 
@@ -26,6 +29,16 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
       real `created_at` clock against Home Assistant's clock (reconcile by
       time needs them to agree). Until then keep the README wording that
       write mode is tested only against fakes.
+- [ ] For 0.3.0 verify live before publishing: that the Matter nodes in Home
+      Assistant report GeneralDiagnostics NetworkInterfaces (0/51/0) with
+      Thread interface addresses at all, which encoding the addresses arrive
+      in (the parser accepts hex, base64, prefixed, int lists and bytes and
+      skips anything else), that the report shows "IPv6 evidence for N of M
+      Matter nodes" with N greater than 0 and identical devices as matched
+      "via ipv6", and that a write run opens the commissioning window with
+      the default arguments (300 s) without the UnknownError seen with an
+      explicit timeout. Until then keep the README wording that this is a
+      live verified area.
 - [ ] Pin every GitHub Action to a full commit SHA. Search for
       `TODO_PIN_SHA` in `.github/workflows/` and replace each `@tag` or
       `@branch` with `@<40 character SHA>  # <tag>`. Look up a SHA with, for
@@ -41,8 +54,8 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
       For annotated tags use the peeled `^{}` line. Commit the change.
 - [ ] Confirm `custom_components/unifi_matter_sync/manifest.json` and
       `pyproject.toml` have the version being released (currently
-      `"version": "0.2.0"`); the release tag must match, for example
-      `v0.2.0`.
+      `"version": "0.3.0"`); the release tag must match, for example
+      `v0.3.0`.
 
 ## 1. Create the GitHub repository
 

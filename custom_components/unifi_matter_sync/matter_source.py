@@ -6,14 +6,20 @@ issue is created, so the integration stays in report-only mode.
 
 Accessed internals (unverified on the target HA version, see README):
 - hass.config_entries.async_loaded_entries("matter")[0].runtime_data.adapter.matter_client
-- MatterClient.get_nodes(), MatterClient.open_commissioning_window(node_id, timeout=...)
+- MatterClient.get_nodes(), MatterClient.open_commissioning_window(node_id) (the
+  call Home Assistant's own share button makes, used for a 300 s window) or
+  MatterClient.open_commissioning_window(node_id, timeout=...) for shorter ones
 - MatterNode.node_id, .available, .is_bridge_device, .device_info, .node_data.attributes
+- GeneralDiagnostics NetworkInterfaces (0/51/0), parsed tolerantly; anything
+  that cannot be parsed is skipped and nothing here ever raises
 - Device registry identifiers ("matter", "deviceid_<fabric>-<node>-MatterNodeDevice")
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from collections.abc import Iterable, Mapping
 from datetime import timedelta
 import logging
@@ -25,10 +31,12 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util
 
+from . import ipv6
 from .const import (
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
     ISSUE_MATTER_UNAVAILABLE,
+    MATTER_DEFAULT_WINDOW,
     MATTER_DOMAIN,
     SHARE_TIMEOUT_DEFAULT,
     SHARE_TIMEOUT_MAX,
@@ -36,7 +44,7 @@ from .const import (
     TEST_NODE_ID_MIN,
 )
 from .models import HaMatterNode
-from .unifi.api import MatterShareCode
+from .unifi.api import MatterShareCode, sanitize_error_code
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,13 +61,50 @@ _ICD_MANAGEMENT_CLUSTER = 70
 _FEATURE_MAP_ATTRIBUTE = 65532
 _SUPPORTED_FABRICS = "0/62/2"
 _COMMISSIONED_FABRICS = "0/62/3"
+# GeneralDiagnostics NetworkInterfaces. Struct field ids: 6 IPv6Addresses
+# (list of 16 byte octet strings), 7 Type (4 is Thread).
+_NETWORK_INTERFACES = "0/51/0"
+_FIELD_IPV6_ADDRESSES = 6
+_FIELD_TYPE = 7
+_IPV6_FIELD_NAMES = ("IPv6Addresses", "iPv6Addresses", "ipv6Addresses")
+_TYPE_FIELD_NAMES = ("Type", "type")
+_INTERFACE_TYPE_THREAD = 4
+_INTERFACE_TYPE_OTHER = -1
+_HEX_ADDRESS = re.compile(r"[0-9A-Fa-f]{32}")
+_OCTET_PREFIXES = ("hex:", "b64:", "base64:")
 
 # A revoke that hangs must not hold the sync lock forever.
 REVOKE_TIMEOUT = 10.0
 
 
+class CommissioningWindowError(HomeAssistantError):
+    """The Matter server raised while opening a commissioning window.
+
+    Carries only the exception class name and a sanitized error code, never
+    the exception message, which may contain parameters.
+    """
+
+    def __init__(self, error_class: str, error_code: str | None) -> None:
+        """Initialize with the class name and the sanitized code."""
+        super().__init__(
+            translation_domain=DOMAIN,
+            translation_key="commissioning_window_open_failed",
+            translation_placeholders={"error_class": error_class},
+        )
+        self.error_class = error_class
+        self.error_code = error_code
+
+
+def _error_code(err: BaseException) -> str | None:
+    """Return a sanitized error_code attribute of err, if it has one."""
+    value = getattr(err, "error_code", None)
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    return sanitize_error_code(value)
+
+
 def clamp_timeout(timeout: int | None) -> int:
-    """Clamp a commissioning window timeout to 120..300 seconds."""
+    """Clamp a commissioning window timeout to 180..300 seconds."""
     if timeout is None:
         return SHARE_TIMEOUT_DEFAULT
     return max(SHARE_TIMEOUT_MIN, min(SHARE_TIMEOUT_MAX, int(timeout)))
@@ -114,6 +159,128 @@ def _is_thread(attributes: Mapping[str, Any]) -> bool:
         return bool(feature_map & _THREAD_FEATURE_BIT)
     # Not detectable: assume Thread, the user can ignore the node in options.
     return True
+
+
+def _struct_field(struct: Any, field_id: int, names: tuple[str, ...]) -> Any:
+    """Return a struct field by numeric id, numeric string or name, else None."""
+    if isinstance(struct, Mapping):
+        folded = {name.casefold() for name in names}
+        for key, value in struct.items():
+            # A bool key equals 0 or 1, never a field id used here.
+            if isinstance(key, int):
+                if key == field_id:
+                    return value
+                continue
+            if isinstance(key, str) and (
+                key.strip() == str(field_id) or key.strip().casefold() in folded
+            ):
+                return value
+        return None
+    for name in names:
+        value = getattr(struct, name, None)
+        if value is not None:
+            return value
+    return None
+
+
+def _interface_type(value: Any) -> int | None:
+    """Return the interface type, None when missing, OTHER when unknown."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return _INTERFACE_TYPE_OTHER
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isdigit():
+            return int(text)
+        if "thread" in text.casefold():
+            return _INTERFACE_TYPE_THREAD
+    return _INTERFACE_TYPE_OTHER
+
+
+def _decode_hex(text: str) -> bytes | None:
+    try:
+        return bytes.fromhex(text)
+    except ValueError:
+        return None
+
+
+def _decode_b64(text: str) -> bytes | None:
+    try:
+        return base64.b64decode(text, validate=True)
+    except binascii.Error, ValueError:
+        return None
+
+
+def _octets(value: Any) -> bytes | None:
+    """Decode an octet string from bytes, a list of ints, hex or base64."""
+    if isinstance(value, bytes | bytearray):
+        return bytes(value)
+    if isinstance(value, list | tuple):
+        if all(
+            isinstance(i, int) and not isinstance(i, bool) and 0 <= i <= 255
+            for i in value
+        ):
+            return bytes(value)
+        return None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    lowered = text.casefold()
+    if lowered.startswith("hex:"):
+        return _decode_hex(text[4:])
+    for prefix in _OCTET_PREFIXES[1:]:
+        if lowered.startswith(prefix):
+            return _decode_b64(text[len(prefix) :])
+    if _HEX_ADDRESS.fullmatch(text):
+        return bytes.fromhex(text)
+    return _decode_b64(text)
+
+
+def _stable_address(value: Any) -> str | None:
+    """Return the stable address for one encoded entry, else None."""
+    if isinstance(value, str):
+        lowered = value.strip().casefold()
+        if not lowered.startswith(_OCTET_PREFIXES) and ":" in lowered:
+            return ipv6.stable_from_text(value)
+    raw = _octets(value)
+    return ipv6.stable_from_packed(raw) if raw is not None else None
+
+
+def parse_network_interfaces(value: Any, thread_confirmed: bool) -> tuple[str, ...]:
+    """Return the stable Thread IPv6 addresses from NetworkInterfaces.
+
+    Interfaces of type Thread count. An interface without a type counts only
+    when the node is Thread confirmed. Never raises; unparsable parts are
+    skipped.
+    """
+    try:
+        if not isinstance(value, list | tuple):
+            return ()
+        found: list[str] = []
+        for interface in value:
+            addresses = _struct_field(
+                interface, _FIELD_IPV6_ADDRESSES, _IPV6_FIELD_NAMES
+            )
+            if not isinstance(addresses, list | tuple):
+                continue
+            kind = _interface_type(
+                _struct_field(interface, _FIELD_TYPE, _TYPE_FIELD_NAMES)
+            )
+            if kind is None and not thread_confirmed:
+                continue
+            if kind is not None and kind != _INTERFACE_TYPE_THREAD:
+                continue
+            found.extend(
+                address
+                for entry in addresses
+                if (address := _stable_address(entry)) is not None
+            )
+        return ipv6.unique(found)
+    except Exception:  # noqa: BLE001 - unknown live encoding, never raise
+        return ()
 
 
 def _is_battery_or_icd(attributes: Mapping[str, Any]) -> bool:
@@ -206,6 +373,7 @@ async def async_get_nodes(
         vendor = (device.manufacturer if device else None) or _info(raw, "vendorName")
         model = (device.model if device else None) or _info(raw, "productName")
         attributes = _node_attributes(raw)
+        thread_confirmed = _thread_confirmed(attributes)
         nodes.append(
             HaMatterNode(
                 node_id=node_id,
@@ -220,9 +388,12 @@ async def async_get_nodes(
                 is_test_node=node_id >= TEST_NODE_ID_MIN,
                 ha_device_id=device.id if device else None,
                 added_at=getattr(device, "created_at", None) if device else None,
-                thread_confirmed=_thread_confirmed(attributes),
+                thread_confirmed=thread_confirmed,
                 supported_fabrics=_opt_int(attributes.get(_SUPPORTED_FABRICS)),
                 commissioned_fabrics=_opt_int(attributes.get(_COMMISSIONED_FABRICS)),
+                ipv6_addresses=parse_network_interfaces(
+                    attributes.get(_NETWORK_INTERFACES), thread_confirmed
+                ),
             )
         )
     return nodes
@@ -235,10 +406,29 @@ def _opt_int(value: Any) -> int | None:
 async def async_open_commissioning_window(
     hass: HomeAssistant, node_id: int, timeout: int | None = SHARE_TIMEOUT_DEFAULT
 ) -> MatterShareCode:
-    """Open an enhanced commissioning window on a node and return its codes."""
+    """Open an enhanced commissioning window on a node and return its codes.
+
+    A 300 s window uses the default arguments, exactly like Home Assistant's
+    own share button; only a shorter window passes timeout. Live verified
+    area: no retries and no further parameters.
+    """
     seconds = clamp_timeout(timeout)
     client = get_matter_client(hass)
-    params = await client.open_commissioning_window(node_id, timeout=seconds)
+    try:
+        if seconds == MATTER_DEFAULT_WINDOW:
+            params = await client.open_commissioning_window(node_id)
+        else:
+            params = await client.open_commissioning_window(node_id, timeout=seconds)
+    except Exception as err:  # noqa: BLE001 - unverified client API
+        error_class = type(err).__name__
+        code = _error_code(err)
+        _LOGGER.warning(
+            "Matter server could not open a commissioning window: %s%s",
+            error_class,
+            f" ({code})" if code else "",
+        )
+        # The message may contain parameters: neither it nor the cause is kept.
+        raise CommissioningWindowError(error_class, code) from None
     manual = getattr(params, "setup_manual_code", None)
     qr_code = getattr(params, "setup_qr_code", None)
     if not isinstance(manual, str) or not isinstance(qr_code, str):

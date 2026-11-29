@@ -3,10 +3,12 @@
 No Home Assistant imports. Order of evaluation, strongest first:
 1. manual mapping from options (HA node id to thread_client_id)
 2. stored mapping
-3. normalized name plus vendor alias plus same model, one to one
-4. availability, only as a tie-breaker inside a vendor+model bucket
-5. vendor+model bucket rule on whatever is left
-A UniFi client is consumed at most once.
+3. stable IPv6 address overlap, one to one and exclusive
+4. normalized name plus vendor alias plus same model, one to one
+5. availability, only as a tie-breaker inside a vendor+model bucket
+6. vendor+model bucket rule on whatever is left
+A UniFi client is consumed at most once. Addresses are evidence only and
+never appear in a result.
 """
 
 from __future__ import annotations
@@ -16,9 +18,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from . import ipv6
 from .const import PENDING_WINDOW
 from .models import (
     HaMatterNode,
+    Ipv6Evidence,
     MatchOutcome,
     MatchResult,
     MatchState,
@@ -167,7 +171,47 @@ def match_nodes(
                 )
             )
 
-    # 3. Name plus vendor alias plus model, strictly one to one.
+    # 3. Stable IPv6 overlap. A pair needs a shared stable address, the client
+    # must overlap exactly one eligible node (resolved ones included, so any
+    # conflict is ignored) and the node exactly one unconsumed client.
+    node_addrs = {
+        n.node_id: addrs
+        for n in eligible
+        if (addrs := ipv6.stable_set(n.ipv6_addresses))
+    }
+    client_addrs = {
+        c.thread_client_id: addrs
+        for c in all_clients
+        if (addrs := ipv6.stable_set(c.ipv6_addresses))
+    }
+    client_nodes: dict[str, set[int]] = defaultdict(set)
+    node_clients: dict[int, set[str]] = defaultdict(set)
+    for node_id, naddrs in node_addrs.items():
+        for cid, caddrs in client_addrs.items():
+            if naddrs & caddrs:
+                client_nodes[cid].add(node_id)
+                if cid not in consumed:
+                    node_clients[node_id].add(cid)
+    for node in eligible:
+        if node.node_id in results:
+            continue
+        cids = node_clients.get(node.node_id, set())
+        if len(cids) != 1:
+            continue
+        (cid,) = cids
+        if client_nodes[cid] != {node.node_id}:
+            continue
+        consumed.add(cid)
+        done(
+            MatchResult(
+                node,
+                MatchState.MATCHED,
+                strength=MatchStrength.IPV6,
+                thread_client_id=cid,
+            )
+        )
+
+    # 4. Name plus vendor alias plus model, strictly one to one.
     remaining = [n for n in eligible if n.node_id not in results]
     available_buckets = {
         bucket_key(n.vendor, n.model) for n in remaining if n.available
@@ -217,7 +261,7 @@ def match_nodes(
         else:
             remaining.append(node)
 
-    # 4. Availability tie-breaker and 5. bucket rule.
+    # 5. Availability tie-breaker and 6. bucket rule.
     ha_buckets: dict[BucketKey, list[HaMatterNode]] = defaultdict(list)
     for node in remaining:
         ha_buckets[bucket_key(node.vendor, node.model)].append(node)
@@ -272,4 +316,12 @@ def match_nodes(
         and bucket_key(c.vendor, c.model) not in ha_bucket_keys
     )
     ordered = tuple(results[n.node_id] for n in all_nodes)
-    return MatchOutcome(results=ordered, only_in_unifi=only_in_unifi)
+    evidence = Ipv6Evidence(
+        nodes=sum(1 for n in all_nodes if ipv6.stable_set(n.ipv6_addresses)),
+        nodes_total=len(all_nodes),
+        clients=len(client_addrs),
+        clients_total=len(all_clients),
+    )
+    return MatchOutcome(
+        results=ordered, only_in_unifi=only_in_unifi, ipv6_evidence=evidence
+    )

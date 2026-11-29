@@ -31,6 +31,11 @@ class HaMatterNode:
     # (0/62/3), when Home Assistant has them.
     supported_fabrics: int | None = None
     commissioned_fabrics: int | None = None
+    # Stable IPv6 addresses the node reports for its Thread interface
+    # (GeneralDiagnostics NetworkInterfaces, 0/51/0), canonical lowercase
+    # text. Link-local, RLOC and other unstable forms are excluded. Empty when
+    # nothing could be read. Matching evidence only: never logged or shown.
+    ipv6_addresses: tuple[str, ...] = ()
 
     @property
     def fabrics_full(self) -> bool:
@@ -61,6 +66,7 @@ class MatchStrength(StrEnum):
 
     MANUAL = "manual"
     STORED = "stored"
+    IPV6 = "ipv6"
     NAME = "name"
 
 
@@ -89,11 +95,39 @@ class MatchResult:
 
 
 @dataclass(frozen=True, slots=True)
+class Ipv6Evidence:
+    """How many nodes and clients had usable IPv6 evidence. Counts only."""
+
+    nodes: int = 0
+    nodes_total: int = 0
+    clients: int = 0
+    clients_total: int = 0
+
+    def summary(self) -> str:
+        """Return the one line text used in the report and the response."""
+        return (
+            f"IPv6 evidence for {self.nodes} of {self.nodes_total} Matter nodes "
+            f"and {self.clients} of {self.clients_total} UniFi clients"
+        )
+
+    def as_dict(self) -> dict[str, int | str]:
+        """Return the counts for the service response and diagnostics."""
+        return {
+            "matter_nodes": self.nodes,
+            "matter_nodes_total": self.nodes_total,
+            "unifi_clients": self.clients,
+            "unifi_clients_total": self.clients_total,
+            "summary": self.summary(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class MatchOutcome:
     """Full matching output."""
 
     results: tuple[MatchResult, ...]
     only_in_unifi: tuple[UnifiThreadClient, ...]
+    ipv6_evidence: Ipv6Evidence = field(default_factory=Ipv6Evidence)
 
     def by_state(self, state: MatchState) -> list[MatchResult]:
         """Return results with the given state."""
@@ -112,6 +146,7 @@ class SyncReport:
     targeted_device_id: str | None = None
     warnings: tuple[str, ...] = field(default=())
     apply_lines: tuple[str, ...] = field(default=())
+    ipv6_evidence: Ipv6Evidence | None = None
 
     def count(self, state: MatchState) -> int:
         """Return how many results have the given state."""
@@ -137,6 +172,7 @@ class ApplyOutcome(StrEnum):
     PENDING_RETRY = "pending_retry"
     TIMEOUT = "timeout"
     FAILED = "failed"
+    WINDOW_FAILED = "window_failed"
     IN_PROGRESS_ELSEWHERE = "in_progress_elsewhere"
     WRITE_UNSUPPORTED = "write_unsupported"
     ERROR = "error"

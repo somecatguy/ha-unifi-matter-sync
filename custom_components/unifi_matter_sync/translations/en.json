@@ -140,7 +140,7 @@
         },
         "timeout": {
           "name": "Timeout",
-          "description": "How long each commissioning window stays open, 180 to 300 seconds."
+          "description": "How long each commissioning window stays open, 180 to 300 seconds. Default 300, which opens the window the same way the Home Assistant share button does."
         }
       }
     },
@@ -158,7 +158,7 @@
         },
         "timeout": {
           "name": "Timeout",
-          "description": "How long the window stays open, 180 to 300 seconds."
+          "description": "How long the window stays open, 180 to 300 seconds. Default 300, which opens the window the same way the Home Assistant share button does."
         }
       }
     }
@@ -175,6 +175,9 @@
     },
     "commissioning_window_failed": {
       "message": "Opening the commissioning window failed."
+    },
+    "commissioning_window_open_failed": {
+      "message": "Home Assistant's Matter server could not open a commissioning window ({error_class}). Nothing was sent to UniFi."
     },
     "report_failed": {
       "message": "The report could not be created. Check the repairs and the log."

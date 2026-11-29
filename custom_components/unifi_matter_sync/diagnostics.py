@@ -54,6 +54,9 @@ async def async_get_config_entry_diagnostics(
             "created_at": report.created_at.isoformat(),
             "controller_version": report.controller_version,
             "blocked_reason": report.blocked_reason,
+            "ipv6_evidence": report.ipv6_evidence.as_dict()
+            if report.ipv6_evidence is not None
+            else None,
             "results": [
                 {
                     "node_id": r.node.node_id,

@@ -1,6 +1,6 @@
 [project]
 name = "ha-unifi-matter-sync"
-version = "0.2.1"
+version = "0.3.0"
 description = "Home Assistant custom integration that reports Matter Thread devices missing in UniFi Network and can add them"
 requires-python = ">=3.14"
 license = "MIT"
