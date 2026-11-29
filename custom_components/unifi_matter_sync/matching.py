@@ -17,7 +17,9 @@ evidence contradicts is demoted to AMBIGUOUS; a manual mapping is kept and
 only noted. A MISSING node in a bucket where IPv6 pairing consumed clients is
 marked unconfirmed unless its own evidence rules UniFi out. IPv6 matches are
 derived again every run. Addresses are evidence only and never appear in a
-result.
+result. Last, a MISSING node (confirmed or not) whose own fabric table still
+holds UniFi's fabric becomes STALE_UNIFI_FABRIC: never added, the user
+removes the stale fabric by hand. An unreadable fabric table changes nothing.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from datetime import datetime
 from . import ipv6
 from .const import PENDING_WINDOW
 from .models import (
+    FabricEvidence,
     HaMatterNode,
     Ipv6Evidence,
     MatchOutcome,
@@ -65,6 +68,12 @@ MISSING_UNCONFIRMED_MESSAGE = (
     "matched by IPv6 address, and this device has no own address evidence "
     "that rules UniFi out. It is never added automatically. Check the UniFi "
     "UI, then map it manually or share it by hand."
+)
+# Same text as the stale_unifi_fabric exception string in strings.json.
+STALE_UNIFI_FABRIC_MESSAGE = (
+    "This device still holds UniFi's fabric although UniFi does not list it. "
+    "Remove the stale Ubiquiti fabric in Home Assistant (device menu, Manage "
+    "fabrics), then run the report again."
 )
 
 type BucketKey = tuple[str, str]
@@ -509,7 +518,7 @@ def match_nodes(
         if c.thread_client_id not in consumed
         and bucket_key(c.vendor, c.model) not in ha_bucket_keys
     )
-    ordered = tuple(results[n.node_id] for n in all_nodes)
+    ordered = tuple(_stale_fabric_rule(results[n.node_id]) for n in all_nodes)
     counts = Ipv6Evidence(
         nodes=len(evidence.node_addrs),
         nodes_total=len(all_nodes),
@@ -521,4 +530,26 @@ def match_nodes(
         only_in_unifi=only_in_unifi,
         ipv6_evidence=counts,
         orphan_nodes=orphan_total,
+        fabric_evidence=FabricEvidence(
+            readable=sum(1 for n in all_nodes if n.unifi_fabric is not None),
+            nodes_total=len(all_nodes),
+            unifi_present=sum(1 for n in all_nodes if n.unifi_fabric is True),
+            stale=sum(1 for r in ordered if r.state is MatchState.STALE_UNIFI_FABRIC),
+        ),
+    )
+
+
+def _stale_fabric_rule(result: MatchResult) -> MatchResult:
+    """Turn a MISSING result into STALE_UNIFI_FABRIC when UniFi's fabric is there.
+
+    Covers missing_unconfirmed too. An unreadable fabric table (None) keeps
+    the result exactly as it is; every other state is never touched.
+    """
+    if result.state is not MatchState.MISSING or result.node.unifi_fabric is not True:
+        return result
+    return MatchResult(
+        result.node,
+        MatchState.STALE_UNIFI_FABRIC,
+        strength=result.strength,
+        message=STALE_UNIFI_FABRIC_MESSAGE,
     )

@@ -42,11 +42,15 @@ def render_report(report: SyncReport) -> str:
         f"ambiguous: {report.count(MatchState.AMBIGUOUS)}, "
         f"matched: {report.count(MatchState.MATCHED)}, "
         f"present offline: {report.count(MatchState.PRESENT_OFFLINE)}, "
+        f"stale UniFi fabric: {report.count(MatchState.STALE_UNIFI_FABRIC)}, "
         f"skipped: {report.count(MatchState.SKIPPED)}."
     )
     if report.ipv6_evidence is not None:
         lines.append("")
         lines.append(f"{report.ipv6_evidence.summary()}.")
+    if report.fabric_evidence is not None:
+        lines.append("")
+        lines.append(f"{report.fabric_evidence.summary()}.")
     lines.append("")
     if report.node_list_available:
         lines.append(

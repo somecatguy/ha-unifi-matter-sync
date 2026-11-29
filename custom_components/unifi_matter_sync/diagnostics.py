@@ -70,6 +70,10 @@ async def async_get_config_entry_diagnostics(
             "ipv6_evidence": report.ipv6_evidence.as_dict()
             if report.ipv6_evidence is not None
             else None,
+            # Counts only: no fabric id, key, node id or label.
+            "fabric_evidence": report.fabric_evidence.as_dict()
+            if report.fabric_evidence is not None
+            else None,
             "results": [
                 {
                     "node_id": r.node.node_id,

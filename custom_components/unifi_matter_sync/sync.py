@@ -6,6 +6,9 @@ Apply rules, all enforced here:
 - only MISSING nodes with a confirmed Thread transport are candidates (never
   AMBIGUOUS or SKIPPED), and never a node with any manual or stored mapping
   or a recorded earlier add;
+- a node whose fabric table still holds UniFi's fabric (STALE_UNIFI_FABRIC)
+  is never added and no window is opened for it, also when targeted and in
+  the fresh re-match; a fabric is never removed here;
 - sleepy nodes only when explicitly targeted, mains powered nodes first;
 - devices strictly one at a time, at most max_devices (default 1);
 - a node that matches a fresh UniFi list costs no window;
@@ -58,6 +61,7 @@ from .events import MissingTracker
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
     PRESENT_OFFLINE_MESSAGE,
+    STALE_UNIFI_FABRIC_MESSAGE,
     MatchConfig,
     match_nodes,
 )
@@ -178,6 +182,12 @@ def _guidance(node: HaMatterNode) -> str:
 def _present_offline(node: HaMatterNode) -> DeviceApplyResult:
     return DeviceApplyResult(
         node, ApplyOutcome.ALREADY_PRESENT, message=PRESENT_OFFLINE_MESSAGE
+    )
+
+
+def _stale_fabric(node: HaMatterNode) -> DeviceApplyResult:
+    return DeviceApplyResult(
+        node, ApplyOutcome.STALE_UNIFI_FABRIC, message=STALE_UNIFI_FABRIC_MESSAGE
     )
 
 
@@ -383,6 +393,7 @@ class SyncManager:
                 ipv6_evidence=outcome.ipv6_evidence,
                 orphan_nodes=outcome.orphan_nodes,
                 node_list_available=unifi_nodes is not None,
+                fabric_evidence=outcome.fabric_evidence,
             ),
             nodes=tuple(nodes),
             target_node_ids=target_node_ids,
@@ -538,6 +549,10 @@ class SyncManager:
                 if targets:
                     devices.append(_present_offline(node))
                 continue
+            if result.state is MatchState.STALE_UNIFI_FABRIC:
+                # Reported like a skipped MISSING node, targeted or not.
+                devices.append(_stale_fabric(node))
+                continue
             if result.state is not MatchState.MISSING:
                 if targets:
                     devices.append(
@@ -597,6 +612,7 @@ class SyncManager:
             ipv6_evidence=final.ipv6_evidence,
             orphan_nodes=final.orphan_nodes,
             node_list_available=final.node_list_available,
+            fabric_evidence=final.fabric_evidence,
             apply_lines=tuple(_apply_line(d) for d in devices) or ("Nothing to add.",),
         )
         async_publish_report(self._hass, final)
@@ -745,6 +761,9 @@ class SyncManager:
             if current.state is MatchState.PRESENT_OFFLINE:
                 # UniFi lists a commissioned node of this model: no window.
                 return _present_offline(node)
+            if current.state is MatchState.STALE_UNIFI_FABRIC:
+                # The device still holds UniFi's fabric: no window.
+                return _stale_fabric(node)
             if current.state is not MatchState.MISSING:
                 return DeviceApplyResult(
                     node,
