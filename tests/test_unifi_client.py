@@ -334,10 +334,14 @@ async def test_write_paths_v0_1() -> None:
     assert session.requests == []
 
 
-async def test_close_closes_dedicated_session() -> None:
+async def test_close_detaches_dedicated_session_never_closes() -> None:
+    # FakeSession.close() raises, so this also proves close() is never called.
     session = FakeSession()
-    await make(session).async_close()
+    client = make(session)
+    await client.async_close()
+    assert session.detached
     assert session.closed
+    await client.async_close()  # second call is a no-op
 
 
 async def test_full_flow_only_uses_allowlisted_requests() -> None:

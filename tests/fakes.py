@@ -207,6 +207,7 @@ class FakeSession:
         self.responses = list(responses)
         self.requests: list[dict[str, Any]] = []
         self.closed = False
+        self.detached = False
 
     def queue(self, *responses: FakeResponse | BaseException) -> None:
         self.responses.extend(responses)
@@ -221,4 +222,8 @@ class FakeSession:
         return response
 
     async def close(self) -> None:
+        raise AssertionError("Home Assistant sessions must be detached, not closed")
+
+    def detach(self) -> None:
+        self.detached = True
         self.closed = True

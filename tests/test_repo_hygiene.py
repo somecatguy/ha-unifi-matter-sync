@@ -102,7 +102,7 @@ def test_manifest_and_hacs() -> None:
     assert manifest["domain"] == "unifi_matter_sync"
     assert manifest["dependencies"] == ["matter"]
     assert manifest["requirements"] == []
-    assert manifest["version"] == "0.1.1"
+    assert manifest["version"] == "0.1.2"
     hacs = json.loads((ROOT / "hacs.json").read_text())
     assert hacs == {
         "name": "UniFi Matter Sync",

@@ -85,6 +85,15 @@ async def test_setup_certificate_changed(
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_CERTIFICATE_CHANGED)
 
 
+async def test_real_session_is_detached_without_home_assistant_warning(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Regression: closing a Home Assistant created session logs a warning.
+    client = async_create_unifi_client(hass, ENTRY_DATA)
+    await client.async_close()
+    assert "closes the Home Assistant aiohttp session" not in caplog.text
+
+
 async def test_real_client_factory_uses_dedicated_session(hass: HomeAssistant) -> None:
     with patch(
         "custom_components.unifi_matter_sync.unifi.async_create_clientsession"

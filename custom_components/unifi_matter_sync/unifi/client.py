@@ -374,6 +374,11 @@ class UnifiClient:
         raise UnifiWriteUnsupported("adding devices is not available in v0.1")
 
     async def async_close(self) -> None:
-        """Close the dedicated session."""
+        """Release the dedicated session.
+
+        Home Assistant created the session and shares its connector, so it must
+        be detached, never closed. Closing triggers a Home Assistant warning
+        and can break other integrations that use the same connector.
+        """
         if self._owns_session and not self._session.closed:
-            await self._session.close()
+            self._session.detach()
