@@ -21,6 +21,27 @@ SKIP_DIRS = {
     "__pycache__",
 }
 
+HTML_LIKE = re.compile(r"<[A-Za-z/!][^>]*>")
+
+
+def _string_values(node: object) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [s for value in node.values() for s in _string_values(value)]
+    if isinstance(node, list):
+        return [s for value in node for s in _string_values(value)]
+    return []
+
+
+@pytest.mark.parametrize("name", ["strings.json", "translations/en.json"])
+def test_translation_strings_have_no_html_like_text(name: str) -> None:
+    # hassfest rejects strings containing HTML, including a bare <PLACEHOLDER>.
+    data = json.loads((COMPONENT / name).read_text())
+    bad = [s[:80] for s in _string_values(data) if HTML_LIKE.search(s)]
+    assert bad == []
+
+
 MAC = re.compile(r"\b([0-9A-Fa-f]{2})(?::[0-9A-Fa-f]{2}){5}\b")
 IPV4 = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b")
 FORBIDDEN_PATTERNS = {

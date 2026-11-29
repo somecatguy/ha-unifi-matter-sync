@@ -225,7 +225,7 @@
     },
     "write_unsupported": {
       "title": "UniFi write mode switched off",
-      "description": "Write mode is switched off for this entry ({reason}, UniFi Network {version}). Reasons: http_403, http_404 or http_405 (UniFi refused the add), unexpected_response or unknown_status:<STATUS> (UniFi answered in a way this version does not understand), store_reset (the local add records are gone, so a device could be added twice). The integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After checking the cause, choose write mode api in the options to try again."
+      "description": "Write mode is switched off for this entry ({reason}, UniFi Network {version}). Reasons: http_403, http_404 or http_405 (UniFi refused the add), unexpected_response or unknown_status followed by the status name (UniFi answered in a way this version does not understand), store_reset (the local add records are gone, so a device could be added twice). The integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After checking the cause, choose write mode api in the options to try again."
     },
     "untested_version_write": {
       "title": "Writes paused on untested UniFi Network version",
