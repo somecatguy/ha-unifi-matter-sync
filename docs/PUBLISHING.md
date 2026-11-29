@@ -1,9 +1,9 @@
 # Publishing checklist
 
-Versions 0.1.x are published from `main`. Version 0.2.0 (write mode) lives on
-the `v0.2-write-mode` branch and has not been published. These are the manual
-steps to publish. Run them from the repository root. Each step is a deliberate
-decision; none of them is automated.
+All versions are published from `main`. Version 0.2.0 added the opt in write
+mode, and 0.2.1 is a documentation only release (UniFi account permissions).
+These are the manual steps to publish. Run them from the repository root. Each
+step is a deliberate decision; none of them is automated.
 
 Sources checked: https://hacs.xyz/docs/publish/integration and
 https://hacs.xyz/docs/publish/include (read 2026-11-29).
@@ -98,8 +98,7 @@ For later releases: bump `version` in `manifest.json`, `pyproject.toml` and
 `tests/test_repo_hygiene.py`, commit, wait for CI, then tag `vX.Y.Z` with the
 same number and create the release.
 
-Release 0.2.0 (only after the live checks in step 0 and merging the
-`v0.2-write-mode` branch into `main`):
+Example (the 0.2.0 release, already published):
 
 ```bash
 git tag -a v0.2.0 -m "v0.2.0: opt in write mode"
@@ -107,7 +106,7 @@ git push origin v0.2.0
 gh release create v0.2.0 \
   --repo somecatguy/ha-unifi-matter-sync \
   --title "v0.2.0" \
-  --notes "Adds an opt in write mode: the sync service can add Matter Thread devices reported as missing to UniFi Network, one at a time, with dry_run false and confirm true. Report only stays the default. Write mode is tested only against fakes and a captured request shape; the minimum UniFi role is unknown. Never deletes anything."
+  --notes "Adds an opt in write mode: the sync service can add Matter Thread devices reported as missing to UniFi Network, one at a time, with dry_run false and confirm true. Report only stays the default. Write mode is tested only against fakes and a captured request shape. Never deletes anything."
 ```
 
 ## 4. Add as a HACS custom repository
