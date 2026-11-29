@@ -46,6 +46,7 @@ from .fakes import (
     FAKE_QR_CODE,
     FakeResponse,
     FakeSession,
+    Hang,
     code_leaks,
     load_fixture,
 )
@@ -700,3 +701,87 @@ async def test_codes_never_logged_or_in_errors(
         assert secret not in text
     assert code_leaks(text) == []
     assert "setup_code" not in caplog.text
+
+
+# ------------------------------------------------- N1: post_sent semantics
+
+
+async def test_n1_cancel_while_post_in_flight_counts_as_sent() -> None:
+    session = FakeSession([login_ok(), history(), Hang()])
+    client = make(session, Clock())
+    attempt = AddAttempt()
+    task = asyncio.ensure_future(client.async_add_matter_device(share(), "n", attempt))
+    while not posts(session):
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert attempt.post_sent is True
+    assert not client_mod._ADD_LOCK.locked()
+
+
+def _connector_error() -> aiohttp.ClientConnectorError:
+    conn = SimpleNamespace(host="192.0.2.1", port=443, ssl=True)
+    return aiohttp.ClientConnectorError(conn, OSError("refused"))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("post_response", "exc"),
+    [
+        (_connector_error(), UnifiConnectionError),
+        (FakeResponse(403), UnifiWriteUnsupported),
+        (FakeResponse(404), UnifiWriteUnsupported),
+        (FakeResponse(405), UnifiWriteUnsupported),
+        (FakeResponse(429), UnifiRateLimited),
+        (FakeResponse(400), UnifiCommissioningFailed),
+        (FakeResponse(409), UnifiCommissioningFailed),
+    ],
+    ids=["connect", "403", "404", "405", "429", "400", "409"],
+)
+async def test_n1_proven_not_processed_resets_post_sent(
+    post_response: Any, exc: type[Exception]
+) -> None:
+    session = FakeSession([login_ok(), history(), post_response])
+    attempt = AddAttempt()
+    with pytest.raises(exc):
+        await make(session, Clock()).async_add_matter_device(share(), "n", attempt)
+    assert attempt.post_sent is False
+
+
+async def test_n1_401_then_session_expired_resets_post_sent() -> None:
+    # Login just happened, so the re-login after the 401 is throttled.
+    session = FakeSession([login_ok(), history(), FakeResponse(401)])
+    attempt = AddAttempt()
+    with pytest.raises(UnifiSessionExpired):
+        await make(session, Clock()).async_add_matter_device(share(), "n", attempt)
+    assert attempt.post_sent is False
+
+
+async def test_n1_401_twice_resets_post_sent() -> None:
+    clock = Clock()
+    session = FakeSession([login_ok()])
+    client = make(session, clock)
+    await client.async_login()
+    clock.now += 61
+    session.queue(history(), FakeResponse(401), login_ok(), FakeResponse(401))
+    attempt = AddAttempt()
+    with pytest.raises(UnifiAuthError):
+        await client.async_add_matter_device(share(), "n", attempt)
+    assert attempt.post_sent is False
+
+
+@pytest.mark.parametrize(
+    "post_response",
+    [TimeoutError(), aiohttp.ServerDisconnectedError(), FakeResponse(502)],
+    ids=["timeout", "reset", "5xx"],
+)
+async def test_n1_uncertain_outcomes_keep_post_sent(post_response: Any) -> None:
+    session = FakeSession(
+        [login_ok(), history(), post_response] + [history() for _ in range(10)]
+    )
+    attempt = AddAttempt()
+    result = await make(session, Clock()).async_add_matter_device(
+        share(seconds=0), "n", attempt
+    )
+    assert result.status is AddStatus.TIMEOUT
+    assert attempt.post_sent is True

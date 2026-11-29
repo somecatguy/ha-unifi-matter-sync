@@ -150,7 +150,7 @@ async def test_f1_commissioned_without_client_id_is_recorded(
     assert len(fake_matter_client.open_calls) == 1
 
     # Clearing add records in the options allows a new add.
-    await _settings(hass, api_entry, {OPT_CLEAR_ADD_RECORDS: True})
+    await _settings(hass, api_entry, {OPT_CLEAR_ADD_RECORDS: ["6"]})
     assert store.added == {}
     third = await _apply(hass)
     assert _outcomes(third) == [("Globe lamp", "added")]
@@ -226,7 +226,7 @@ async def test_f2_post_maybe_sent_stays_blocked_after_31_minutes(
     assert len(fake_matter_client.open_calls) == 1
     assert fake_unifi.calls.count("add") == 1
     # Only an explicit clear releases it.
-    await _settings(hass, api_entry, {OPT_CLEAR_PENDING: True})
+    await _settings(hass, api_entry, {OPT_CLEAR_PENDING: ["6"]})
     result = await manager.async_apply(None, confirm=True)
     assert [d.outcome.value for d in result.devices] == ["added"]
 
@@ -252,7 +252,7 @@ async def test_f2_reconcile_by_created_at_adopts_single_new_node(
     pending = await _timeout_without_id(api_entry, fake_unifi)
     since_ms = int(pending.since.timestamp() * 1000)
     fake_unifi.matter_nodes = [
-        _node(1000007, "COMMISSIONED", since_ms - 60000),  # older: ignored
+        _node(1000007, "COMMISSIONED", since_ms - 600000),  # older: ignored
         _node(1000150, "COMMISSIONED", since_ms + 1000),
     ]
     result = await _manager(api_entry).async_apply(None, confirm=True)
@@ -293,7 +293,7 @@ async def test_f2_reconcile_failed_node_becomes_ttl_block(
     fake_unifi.matter_nodes = [_node(1000150, "FAILED", since_ms + 1000)]
     await _manager(api_entry).async_apply(None, confirm=True)
     store = api_entry.runtime_data.store
-    assert store.pending["6"] == PendingAttempt(pending.since, 1000150, False)
+    assert store.pending["6"] == PendingAttempt(pending.since, 1000150, False, 180)
     freezer.tick(timedelta(minutes=31))
     fake_unifi.matter_nodes = []
     result = await _manager(api_entry).async_apply(None, confirm=True)
@@ -327,12 +327,13 @@ async def test_f3_no_revoke_while_unifi_is_commissioning(
     assert "window left open while UniFi is commissioning" in caplog.text
 
 
-async def test_f3_revoke_at_deadline_even_if_commissioning(
+async def test_n4_no_revoke_at_deadline_while_commissioning(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
     fake_matter_client: FakeMatterClient,
 ) -> None:
+    # N4: not even after the deadline while UniFi was last seen commissioning.
     fake_unifi.add_outcomes = [
         FakeAdd(
             AddResult(success=False, node_id=1000101, status=AddStatus.TIMEOUT),
@@ -340,6 +341,20 @@ async def test_f3_revoke_at_deadline_even_if_commissioning(
             node_id=1000101,
             last_status="COMMISSIONING",
         )
+    ]
+    response = await _apply(hass)
+    assert _outcomes(response) == [("Globe lamp", "timeout")]
+    assert fake_matter_client.revoke_calls == []
+
+
+async def test_n4_revoke_at_deadline_when_no_progress_seen(
+    hass: HomeAssistant,
+    api_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    fake_unifi.add_outcomes = [
+        AddResult(success=False, node_id=None, status=AddStatus.TIMEOUT)
     ]
     await _apply(hass)
     assert fake_matter_client.revoke_calls == [6]
@@ -725,7 +740,7 @@ async def test_f15_no_code_fragment_anywhere(
     caplog.set_level(logging.DEBUG)
     first = await _apply(hass)
     fake_unifi.add_outcomes = [UnifiCommissioningFailed("COMMISSIONING_REJECTED")]
-    await api_entry.runtime_data.store.async_clear_add_records()
+    await api_entry.runtime_data.store.async_clear_add_records(["6"], [])
     second = await _apply(hass)
     diag = await async_get_config_entry_diagnostics(hass, api_entry)
     notification = pn._async_get_or_create_notifications(hass)[NOTIFICATION_ID]

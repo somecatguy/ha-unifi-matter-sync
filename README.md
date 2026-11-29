@@ -100,7 +100,11 @@ until you have seen it work on your own console.
 - A device is never added when it has a manual mapping, a stored mapping or
   an add record from an earlier run, even if UniFi no longer lists that
   client (`mapped_client_absent` or `already_added`). Check the UniFi UI,
-  then fix the mapping or use "Clear add records and stored mappings".
+  then fix the mapping or pick that device under "Clear add records for these
+  devices". The clear only affects the devices you pick, and keeps a mapping
+  whose UniFi client is still listed. UniFi usually lists devices added this
+  way as "Node N", so a cleared device is not matched by name again; map it
+  manually if it is still in UniFi.
 - Only devices whose NetworkCommissioning feature map confirms Thread are
   added (`thread_not_confirmed` otherwise). The report still treats an
   unknown transport as Thread, as in 0.1.
@@ -121,15 +125,22 @@ until you have seen it work on your own console.
 - A failure, timeout, unknown outcome or cancellation aborts the rest of the
   run. The commissioning window is revoked (best effort, at most 10 seconds;
   the log only says "revoked" or "revoke unsupported") only when this run
-  opened it, and never while UniFi still reports the device as queued or
-  commissioning; then the window is left to expire by itself.
+  opened it, and never while UniFi was last seen queueing or commissioning
+  the device, not even after the wait timed out; then the window is left to
+  expire by itself.
+- The add counts as possibly sent from the moment the request starts, so a
+  cancellation while it is in flight keeps the device blocked. Only answers
+  that prove UniFi did not process it (connection never established, 401,
+  403, 404, 405, 429 or another 4xx) lift the block again.
 - After UniFi reports FAILED, the device is not tried again for 30 minutes.
   When the add may have reached UniFi but the outcome is unknown (timeout,
   lost response, auth error while waiting, cancellation), the device stays
   blocked with no time limit. A later run resolves it from the UniFi node
-  list (by the node id, or by the single new node created after the attempt;
-  several candidates keep it blocked). "Clear pending add attempts" in the
-  options lifts all blocks.
+  list, by the node id, or by the single new node whose `created_at` lies
+  between 2 minutes before the attempt and the window plus 90 seconds after
+  it. Several candidates, or any node without a plausible millisecond
+  `created_at`, keep it blocked. "Clear pending add attempts for these
+  devices" in the options lifts the block for the devices you pick only.
 - When UniFi reports success, a permanent add record (UniFi node id, time,
   Network version) is stored, plus the mapping to the UniFi client id when
   UniFi gives one. **What is guaranteed:** that device is never added again
@@ -141,6 +152,11 @@ until you have seen it work on your own console.
 - Only one write run or share code at a time; a concurrent call is refused.
 - A Matter node that gets a new node id in Home Assistant (for example after
   re-pairing it) is treated as a new device.
+- The add records, pending blocks and the `store_reset` marker belong to the
+  config entry. **Deleting and re-adding the integration entry loses all of
+  them**, so the new entry cannot know what was added before. Before you
+  enable write mode on a re-added entry, review the UniFi Network UI by hand
+  and map the devices that are already there.
 
 ## Requirements
 
@@ -209,8 +225,8 @@ Clients that only exist in UniFi are listed as "Only in UniFi (no action)".
   model words (defaults: `BILRESA`, `HEIMAN Smoke`; battery powered and ICD
   nodes are also treated as sleepy), allow reports on an untested UniFi
   Network version, allow writes on an untested version, "Clear pending add
-  attempts" and "Clear add records and stored mappings" (stored name matches
-  are learned again by the next report). After the write latch switched
+  attempts for these devices" and "Clear add records for these devices"
+  (both per device, see above). After the write latch switched
   write mode off,
   the settings show `report_only`; choosing `api` again clears the latch and
   allows one more try.

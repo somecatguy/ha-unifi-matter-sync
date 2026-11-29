@@ -545,35 +545,45 @@ class UnifiClient:
         known = frozenset(n.node_id for n in before)
         deadline = self._clock() + _add_budget(expires_at)
         latch_reason: str | None = None
+        # From here on UniFi may receive the POST, also if this task is
+        # cancelled while it is in flight. Only outcomes that prove the request
+        # was not processed reset this flag.
+        attempt.post_sent = True
         try:
             status, data = await self._request(
                 "POST", endpoints.MATTER_NODES, {"setup_code": code}
             )
         except _InvalidBody:
             # A 2xx came back, so UniFi took it. Wait for the outcome first.
-            attempt.post_sent = True
             latch_reason = "unexpected_response"
         except _DeliveryUncertain:
             # Never retry: the add may have been accepted. Find it instead.
-            attempt.post_sent = True
             _LOGGER.debug("UniFi add response lost, reconciling by node list")
+        except UnifiSessionExpired, UnifiAuthError:
+            # A 401 means not processed; the repeat was never sent or got 401.
+            attempt.post_sent = False
+            raise
+        except UnifiConnectionError:
+            # Connect error: the connection was never established.
+            attempt.post_sent = False
+            raise
         else:
             _LOGGER.debug("UniFi add status %s", status)
             if status in _WRITE_UNSUPPORTED_STATUSES:
+                attempt.post_sent = False
                 raise UnifiWriteUnsupported(f"http_{status}")
             if status == 429:
+                attempt.post_sent = False
                 raise UnifiRateLimited("controller rate limited the add")
             if 200 <= status < 300:
-                attempt.post_sent = True
                 try:
                     attempt.node_id = self._accepted_node_id(data)
                 except UnifiWriteUnsupported as err:
                     latch_reason = err.reason
             elif status < 500:
+                attempt.post_sent = False
                 raise UnifiCommissioningFailed(f"HTTP_{status}")
-            else:
-                # 5xx: the console may have queued it anyway, so reconcile.
-                attempt.post_sent = True
+            # 5xx: the console may have queued it anyway, so reconcile.
         try:
             return await self._async_wait(attempt, known, deadline, latch_reason)
         except UnifiCommissioningFailed, UnifiAddOutcomeUnknown:

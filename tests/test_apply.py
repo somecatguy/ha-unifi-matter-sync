@@ -507,7 +507,7 @@ async def test_pending_cleared_through_options(
         result["flow_id"], {"next_step_id": "settings"}
     )
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API, OPT_CLEAR_PENDING: True}
+        result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API, OPT_CLEAR_PENDING: ["6"]}
     )
     await hass.async_block_till_done()
     assert OPT_CLEAR_PENDING not in api_entry.options

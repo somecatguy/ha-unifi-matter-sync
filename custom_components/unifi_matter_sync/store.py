@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, NotRequired, TypedDict
@@ -34,6 +34,8 @@ class PendingAttempt:
     since: datetime
     unifi_node_id: int | None = None
     unresolved: bool = True
+    # Commissioning window length of the attempt, bounds reconcile by time.
+    window_seconds: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +110,7 @@ class MappingStore:
                     since=since,
                     unifi_node_id=_opt_int(value.get("unifi_node_id")),
                     unresolved=value.get("unresolved") is not False,
+                    window_seconds=_opt_int(value.get("window_seconds")),
                 )
         added = data.get("added")
         if isinstance(added, dict):
@@ -135,6 +138,7 @@ class MappingStore:
                         "since": v.since.isoformat(),
                         "unifi_node_id": v.unifi_node_id,
                         "unresolved": v.unresolved,
+                        "window_seconds": v.window_seconds,
                     }
                     for k, v in self._pending.items()
                 },
@@ -188,13 +192,25 @@ class MappingStore:
         self._pending.pop(key, None)
         await self._async_save()
 
-    async def async_clear_add_records(self) -> None:
-        """Forget add records and stored mappings (user action in options)."""
-        if not self._added and not self._mappings:
-            return
-        self._added.clear()
-        self._mappings.clear()
-        await self._async_save()
+    async def async_clear_add_records(
+        self, keys: Iterable[str], active_client_ids: Iterable[str] | None
+    ) -> None:
+        """Forget add records and stale mappings of the given nodes only.
+
+        A mapping whose client is still in the active client list is kept.
+        When that list is unknown (None), every mapping is kept.
+        """
+        active = frozenset(active_client_ids) if active_client_ids is not None else None
+        changed = False
+        for key in keys:
+            if self._added.pop(key, None) is not None:
+                changed = True
+            client_id = self._mappings.get(key)
+            if client_id is not None and active is not None and client_id not in active:
+                del self._mappings[key]
+                changed = True
+        if changed:
+            await self._async_save()
 
     # ---------------------------------------------------------------- latch
 
@@ -253,12 +269,8 @@ class MappingStore:
         self._pending[key] = attempt
         await self._async_save()
 
-    async def async_clear_pending(self, key: str | None = None) -> None:
-        """Clear one pending attempt, or all of them when key is None."""
-        if key is None:
-            if not self._pending:
-                return
-            self._pending.clear()
-        elif self._pending.pop(key, None) is None:
-            return
-        await self._async_save()
+    async def async_clear_pending(self, *keys: str) -> None:
+        """Clear the pending attempts of the given nodes only."""
+        removed = [k for k in keys if self._pending.pop(k, None) is not None]
+        if removed:
+            await self._async_save()

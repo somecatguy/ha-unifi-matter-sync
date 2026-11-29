@@ -330,6 +330,20 @@ def _node_label(node: HaMatterNode) -> str:
     return f"{node.name} ({node.vendor} {node.model}) node {node.node_id}"
 
 
+def _store_key_options(
+    keys: Mapping[str, Any], nodes: list[HaMatterNode]
+) -> list[SelectOptionDict]:
+    """Readable choices for store entries keyed by HA node id."""
+    by_key = {n.key: n for n in nodes}
+    return [
+        SelectOptionDict(
+            value=key,
+            label=_node_label(by_key[key]) if key in by_key else f"node {key}",
+        )
+        for key in sorted(keys, key=lambda k: (len(k), k))
+    ]
+
+
 class UnifiMatterSyncOptionsFlow(OptionsFlow):
     """Options: ignored devices, manual mappings, sleepy models, version gate."""
 
@@ -375,10 +389,17 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                         # Re-armed after a store reset: history starts again.
                         await runtime.store.async_mark_write_history()
                     ir.async_delete_issue(self.hass, DOMAIN, ISSUE_WRITE_UNSUPPORTED)
-                if user_input.get(OPT_CLEAR_PENDING):
-                    await runtime.store.async_clear_pending()
-                if user_input.get(OPT_CLEAR_ADD_RECORDS):
-                    await runtime.store.async_clear_add_records()
+                # Both clears are per device: other devices stay blocked.
+                pending_keys = [str(k) for k in user_input.get(OPT_CLEAR_PENDING, [])]
+                if pending_keys:
+                    await runtime.store.async_clear_pending(*pending_keys)
+                record_keys = [
+                    str(k) for k in user_input.get(OPT_CLEAR_ADD_RECORDS, [])
+                ]
+                if record_keys:
+                    await runtime.store.async_clear_add_records(
+                        record_keys, await self._async_active_client_ids(runtime)
+                    )
             data = {
                 **options,
                 CONF_WRITE_MODE: write_mode,
@@ -442,13 +463,38 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                     OPT_ALLOW_UNTESTED_VERSION_WRITE,
                     default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)),
                 ): BooleanSelector(),
-                probatio.Optional(OPT_CLEAR_PENDING, default=False): BooleanSelector(),
-                probatio.Optional(
-                    OPT_CLEAR_ADD_RECORDS, default=False
-                ): BooleanSelector(),
+                probatio.Optional(OPT_CLEAR_PENDING, default=[]): SelectSelector(
+                    SelectSelectorConfig(
+                        options=_store_key_options(
+                            runtime.store.pending if runtime else {}, nodes
+                        ),
+                        multiple=True,
+                    )
+                ),
+                probatio.Optional(OPT_CLEAR_ADD_RECORDS, default=[]): SelectSelector(
+                    SelectSelectorConfig(
+                        options=_store_key_options(
+                            {
+                                **(runtime.store.mappings if runtime else {}),
+                                **(runtime.store.added if runtime else {}),
+                            },
+                            nodes,
+                        ),
+                        multiple=True,
+                    )
+                ),
             }
         )
         return self.async_show_form(step_id="settings", data_schema=schema)
+
+    @staticmethod
+    async def _async_active_client_ids(runtime: Any) -> list[str] | None:
+        """Return active UniFi client ids, or None (keep mappings) on error."""
+        try:
+            clients = await runtime.client.async_list_thread_clients()
+        except UnifiError:
+            return None
+        return [c.thread_client_id for c in clients]
 
     async def async_step_map_node(
         self, user_input: dict[str, Any] | None = None

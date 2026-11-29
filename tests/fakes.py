@@ -347,16 +347,28 @@ class _Raiser:
         return None
 
 
+class Hang:
+    """A response that never arrives (the request stays in flight)."""
+
+    async def __aenter__(self) -> None:
+        await asyncio.Event().wait()
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+
 class FakeSession:
     """Replays queued responses and records every request."""
 
-    def __init__(self, responses: Iterable[FakeResponse | BaseException] = ()) -> None:
+    def __init__(
+        self, responses: Iterable[FakeResponse | BaseException | Hang] = ()
+    ) -> None:
         self.responses = list(responses)
         self.requests: list[dict[str, Any]] = []
         self.closed = False
         self.detached = False
 
-    def queue(self, *responses: FakeResponse | BaseException) -> None:
+    def queue(self, *responses: FakeResponse | BaseException | Hang) -> None:
         self.responses.extend(responses)
 
     def request(self, method: str, url: str, **kwargs: Any) -> Any:

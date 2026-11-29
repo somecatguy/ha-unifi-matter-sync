@@ -22,7 +22,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -50,6 +50,7 @@ from .const import (
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
     SHARE_TIMEOUT_DEFAULT,
+    SHARE_TIMEOUT_MAX,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
@@ -69,6 +70,7 @@ from .store import MappingStore, PendingAttempt
 from .unifi.api import (
     AddAttempt,
     AddStatus,
+    MatterNode,
     UnifiAddInProgress,
     UnifiAddOutcomeUnknown,
     UnifiAuthError,
@@ -97,6 +99,41 @@ _SESSION_MESSAGE = (
     "the UniFi session expired and a new login is throttled; try again in "
     "about a minute"
 )
+
+
+# Reconcile by time: UniFi created_at must fall inside the attempt, allowing
+# this much clock skew before it, and window + grace + this much after it.
+RECONCILE_SKEW_BEFORE = timedelta(seconds=120)
+RECONCILE_SLACK_AFTER = timedelta(seconds=60)
+ADD_GRACE = timedelta(seconds=30)
+# created_at is only trusted as epoch milliseconds inside this range
+# (2001 to 5138), anything else keeps the attempt blocked.
+_MS_MIN, _MS_MAX = 10**12, 10**14
+
+
+def _time_candidates(
+    attempt: PendingAttempt, nodes: Sequence[MatterNode], claimed: set[int]
+) -> list[MatterNode] | None:
+    """Return unclaimed nodes created during the attempt, or None if unsure.
+
+    None (stay blocked) when any unclaimed node has no plausible millisecond
+    created_at, because then it cannot be ruled in or out.
+    """
+    window = timedelta(seconds=attempt.window_seconds or SHARE_TIMEOUT_MAX)
+    low = (attempt.since - RECONCILE_SKEW_BEFORE).timestamp() * 1000
+    high = (
+        attempt.since + window + ADD_GRACE + RECONCILE_SLACK_AFTER
+    ).timestamp() * 1000
+    found: list[MatterNode] = []
+    for node in nodes:
+        if node.node_id in claimed:
+            continue
+        created = node.created_at
+        if created is None or not _MS_MIN <= created < _MS_MAX:
+            return None
+        if low <= created <= high:
+            found.append(node)
+    return found
 
 
 def _reauth_reason(err: BaseException) -> str | None:
@@ -559,15 +596,8 @@ class SyncManager:
         for key, attempt in unresolved.items():
             node_id = attempt.unifi_node_id
             if node_id is None:
-                since_ms = attempt.since.timestamp() * 1000
-                found = [
-                    n
-                    for n in nodes
-                    if n.created_at is not None
-                    and n.created_at >= since_ms
-                    and n.node_id not in claimed
-                ]
-                if len(found) != 1:
+                found = _time_candidates(attempt, nodes, claimed)
+                if found is None or len(found) != 1:
                     continue
                 node_id = found[0].node_id
                 claimed.add(node_id)
@@ -584,7 +614,13 @@ class SyncManager:
                 changed = True
             elif node.status == NODE_STATUS_FAILED:
                 await self._store.async_set_pending(
-                    key, PendingAttempt(attempt.since, node_id, unresolved=False)
+                    key,
+                    PendingAttempt(
+                        attempt.since,
+                        node_id,
+                        unresolved=False,
+                        window_seconds=attempt.window_seconds,
+                    ),
                 )
         return changed
 
@@ -610,18 +646,24 @@ class SyncManager:
         attempt: AddAttempt,
         since: datetime,
         opened: bool,
-        *,
-        deadline_passed: bool = False,
+        window: int,
     ) -> None:
-        """Record an unclean exit and revoke when that is safe."""
+        """Record an unclean exit and revoke when that is safe.
+
+        The window is never revoked while UniFi was last seen queued or
+        commissioning, not even after the deadline: it then expires by itself.
+        """
         if attempt.post_sent:
             await self._store.async_set_pending(
-                node.key, PendingAttempt(since, attempt.node_id, unresolved=True)
+                node.key,
+                PendingAttempt(
+                    since, attempt.node_id, unresolved=True, window_seconds=window
+                ),
             )
         else:
             await self._store.async_clear_pending(node.key)
         in_progress = attempt.last_status in NODE_STATUSES_IN_PROGRESS
-        if opened and (deadline_passed or not in_progress):
+        if opened and not in_progress:
             await matter_source.async_revoke_commissioning(self._hass, node.node_id)
         elif opened:
             _LOGGER.info("window left open while UniFi is commissioning")
@@ -660,7 +702,9 @@ class SyncManager:
 
         since = dt_util.utcnow()
         # Blocked before anything is sent, so a crash mid add stays blocked.
-        await self._store.async_set_pending(node.key, PendingAttempt(since))
+        await self._store.async_set_pending(
+            node.key, PendingAttempt(since, window_seconds=timeout)
+        )
         await self._async_mark_write_history()
         attempt = AddAttempt()
         opened = False
@@ -677,7 +721,10 @@ class SyncManager:
             if opened:
                 await matter_source.async_revoke_commissioning(self._hass, node.node_id)
             await self._store.async_set_pending(
-                node.key, PendingAttempt(since, err.node_id, unresolved=False)
+                node.key,
+                PendingAttempt(
+                    since, err.node_id, unresolved=False, window_seconds=timeout
+                ),
             )
             if err.latch_reason:
                 await self.async_latch(err.latch_reason, version)
@@ -690,7 +737,7 @@ class SyncManager:
                 message="the failed node stays in UniFi until you remove it there",
             )
         except BaseException as err:
-            await self._async_settle(node, attempt, since, opened)
+            await self._async_settle(node, attempt, since, opened, timeout)
             if not isinstance(err, Exception):
                 raise
             return await self._async_unclean_result(node, err, attempt, version)
@@ -716,7 +763,7 @@ class SyncManager:
             )
         attempt.post_sent = True
         attempt.node_id = result.node_id
-        await self._async_settle(node, attempt, since, opened, deadline_passed=True)
+        await self._async_settle(node, attempt, since, opened, timeout)
         if result.latch_reason:
             await self.async_latch(result.latch_reason, version)
         return DeviceApplyResult(

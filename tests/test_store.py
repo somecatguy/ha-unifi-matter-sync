@@ -53,14 +53,22 @@ async def test_round_trip(hass: HomeAssistant, hass_storage: dict[str, Any]) -> 
 
     assert await loaded.async_clear_write_latch() is True
     assert await loaded.async_clear_write_latch() is False
+    # N2: clears are per device only.
     await loaded.async_clear_pending("7")
     await loaded.async_clear_pending("missing")
     await loaded.async_clear_pending()
-    await loaded.async_clear_pending()
-    assert loaded.pending_count == 0
-    await loaded.async_clear_add_records()
-    await loaded.async_clear_add_records()
-    assert loaded.added == {} and loaded.mappings == {}
+    assert set(loaded.pending) == {"8"}
+    # A mapping whose client is still active is kept; a stale one goes.
+    await loaded.async_clear_add_records(["6", "9"], ["1000100"])
+    assert set(loaded.added) == set() and loaded.mappings == {
+        "4": "1000003",
+        "6": "1000100",
+    }
+    await loaded.async_clear_add_records(["4"], None)  # unknown list: keep
+    assert loaded.mappings["4"] == "1000003"
+    await loaded.async_clear_add_records(["4", "6"], [])
+    assert loaded.mappings == {}
+    await loaded.async_clear_add_records(["4"], [])
 
 
 async def test_load_tolerates_malformed_data(
