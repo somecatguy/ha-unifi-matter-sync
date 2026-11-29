@@ -611,6 +611,8 @@ your devices already use before adding them. What UniFi does when a device has
 no free slot has not been verified; it is treated like any other failure and
 the UniFi `error_code` is shown.
 
+A device that UniFi no longer lists but that still holds UniFi's fabric is reported as `stale_unifi_fabric` and never added; see [Stale UniFi fabric](docs/stale-fabric.md) for the manual fix.
+
 ## Rollback
 
 - To undo anything you did in UniFi with a share code or with write mode,
