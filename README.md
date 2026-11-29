@@ -2,10 +2,13 @@
 
 A Home Assistant custom integration that compares the Matter devices in Home
 Assistant's Matter integration with the Thread client list of a UniFi Network
-console, and **reports** which Matter over Thread devices UniFi does not know
-about yet.
+console, **reports** which Matter over Thread devices UniFi does not know about
+yet, and (new in 0.2, opt in) **adds** them to UniFi one at a time.
 
-Version 0.1 is **report only**.
+Version 0.2 is **report only by default**. Write mode is new: it has been
+tested only against fakes and a captured request shape, not against a live
+console. The UniFi role it needs is unknown. Keep it at one device per run
+until you have seen it work on your own console.
 
 ## What it does
 
@@ -16,23 +19,33 @@ Version 0.1 is **report only**.
   "Missing in UniFi" sensor and a service response.
 - Optionally opens a Matter commissioning window on one device you choose and
   returns the pairing code in the service response (`generate_share_code`).
+- With write mode `api`, `dry_run: false` and `confirm: true`, the `sync`
+  service adds devices reported as **missing** to UniFi: it opens a Matter
+  commissioning window on the device through Home Assistant, sends the
+  11 digit manual pairing code to UniFi once and waits for UniFi to report
+  the outcome.
 
 ## What it does not do
 
-- It **never deletes** anything, in UniFi, in Matter or in Home Assistant.
-- It **never writes to UniFi** in v0.1. Adding devices to UniFi is planned for
-  v0.2 and is not implemented.
-- There is **no automatic sync** and no polling. Reports only run when you
-  press the button or call the service.
+- It **never deletes** anything, in UniFi, in Matter or in Home Assistant. A
+  device UniFi failed to add stays in the UniFi list until you remove it in
+  the UniFi Network UI.
+- It **never writes to UniFi** unless write mode is `api` and you call `sync`
+  with `dry_run: false` and `confirm: true`.
+- There is **no automatic sync** and no polling. Reports and writes only run
+  when you press the button or call the service.
 - **Thread only.** Wi-Fi and Ethernet Matter devices are skipped.
-- No renaming of devices.
+- No renaming of devices, in UniFi or anywhere else.
+- It never adds a device reported as ambiguous or skipped.
 
 ## Safety model
 
-- **Read-only client.** The UniFi client can only send the (method, path) pairs
-  in an allowlist: GET for sysinfo and the active client list, and POST for
-  login. A contract test enforces this and also forbids any delete, remove,
-  forget, unadopt or rename method.
+- **Allowlisted client.** The UniFi client can only send GET and POST, and
+  only the (method, path) pairs in an allowlist: GET for sysinfo, the active
+  client list and the Matter node list, POST for login and POST for adding one
+  Matter device. DELETE, PUT and PATCH cannot be sent at all. A contract test
+  enforces this and also forbids any delete, remove, forget, unadopt or rename
+  method.
 - **Pinned TLS.** During setup the integration fetches the console certificate
   and shows its SHA-256 fingerprint. You compare it out of band with your
   browser's certificate viewer for the console URL and confirm. Every later
@@ -44,17 +57,53 @@ Version 0.1 is **report only**.
 - **Login throttling.** At most one login per 60 seconds, one re-login after a
   401, and a 15 minute pause after a 429 from the console. Bad credentials go
   straight to re-authentication and never loop.
-- **No secrets in logs.** Response bodies are never logged. Share codes,
-  passwords, fingerprints and addresses never appear in logs, notifications or
-  diagnostics. Tests check this at DEBUG level.
+- **No secrets in logs.** Response bodies are never logged. Share and setup
+  codes, passwords, fingerprints and addresses never appear in logs,
+  notifications, diagnostics, exceptions or the `sync` response. UniFi returns
+  the setup code masked; the client drops that field when parsing. Tests check
+  this at DEBUG level and on every error path.
 - **Version gate.** Only UniFi Network 11.0.104 has been tested. Any other
-  version creates a repair issue and pauses reports until you enable "Allow
-  untested UniFi Network version" in the options.
+  version creates a repair issue and pauses reports and writes until you
+  enable "Allow untested UniFi Network version" in the options.
+- **Write latch.** If UniFi answers an add with 403, 404 or 405, with an
+  unexpected response shape, or lists a Matter node with an unknown status,
+  write mode is switched off for the entry (stored, survives restarts), a
+  `write_unsupported` repair issue names the reason and the Network version,
+  and the run returns `generate_share_code` guidance instead. The write
+  endpoint is never probed with a test request.
 - **Fails closed.** If the Matter integration or its client is not reachable,
   a repair issue is raised and nothing else happens.
 - **Admin only.** Both services are registered as admin services. Note that
   automations and scripts run in the system context, so any automation you
   write can call them.
+
+### Write mode safety
+
+- One device per run by default (`max_devices: 1`, at most 10), strictly one
+  at a time, mains powered devices first.
+- Only devices in state **missing** are added. Ambiguous and skipped devices
+  never are, and neither is a device whose manual mapping points at a UniFi
+  client that is gone (fix the mapping instead). Sleepy devices are only added
+  when targeted with `device_id`.
+- Right before opening a window the device is matched again against a fresh
+  UniFi list, so a device that is already there costs no window and no fabric
+  slot.
+- UniFi gets exactly one add request per device. It is never retried
+  automatically. If the response is lost, the integration looks for the new
+  node in the UniFi node list instead of sending again. The only repeat is
+  after a 401, which means UniFi did not process the request.
+- If UniFi is already adding a device (queued or commissioning), the run
+  refuses before opening any window.
+- On any failure, timeout or cancellation the commissioning window is revoked
+  (best effort, the log only says "revoked" or "revoke unsupported"), and the
+  rest of the run is aborted.
+- After a failed or timed out attempt the same device is not tried again for
+  30 minutes. "Clear pending add attempts" in the options lifts that block.
+  A timed out add that UniFi finishes later is picked up by the next run.
+- When UniFi reports success, the new UniFi client id is stored as the mapping
+  for that device, so a second run reports nothing missing and opens no
+  window, even for identical devices.
+- Only one write run at a time; a second concurrent call is refused.
 
 ## Requirements
 
@@ -74,20 +123,26 @@ Version 0.1 is **report only**.
 ## UniFi account
 
 Create a dedicated **local** account on the console, for example named
-`ha-matter-sync`, with the **View Only** role for UniFi Network. Do not reuse
-an administrator or a cloud account.
+`ha-matter-sync`. For report only use the **View Only** role for UniFi
+Network. Do not reuse an administrator or a cloud account.
 
 > It is **UNVERIFIED** whether the View Only role may read the endpoints used
 > (`stat/sysinfo` and the V2 active client list with Matter Thread clients).
 > If setup fails with invalid authentication or access denied, check the
 > role first.
 
+> The **minimum role for write mode is UNKNOWN**. View Only is probably not
+> enough to add devices. If an add is refused with 403, write mode switches
+> itself off and a repair issue explains why. Give the account the least
+> privileged role that works and nothing more.
+
 ## Setup
 
 1. Enter the console address (for example `192.0.2.1` or
    `unifi.example.invalid`), port 443, the username `<UNIFI_USER>`, the
-   password and the site (usually `default`). Write mode is shown as
-   `report_only` and cannot be changed in v0.1.
+   password, the site (usually `default`) and the write mode. Keep
+   `report_only` (the default) unless you want the `sync` service to add
+   devices; you can change it later in the options.
 2. The next step shows the console certificate fingerprint. Open the console
    URL in your browser, open the certificate viewer and compare the SHA-256
    fingerprint character by character. Only confirm if they match.
@@ -113,16 +168,19 @@ Clients that only exist in UniFi are listed as "Only in UniFi (no action)".
 
 ### Options
 
-- **Settings:** ignored devices, sleepy model words (defaults: `BILRESA`,
-  `HEIMAN Smoke`; battery powered and ICD nodes are also treated as sleepy),
-  allow untested UniFi Network version.
+- **Settings:** write mode (`report_only` or `api`), ignored devices, sleepy
+  model words (defaults: `BILRESA`, `HEIMAN Smoke`; battery powered and ICD
+  nodes are also treated as sleepy), allow untested UniFi Network version, and
+  "Clear pending add attempts". After the write latch switched write mode off,
+  the settings show `report_only`; choosing `api` again clears the latch and
+  allows one more try.
 - **Map a device manually:** pick a Home Assistant Matter device, then pick
   the matching UniFi Thread client from a live list. Pick "(no manual
   mapping)" to clear a mapping.
 
 ### Services
 
-Report (dry run, the only mode in v0.1):
+Report (dry run, the default):
 
 ```yaml
 action: unifi_matter_sync.sync
@@ -140,8 +198,29 @@ data:
 response_variable: report
 ```
 
-`dry_run: false` is rejected in v0.1 with "Write mode is not available in
-version 0.1".
+Add missing devices to UniFi (write mode `api` only):
+
+```yaml
+action: unifi_matter_sync.sync
+data:
+  dry_run: false
+  confirm: true
+  max_devices: 1
+  timeout: 180
+response_variable: result
+```
+
+- Without `confirm: true`, in `report_only`, or after the write latch, the call
+  is refused with a translated error and nothing is sent.
+- `device_id` limits the run to that device (this is also the only way a
+  sleepy device is added).
+- `timeout` is the commissioning window length, clamped to 120..300 seconds.
+  The integration waits for UniFi for the window length plus 30 seconds.
+- The response holds the report plus `results` (one entry per device:
+  `added`, `already_present`, `not_missing`, `pending_retry`, `timeout`,
+  `failed` with the UniFi `error_code`, `in_progress_elsewhere`,
+  `write_unsupported`, `error` or `not_attempted`), `aborted`,
+  `latched_reason` and `guidance`. It never contains a code.
 
 Generate a share code for one device:
 
@@ -168,15 +247,18 @@ response_variable: share
 
 ## Fabric slot warning
 
-Matter devices support a limited number of fabrics (often 5). When adding
-devices to UniFi becomes available in v0.2, every device added will use one
-fabric slot on that device. Check how many fabrics your devices already use
-before doing that.
+Matter devices support a limited number of fabrics (often 5). Every device
+added to UniFi uses one fabric slot on that device. Check how many fabrics
+your devices already use before adding them. What UniFi does when a device has
+no free slot has not been verified; it is treated like any other failure and
+the UniFi `error_code` is shown.
 
 ## Rollback
 
-- To undo anything you did in UniFi with a share code, remove the device in
-  the UniFi Network UI.
+- To undo anything you did in UniFi with a share code or with write mode,
+  remove the device in the UniFi Network UI. The integration never removes
+  anything itself.
+- To stop all writes, set write mode to `report_only` in the options.
 - To remove this integration: delete it under **Settings > Devices &
   services**, then uninstall it in HACS. It stores only its config entry and a
   small mapping file (`.storage/unifi_matter_sync.<entry_id>`).
@@ -203,6 +285,16 @@ before doing that.
 - **UniFi field mapping** for the V2 active client list is based on the
   documented field names and has only been tested against synthetic data.
   Missing keys are tolerated.
+- **Write mode is verified only against fakes** and a request shape captured
+  from the UniFi Network 11.0.104 web UI (`POST .../v2/api/site/<site>/matter/nodes`
+  with the 11 digit manual code, then polling the node list). Unverified: the
+  minimum UniFi role, whether UniFi would accept the `MT:` QR payload (only
+  the 11 digit manual code is ever sent), the behaviour when a device has no
+  free fabric slot, and whether revoking the commissioning window works on
+  your Matter server version.
+- UniFi has no known rename endpoint, so UniFi picks the name of an added
+  device. Rename it in the UniFi UI if you like; matching keeps working
+  through the stored mapping.
 - **Controller id** comes from `anonymous_controller_id` in sysinfo. If it is
   missing, a hash of host and port is used instead.
 - **Identical devices** (same vendor, model and name) cannot be told apart

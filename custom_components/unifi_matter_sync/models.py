@@ -95,6 +95,7 @@ class SyncReport:
     only_in_unifi: tuple[UnifiThreadClient, ...] = ()
     targeted_device_id: str | None = None
     warnings: tuple[str, ...] = field(default=())
+    apply_lines: tuple[str, ...] = field(default=())
 
     def count(self, state: MatchState) -> int:
         """Return how many results have the given state."""
@@ -104,3 +105,40 @@ class SyncReport:
     def missing_count(self) -> int:
         """Return the number of HA nodes missing in UniFi."""
         return self.count(MatchState.MISSING)
+
+
+class ApplyOutcome(StrEnum):
+    """Per device outcome of a write run."""
+
+    ADDED = "added"
+    ALREADY_PRESENT = "already_present"
+    NOT_MISSING = "not_missing"
+    PENDING_RETRY = "pending_retry"
+    TIMEOUT = "timeout"
+    FAILED = "failed"
+    IN_PROGRESS_ELSEWHERE = "in_progress_elsewhere"
+    WRITE_UNSUPPORTED = "write_unsupported"
+    ERROR = "error"
+    NOT_ATTEMPTED = "not_attempted"
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceApplyResult:
+    """What happened to one HA node in a write run. Never holds a code."""
+
+    node: HaMatterNode
+    outcome: ApplyOutcome
+    error_code: str | None = None
+    unifi_node_id: int | None = None
+    message: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyReport:
+    """Result of SyncManager.async_apply."""
+
+    report: SyncReport
+    devices: tuple[DeviceApplyResult, ...] = ()
+    aborted: bool = False
+    latched_reason: str | None = None
+    guidance: tuple[str, ...] = ()

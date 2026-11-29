@@ -15,6 +15,25 @@ sync:
       selector:
         device:
           integration: matter
+    max_devices:
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: box
+    timeout:
+      required: false
+      default: 180
+      selector:
+        number:
+          min: 120
+          max: 300
+          step: 1
+          unit_of_measurement: s
+          mode: box
 
 generate_share_code:
   fields:

@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
     BooleanSelector,
     NumberSelector,
@@ -40,12 +41,16 @@ from .const import (
     DEFAULT_SITE,
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
+    ISSUE_WRITE_UNSUPPORTED,
     MATTER_DOMAIN,
     OPT_ALLOW_UNTESTED_VERSION,
+    OPT_CLEAR_PENDING,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_SLEEPY_MODELS,
+    WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
+    WRITE_MODES,
 )
 from .models import HaMatterNode
 from .unifi import async_create_unifi_client
@@ -69,6 +74,14 @@ CONF_NODE = "node"
 CONF_THREAD_CLIENT = "thread_client"
 UNMAPPED = "__unmapped__"
 
+WRITE_MODE_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=list(WRITE_MODES),
+        translation_key=CONF_WRITE_MODE,
+        mode=SelectSelectorMode.DROPDOWN,
+    )
+)
+
 USER_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_HOST): TextSelector(),
@@ -80,6 +93,9 @@ USER_SCHEMA = probatio.Schema(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
         probatio.Required(CONF_SITE, default=DEFAULT_SITE): TextSelector(),
+        probatio.Required(
+            CONF_WRITE_MODE, default=WRITE_MODE_REPORT_ONLY
+        ): WRITE_MODE_SELECTOR,
     }
 )
 
@@ -136,7 +152,13 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="matter_not_loaded")
         errors: dict[str, str] = {}
         if user_input is not None:
-            data = {**user_input, CONF_PORT: int(user_input[CONF_PORT])}
+            data = {
+                **user_input,
+                CONF_PORT: int(user_input[CONF_PORT]),
+                CONF_WRITE_MODE: user_input.get(
+                    CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY
+                ),
+            }
             try:
                 fingerprint = await async_fetch_fingerprint(
                     data[CONF_HOST], data[CONF_PORT]
@@ -147,7 +169,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.debug("Unexpected error: %s", type(err).__name__)
                 errors["base"] = "unknown"
             else:
-                self._pending = {**data, CONF_WRITE_MODE: WRITE_MODE_REPORT_ONLY}
+                self._pending = data
                 self._fingerprint = fingerprint
                 return await self.async_step_fingerprint()
         suggested = {k: v for k, v in (user_input or {}).items() if k != CONF_PASSWORD}
@@ -155,7 +177,6 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, suggested),
             errors=errors,
-            description_placeholders={"write_mode": WRITE_MODE_REPORT_ONLY},
         )
 
     async def async_step_fingerprint(
@@ -182,11 +203,17 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                             {
                                 k: v
                                 for k, v in self._pending.items()
-                                if k in (CONF_HOST, CONF_PORT, CONF_USERNAME, CONF_SITE)
+                                if k
+                                in (
+                                    CONF_HOST,
+                                    CONF_PORT,
+                                    CONF_USERNAME,
+                                    CONF_SITE,
+                                    CONF_WRITE_MODE,
+                                )
                             },
                         ),
                         errors={"base": key},
-                        description_placeholders={"write_mode": WRITE_MODE_REPORT_ONLY},
                     )
                 await self.async_set_unique_id(info.controller_id)
                 self._abort_if_unique_id_configured()
@@ -326,12 +353,27 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Edit ignored devices, sleepy model list and the version gate."""
+        """Edit write mode, ignored devices, sleepy models and the version gate."""
         options = self.config_entry.options
+        runtime = (
+            self.config_entry.runtime_data
+            if self.config_entry.state is ConfigEntryState.LOADED
+            else None
+        )
+        latched = runtime is not None and runtime.store.write_latch is not None
         if user_input is not None:
+            write_mode = str(user_input.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY))
+            if runtime is not None:
+                # Choosing api while latched is an explicit request to try again.
+                if write_mode == WRITE_MODE_API and latched:
+                    await runtime.store.async_clear_write_latch()
+                    ir.async_delete_issue(self.hass, DOMAIN, ISSUE_WRITE_UNSUPPORTED)
+                if user_input.get(OPT_CLEAR_PENDING):
+                    await runtime.store.async_clear_pending()
             return self.async_create_entry(
                 data={
                     **options,
+                    CONF_WRITE_MODE: write_mode,
                     OPT_IGNORED_DEVICES: list(user_input.get(OPT_IGNORED_DEVICES, [])),
                     OPT_SLEEPY_MODELS: list(user_input.get(OPT_SLEEPY_MODELS, [])),
                     OPT_ALLOW_UNTESTED_VERSION: bool(
@@ -353,8 +395,19 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             for k in ignored
             if k not in known
         )
+        current_mode = str(
+            options.get(
+                CONF_WRITE_MODE,
+                self.config_entry.data.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY),
+            )
+        )
+        if latched:
+            current_mode = WRITE_MODE_REPORT_ONLY
         schema = probatio.Schema(
             {
+                probatio.Required(
+                    CONF_WRITE_MODE, default=current_mode
+                ): WRITE_MODE_SELECTOR,
                 probatio.Optional(OPT_IGNORED_DEVICES, default=ignored): SelectSelector(
                     SelectSelectorConfig(options=node_options, multiple=True)
                 ),
@@ -369,6 +422,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                     OPT_ALLOW_UNTESTED_VERSION,
                     default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
                 ): BooleanSelector(),
+                probatio.Optional(OPT_CLEAR_PENDING, default=False): BooleanSelector(),
             }
         )
         return self.async_show_form(step_id="settings", data_schema=schema)

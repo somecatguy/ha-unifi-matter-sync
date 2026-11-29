@@ -1,0 +1,40 @@
+[
+  {
+    "ai_icon": null,
+    "channel": null,
+    "client_id": "1000007",
+    "controller": null,
+    "controller_vendor_raw": null,
+    "created_at": 1700000000000,
+    "device_name": null,
+    "display_name": "Node 1000007",
+    "error_code": null,
+    "finished_at": 1700000015000,
+    "has_identify": false,
+    "identify_remaining_seconds": null,
+    "name": null,
+    "node_id": 1000007,
+    "setup_code": "*******0000",
+    "started_at": 1700000001000,
+    "status": "COMMISSIONED"
+  },
+  {
+    "ai_icon": null,
+    "channel": null,
+    "client_id": null,
+    "controller": null,
+    "controller_vendor_raw": null,
+    "created_at": 1700000100000,
+    "device_name": null,
+    "display_name": "Node 1000008",
+    "error_code": "COMMISSIONING_REJECTED",
+    "finished_at": 1700000100600,
+    "has_identify": false,
+    "identify_remaining_seconds": null,
+    "name": null,
+    "node_id": 1000008,
+    "setup_code": "*******0000",
+    "started_at": 1700000100400,
+    "status": "FAILED"
+  }
+]

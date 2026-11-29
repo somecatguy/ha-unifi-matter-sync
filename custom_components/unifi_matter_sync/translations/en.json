@@ -3,17 +3,19 @@
     "step": {
       "user": {
         "title": "Connect to UniFi Network",
-        "description": "Use a dedicated local UniFi account (for example ha-matter-sync with the View Only role). Write mode: {write_mode}. Version 0.1 only reports and never changes anything in UniFi.",
+        "description": "Use a dedicated local UniFi account (for example ha-matter-sync). Write mode report_only (the default) only reports and never changes anything in UniFi. Write mode api lets the sync service add missing Matter Thread devices to UniFi, one at a time and only with dry_run false and confirm true. Write mode is new and has only been tested against fakes; the UniFi role it needs is unknown.",
         "data": {
           "host": "Host",
           "port": "Port",
           "username": "Username",
           "password": "Password",
-          "site": "Site"
+          "site": "Site",
+          "write_mode": "Write mode"
         },
         "data_description": {
           "host": "Address of the UniFi console, for example 192.0.2.1.",
-          "site": "UniFi site name, usually default."
+          "site": "UniFi site name, usually default.",
+          "write_mode": "report_only never writes. api allows guarded adds through the sync service."
         }
       },
       "fingerprint": {
@@ -65,14 +67,18 @@
       "settings": {
         "title": "Settings",
         "data": {
+          "write_mode": "Write mode",
           "ignored_devices": "Ignored devices",
           "sleepy_models": "Sleepy models",
-          "allow_untested_version": "Allow untested UniFi Network version"
+          "allow_untested_version": "Allow untested UniFi Network version",
+          "clear_pending": "Clear pending add attempts"
         },
         "data_description": {
           "ignored_devices": "These Matter nodes are never reported.",
           "sleepy_models": "Battery devices matching these vendor or model words are skipped from bulk reports.",
-          "allow_untested_version": "Run the report on a UniFi Network version that has not been tested. Off by default."
+          "allow_untested_version": "Run reports and writes on a UniFi Network version that has not been tested. Off by default.",
+          "write_mode": "report_only never writes. api allows guarded adds through the sync service. Choosing api again after write mode was switched off by an error retries once more.",
+          "clear_pending": "A failed or timed out add blocks new attempts for that device for 30 minutes. Turn this on to clear that block now."
         }
       },
       "map_node": {
@@ -109,20 +115,28 @@
   },
   "services": {
     "sync": {
-      "name": "Sync report",
-      "description": "Compares Matter Thread devices in Home Assistant with UniFi and reports what is missing. Version 0.1 only reports.",
+      "name": "Sync",
+      "description": "Compares Matter Thread devices in Home Assistant with UniFi and reports what is missing. With write mode api, dry_run false and confirm true it adds missing devices to UniFi, one at a time.",
       "fields": {
         "dry_run": {
           "name": "Dry run",
-          "description": "Only report. Must stay true in version 0.1."
+          "description": "Only report. Set to false (with confirm true and write mode api) to add devices."
         },
         "confirm": {
           "name": "Confirm",
-          "description": "Reserved for write mode in a later version."
+          "description": "Must be true to add devices to UniFi."
         },
         "device_id": {
           "name": "Device",
-          "description": "Report on a single Matter device. Sleepy devices are included when targeted."
+          "description": "Report on or add a single Matter device. Sleepy devices are only included when targeted."
+        },
+        "max_devices": {
+          "name": "Maximum devices",
+          "description": "How many missing devices to add in this run, 1 to 10. Default 1."
+        },
+        "timeout": {
+          "name": "Timeout",
+          "description": "How long each commissioning window stays open, 120 to 300 seconds."
         }
       }
     },
@@ -149,9 +163,6 @@
     "matter_unavailable": {
       "message": "The Matter integration or its client is not available."
     },
-    "write_mode_not_available_in_v0_1": {
-      "message": "Write mode is not available in version 0.1. Use dry_run: true."
-    },
     "confirm_required": {
       "message": "Set confirm to true to open a commissioning window."
     },
@@ -175,6 +186,21 @@
     },
     "cannot_connect": {
       "message": "Could not connect to UniFi."
+    },
+    "write_mode_not_enabled": {
+      "message": "Write mode is report_only. Set write mode to api in the options to add devices, or use dry_run: true."
+    },
+    "write_latched": {
+      "message": "Write mode was switched off after UniFi answered {reason} on Network {version}. Use generate_share_code and add devices in the UniFi UI, or choose write mode api in the options to try again."
+    },
+    "confirm_required_for_write": {
+      "message": "Set confirm to true together with dry_run: false to add devices to UniFi."
+    },
+    "sync_in_progress": {
+      "message": "A sync is already running. Wait for it to finish."
+    },
+    "apply_failed": {
+      "message": "The write run could not be completed. Check the repairs and the log."
     }
   },
   "issues": {
@@ -188,11 +214,19 @@
     },
     "untested_version": {
       "title": "Untested UniFi Network version",
-      "description": "UniFi Network {version} has not been tested with this integration (tested: {tested}). Reports are paused until you enable 'allow untested version' in the options."
+      "description": "UniFi Network {version} has not been tested with this integration (tested: {tested}). Reports and writes are paused until you enable 'allow untested version' in the options."
     },
     "write_unsupported": {
-      "title": "Write mode is not available",
-      "description": "A sync with dry_run false was requested. Version 0.1 only reports and never adds, changes or deletes anything in UniFi."
+      "title": "UniFi write mode switched off",
+      "description": "UniFi Network {version} did not accept adding a Matter device ({reason}). Write mode is switched off for this entry and the integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After updating UniFi or the account role, choose write mode api in the options to try again."
+    }
+  },
+  "selector": {
+    "write_mode": {
+      "options": {
+        "report_only": "Report only (never writes)",
+        "api": "API (guarded adds through the sync service)"
+      }
     }
   }
 }

@@ -1,10 +1,11 @@
-"""Contract tests: no destructive operations, GET-only allowlist, no TLS bypass."""
+"""Contract tests: no destructive operations, exact allowlist, no TLS bypass."""
 
 from __future__ import annotations
 
 import ast
 import inspect
 from pathlib import Path
+import re
 
 from custom_components.unifi_matter_sync.unifi import api, endpoints
 from custom_components.unifi_matter_sync.unifi.api import (
@@ -35,6 +36,7 @@ def test_protocol_methods_are_exactly_the_contract() -> None:
         "async_login",
         "async_get_controller_info",
         "async_list_thread_clients",
+        "async_list_matter_nodes",
         "async_probe_write_support",
         "async_add_matter_device",
         "async_close",
@@ -54,7 +56,8 @@ def test_no_destructive_names_anywhere_in_unifi_package() -> None:
                 )
 
 
-def test_endpoint_allowlist_is_get_only_plus_login() -> None:
+def test_endpoint_allowlist_is_exact() -> None:
+    nodes = "/proxy/network/v2/api/site/{site}/matter/nodes"
     assert {
         ("POST", "/api/auth/login"),
         ("GET", "/proxy/network/api/s/{site}/stat/sysinfo"),
@@ -63,9 +66,19 @@ def test_endpoint_allowlist_is_get_only_plus_login() -> None:
             "/proxy/network/v2/api/site/{site}/clients/active"
             "?includeMatterThreadClients=true",
         ),
+        ("GET", nodes),
+        ("POST", nodes),
     } == endpoints.ALLOWED_REQUESTS
+    # Exactly two mutating requests: the login and the single Matter add.
+    assert {
+        ("POST", endpoints.LOGIN),
+        ("POST", nodes),
+    } == endpoints.MUTATING_REQUESTS
     for method, path in endpoints.ALLOWED_REQUESTS:
-        assert method == "GET" or (method, path) == ("POST", endpoints.LOGIN)
+        assert method == "GET" or (method, path) in endpoints.MUTATING_REQUESTS
+    # DELETE, PUT and PATCH cannot be expressed at all.
+    assert frozenset({"GET", "POST"}) == endpoints.ALLOWED_METHODS
+    assert {m for m, _ in endpoints.ALLOWED_REQUESTS} <= endpoints.ALLOWED_METHODS
 
 
 def test_client_source_has_no_write_verbs() -> None:
@@ -88,12 +101,15 @@ def test_no_tls_bypass_anywhere() -> None:
 
 
 def test_matter_internals_only_in_matter_source() -> None:
+    # Only matter_source may call the raw Matter client method; everything else
+    # goes through matter_source.async_open_commissioning_window.
+    raw_call = re.compile(r"(?<!async_)open_commissioning_window\(")
     for path in PACKAGE.rglob("*.py"):
         if path.name == "matter_source.py":
             continue
         text = path.read_text()
         assert "runtime_data.adapter" not in text, path
-        assert "open_commissioning_window(" not in text or path.name == "services.py"
+        assert not raw_call.search(text), path
         assert "homeassistant.components.matter" not in text, path
 
 

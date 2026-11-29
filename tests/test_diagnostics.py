@@ -7,12 +7,24 @@ import json
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.unifi_matter_sync.const import OPT_MANUAL_MAPPINGS
+from custom_components.unifi_matter_sync.const import (
+    CONF_WRITE_MODE,
+    OPT_MANUAL_MAPPINGS,
+    WRITE_MODE_API,
+)
 from custom_components.unifi_matter_sync.diagnostics import (
+    TO_REDACT,
     async_get_config_entry_diagnostics,
 )
+from custom_components.unifi_matter_sync.unifi.api import UnifiWriteUnsupported
 
-from .fakes import FAKE_FINGERPRINT, FAKE_PASSWORD
+from .fakes import (
+    FAKE_FINGERPRINT,
+    FAKE_MANUAL_CODE,
+    FAKE_PASSWORD,
+    FAKE_PIN,
+    FAKE_QR_CODE,
+)
 
 
 async def test_diagnostics_before_report(
@@ -48,3 +60,42 @@ async def test_diagnostics_redacted(
     assert diag["report"]["results"][0]["node_id"] == "**REDACTED**"
     assert diag["report"]["only_in_unifi"][0]["ipv6_addresses"] == "**REDACTED**"
     assert diag["stored_mapping_count"] == 1
+
+
+async def test_diagnostics_write_section_redacted(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration, options={CONF_WRITE_MODE: WRITE_MODE_API}
+    )
+    await hass.async_block_till_done()
+    fake = setup_integration.runtime_data.client
+    fake.add_outcomes = [UnifiWriteUnsupported("http_403")]
+    await hass.services.async_call(
+        "unifi_matter_sync",
+        "sync",
+        {"dry_run": False, "confirm": True},
+        blocking=True,
+        return_response=True,
+    )
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert diag["write"] == {
+        "write_mode": WRITE_MODE_API,
+        "write_enabled": False,
+        "latch": {"reason": "http_403", "version": "11.0.104"},
+        "pending_count": 1,
+    }
+    text = json.dumps(diag, default=str)
+    for secret in (FAKE_MANUAL_CODE, FAKE_QR_CODE, str(FAKE_PIN)):
+        assert secret not in text
+
+
+def test_diagnostics_redacts_new_fields() -> None:
+    for key in (
+        "setup_code",
+        "share_code",
+        "client_id",
+        "unifi_node_id",
+        "pending_unifi_nodes",
+    ):
+        assert key in TO_REDACT

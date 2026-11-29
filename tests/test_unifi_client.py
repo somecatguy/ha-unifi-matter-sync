@@ -14,13 +14,11 @@ import pytest
 
 from custom_components.unifi_matter_sync.unifi import client as client_mod, endpoints
 from custom_components.unifi_matter_sync.unifi.api import (
-    MatterShareCode,
     UnifiAuthError,
     UnifiCertificateChanged,
     UnifiConnectionError,
     UnifiError,
     UnifiRateLimited,
-    UnifiWriteUnsupported,
 )
 from custom_components.unifi_matter_sync.unifi.client import (
     UnifiClient,
@@ -321,16 +319,6 @@ async def test_disallowed_request_is_refused_before_sending() -> None:
             await client._send(method, endpoints.ACTIVE_CLIENTS)
     with pytest.raises(UnifiError):
         await client._send("GET", "/proxy/network/api/s/{site}/cmd/stamgr")
-    assert session.requests == []
-
-
-async def test_write_paths_v0_1() -> None:
-    session = FakeSession()
-    client = make(session)
-    assert await client.async_probe_write_support() is False
-    code = MatterShareCode("x", "y", None, None, None, None, None)  # type: ignore[arg-type]
-    with pytest.raises(UnifiWriteUnsupported):
-        await client.async_add_matter_device(code, "name")
     assert session.requests == []
 
 

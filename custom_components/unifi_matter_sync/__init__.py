@@ -1,4 +1,7 @@
-"""UniFi Matter Sync: report Matter Thread devices missing in UniFi (v0.1)."""
+"""UniFi Matter Sync: report Matter Thread devices missing in UniFi, and add them.
+
+Adding is opt in (write mode api), guarded and one device per run by default.
+"""
 
 from __future__ import annotations
 
@@ -63,7 +66,9 @@ async def async_setup_entry(
 
     store = MappingStore(hass, entry.entry_id)
     await store.async_load()
-    sync_manager = SyncManager(hass, client, store, entry.options)
+    sync_manager = SyncManager(
+        hass, client, store, entry.options, entry_data=entry.data
+    )
     coordinator = UnifiMatterSyncCoordinator(hass, entry, sync_manager)
     entry.runtime_data = UnifiMatterSyncData(
         client=client, store=store, sync_manager=sync_manager, coordinator=coordinator

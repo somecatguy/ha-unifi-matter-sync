@@ -1,0 +1,19 @@
+{
+  "ai_icon": null,
+  "channel": null,
+  "client_id": "1000099",
+  "controller": null,
+  "controller_vendor_raw": null,
+  "created_at": 1700000200000,
+  "device_name": null,
+  "display_name": "Node 1000099",
+  "error_code": null,
+  "finished_at": null,
+  "has_identify": false,
+  "identify_remaining_seconds": null,
+  "name": null,
+  "node_id": 1000099,
+  "setup_code": "*******0000",
+  "started_at": null,
+  "status": "QUEUED"
+}

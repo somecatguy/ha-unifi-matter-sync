@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -25,6 +25,7 @@ from custom_components.unifi_matter_sync.const import (
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_SLEEPY_MODELS,
+    WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
 from custom_components.unifi_matter_sync.unifi.api import (
@@ -90,7 +91,7 @@ async def test_full_success(
     result = await _start(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
-    assert result["description_placeholders"] == {"write_mode": WRITE_MODE_REPORT_ONLY}
+    assert result["description_placeholders"] is None
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], USER_INPUT
     )
@@ -311,6 +312,7 @@ async def test_options_settings(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options == {
+        CONF_WRITE_MODE: WRITE_MODE_REPORT_ONLY,
         OPT_IGNORED_DEVICES: ["6"],
         OPT_SLEEPY_MODELS: ["BILRESA"],
         OPT_ALLOW_UNTESTED_VERSION: True,
@@ -391,3 +393,86 @@ async def test_options_no_nodes(
         result["flow_id"], {"next_step_id": "map_node"}
     )
     assert result["reason"] == "no_nodes"
+
+
+async def test_user_step_write_mode_api(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+    fetch_fp: AsyncMock,
+) -> None:
+    result = await _start(hass)
+    schema_keys = {str(k) for k in result["data_schema"].schema}
+    assert CONF_WRITE_MODE in schema_keys
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**USER_INPUT, CONF_WRITE_MODE: WRITE_MODE_API}
+    )
+    with patch(
+        "custom_components.unifi_matter_sync.async_create_unifi_client",
+        return_value=FakeUnifiClient(),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"confirm_fingerprint": True}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WRITE_MODE] == WRITE_MODE_API
+    # The probe is never used; setup never touches the write endpoint.
+    assert "probe" not in flow_unifi.calls
+    assert "nodes" not in flow_unifi.calls
+
+
+async def test_user_step_write_mode_defaults_to_report_only(
+    hass: HomeAssistant,
+    matter_entry: MockConfigEntry,
+    flow_unifi: FakeUnifiClient,
+    fetch_fp: AsyncMock,
+) -> None:
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    with patch(
+        "custom_components.unifi_matter_sync.async_create_unifi_client",
+        return_value=FakeUnifiClient(),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"confirm_fingerprint": True}
+        )
+        await hass.async_block_till_done()
+    assert result["data"][CONF_WRITE_MODE] == WRITE_MODE_REPORT_ONLY
+
+
+async def test_options_write_mode(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
+    default = next(
+        k for k in result["data_schema"].schema if k == CONF_WRITE_MODE
+    ).default()
+    assert default == WRITE_MODE_REPORT_ONLY
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API}
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_WRITE_MODE] == WRITE_MODE_API
+    manager = setup_integration.runtime_data.sync_manager
+    assert manager.write_mode == WRITE_MODE_API
+    assert manager.write_enabled is True
+
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
+    default = next(
+        k for k in result["data_schema"].schema if k == CONF_WRITE_MODE
+    ).default()
+    assert default == WRITE_MODE_API
+    # The selector refuses anything but the two modes.
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_WRITE_MODE: "bogus"}
+        )

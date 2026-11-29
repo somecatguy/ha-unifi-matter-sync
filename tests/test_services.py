@@ -73,16 +73,20 @@ async def test_sync_without_response(
     assert setup_integration.runtime_data.coordinator.data is not None
 
 
-async def test_sync_write_mode_refused(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, fake_unifi: FakeUnifiClient
+async def test_sync_write_refused_in_report_only(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: FakeMatterClient,
 ) -> None:
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             DOMAIN, "sync", {"dry_run": False, "confirm": True}, blocking=True
         )
-    assert err.value.translation_key == "write_mode_not_available_in_v0_1"
-    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_WRITE_UNSUPPORTED)
+    assert err.value.translation_key == "write_mode_not_enabled"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_WRITE_UNSUPPORTED) is None
     assert fake_unifi.calls == ["login"]
+    assert fake_matter_client.open_calls == []
 
 
 async def test_sync_targeted_sleepy_device(

@@ -1,4 +1,4 @@
-"""Admin-only services: sync (report only in v0.1) and generate_share_code."""
+"""Admin-only services: sync (report, or guarded write) and generate_share_code."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 import probatio
 
@@ -15,10 +15,12 @@ from .const import (
     ATTR_CONFIRM,
     ATTR_DEVICE_ID,
     ATTR_DRY_RUN,
+    ATTR_MAX_DEVICES,
     ATTR_TIMEOUT,
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
-    ISSUE_WRITE_UNSUPPORTED,
+    MAX_DEVICES_DEFAULT,
+    MAX_DEVICES_LIMIT,
     OPT_SLEEPY_MODELS,
     SERVICE_GENERATE_SHARE_CODE,
     SERVICE_SYNC,
@@ -27,7 +29,7 @@ from .const import (
     SHARE_TIMEOUT_MIN,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
-from .models import MatchState, SyncReport
+from .models import ApplyReport, MatchState, SyncReport
 from .unifi.api import UnifiError
 
 SYNC_SCHEMA = probatio.Schema(
@@ -35,6 +37,14 @@ SYNC_SCHEMA = probatio.Schema(
         probatio.Optional(ATTR_DRY_RUN, default=True): cv.boolean,
         probatio.Optional(ATTR_CONFIRM, default=False): cv.boolean,
         probatio.Optional(ATTR_DEVICE_ID): cv.string,
+        probatio.Optional(ATTR_MAX_DEVICES, default=MAX_DEVICES_DEFAULT): probatio.All(
+            probatio.Coerce(int),
+            probatio.Range(min=1, max=MAX_DEVICES_LIMIT),
+        ),
+        probatio.Optional(ATTR_TIMEOUT, default=SHARE_TIMEOUT_DEFAULT): probatio.All(
+            probatio.Coerce(int),
+            probatio.Clamp(min=SHARE_TIMEOUT_MIN, max=SHARE_TIMEOUT_MAX),
+        ),
     }
 )
 
@@ -91,24 +101,55 @@ def summarize_report(report: SyncReport) -> dict[str, Any]:
     }
 
 
+def summarize_apply(applied: ApplyReport) -> dict[str, Any]:
+    """Return the write run response. Never contains a code."""
+    return {
+        **summarize_report(applied.report),
+        "write": True,
+        "aborted": applied.aborted,
+        "latched_reason": applied.latched_reason,
+        "guidance": list(applied.guidance),
+        "results": [
+            {
+                "name": d.node.name,
+                "vendor": d.node.vendor,
+                "model": d.node.model,
+                "outcome": d.outcome.value,
+                "error_code": d.error_code,
+                "message": d.message,
+            }
+            for d in applied.devices
+        ],
+    }
+
+
 async def _async_sync(call: ServiceCall) -> dict[str, Any] | None:
     hass = call.hass
-    if not call.data[ATTR_DRY_RUN]:
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            ISSUE_WRITE_UNSUPPORTED,
-            is_fixable=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_WRITE_UNSUPPORTED,
-        )
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="write_mode_not_available_in_v0_1",
-        )
     entry = _get_entry(hass)
     data = entry.runtime_data
     device_id: str | None = call.data.get(ATTR_DEVICE_ID)
+    if not call.data[ATTR_DRY_RUN]:
+        # Writes need dry_run false AND confirm true AND write mode api AND
+        # no latch. Each check raises a translated ServiceValidationError.
+        if call.data[ATTR_CONFIRM] is not True:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="confirm_required_for_write",
+            )
+        data.sync_manager.check_write_allowed()
+        try:
+            applied = await data.sync_manager.async_apply(
+                [device_id] if device_id else None,
+                max_devices=call.data[ATTR_MAX_DEVICES],
+                confirm=True,
+                timeout=call.data[ATTR_TIMEOUT],
+            )
+        except UnifiError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="apply_failed"
+            ) from err
+        data.coordinator.async_set_updated_data(applied.report)
+        return summarize_apply(applied) if call.return_response else None
     if device_id:
         try:
             report = await data.sync_manager.async_plan(device_id)

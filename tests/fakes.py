@@ -14,12 +14,16 @@ from multidict import CIMultiDict
 
 from custom_components.unifi_matter_sync.unifi.api import (
     AddResult,
+    AddStatus,
+    MatterNode,
     MatterShareCode,
     UnifiControllerInfo,
     UnifiThreadClient,
-    UnifiWriteUnsupported,
 )
-from custom_components.unifi_matter_sync.unifi.client import parse_thread_client
+from custom_components.unifi_matter_sync.unifi.client import (
+    parse_matter_node,
+    parse_thread_client,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -27,7 +31,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 FAKE_PASSWORD = "fake-password-not-real"
 FAKE_FINGERPRINT = "ab" * 32
 OTHER_FINGERPRINT = "cd" * 32
-FAKE_MANUAL_CODE = "FAKE-MANUAL-CODE-0001"
+# Obviously fake 11 digit manual pairing code (shape only, never a real code).
+FAKE_MANUAL_CODE = "11111111111"
 FAKE_QR_CODE = "FAKEQR-SYNTHETIC-PAYLOAD-0001"
 FAKE_PIN = 4242
 FAKE_FABRIC = "00000000000000AA"
@@ -47,8 +52,17 @@ def fixture_thread_clients() -> list[UnifiThreadClient]:
     return result
 
 
+def fixture_matter_nodes() -> list[MatterNode]:
+    """Return Matter nodes parsed from the synthetic matter/nodes fixture."""
+    return [parse_matter_node(r) for r in load_fixture("unifi_matter_nodes.json")]
+
+
 class FakeUnifiClient:
-    """In-memory UnifiClientProtocol implementation."""
+    """In-memory UnifiClientProtocol implementation.
+
+    A successful add appends a new Thread client, the way UniFi lists a
+    commissioned device, so a second run sees it.
+    """
 
     def __init__(
         self,
@@ -64,6 +78,16 @@ class FakeUnifiClient:
         self.login_exc: Exception | None = None
         self.info_exc: Exception | None = None
         self.list_exc: Exception | None = None
+        self.nodes_exc: Exception | None = None
+        self.matter_nodes: list[MatterNode] = []
+        # Queue of AddResult or exceptions; empty means "commission it".
+        self.add_outcomes: list[AddResult | BaseException] = []
+        self.add_codes: list[str] = []
+        self.add_names: list[str] = []
+        self.new_client_vendor = ""
+        self.new_client_model = ""
+        self.next_client_id = 1000100
+        self.on_add: Any = None
         self.closed = False
 
     async def async_login(self) -> None:
@@ -83,15 +107,49 @@ class FakeUnifiClient:
             raise self.list_exc
         return list(self.clients)
 
+    async def async_list_matter_nodes(self) -> list[MatterNode]:
+        self.calls.append("nodes")
+        if self.nodes_exc:
+            raise self.nodes_exc
+        return list(self.matter_nodes)
+
     async def async_probe_write_support(self) -> bool:
         self.calls.append("probe")
-        return False
+        return self.nodes_exc is None
 
     async def async_add_matter_device(
         self, share_code: MatterShareCode, name: str
     ) -> AddResult:
         self.calls.append("add")
-        raise UnifiWriteUnsupported
+        self.add_codes.append(share_code.manual_code)
+        self.add_names.append(name)
+        if self.on_add is not None:
+            await self.on_add()
+        if self.add_outcomes:
+            outcome = self.add_outcomes.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+        client_id = str(self.next_client_id)
+        self.next_client_id += 1
+        self.clients.append(
+            UnifiThreadClient(
+                client_id,
+                name,
+                self.new_client_vendor,
+                self.new_client_model,
+                "COMMISSIONED",
+                "online",
+                None,
+            )
+        )
+        return AddResult(
+            success=True,
+            thread_client_id=client_id,
+            message="commissioned",
+            node_id=int(client_id),
+            status=AddStatus.COMMISSIONED,
+        )
 
     async def async_close(self) -> None:
         self.calls.append("close")

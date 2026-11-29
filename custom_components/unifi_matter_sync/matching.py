@@ -70,6 +70,11 @@ class MatchConfig:
     ignored: frozenset[str] = frozenset()
     targeted_node_id: int | None = None
     now: datetime | None = None
+    targeted_node_ids: frozenset[int] = frozenset()
+
+    def is_targeted(self, node_id: int) -> bool:
+        """Return True when the caller explicitly targeted this node."""
+        return node_id == self.targeted_node_id or node_id in self.targeted_node_ids
 
 
 def _pre_skip(node: HaMatterNode, config: MatchConfig) -> SkipReason | None:
@@ -200,7 +205,7 @@ def match_nodes(
     for node in eligible:
         if node.node_id in results:
             continue
-        if node.is_sleepy and node.node_id != config.targeted_node_id:
+        if node.is_sleepy and not config.is_targeted(node.node_id):
             done(
                 MatchResult(
                     node,

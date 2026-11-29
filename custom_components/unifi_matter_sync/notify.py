@@ -42,7 +42,11 @@ def render_report(report: SyncReport) -> str:
         f"skipped: {report.count(MatchState.SKIPPED)}."
     )
     lines.append("")
-    lines.append("This is a report only. Nothing was changed in UniFi or Matter.")
+    if report.apply_lines:
+        lines.append("Write run (no codes are shown here):")
+        lines.extend(f"- {_cell(line)}" for line in report.apply_lines)
+    else:
+        lines.append("This is a report only. Nothing was changed in UniFi or Matter.")
     lines.append("")
     lines.append("| Device | Vendor / Model | State | Reason |")
     lines.append("|---|---|---|---|")

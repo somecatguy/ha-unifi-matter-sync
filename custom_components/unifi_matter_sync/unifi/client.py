@@ -1,18 +1,25 @@
-"""Read-only UniFi Network client (v0.1).
+"""UniFi Network client with one guarded write: adding a Matter device.
 
 Safety properties:
 - TLS is always pinned to a SHA-256 certificate fingerprint. There is no
   option to disable verification.
-- Only the (method, path) pairs in endpoints.ALLOWED_REQUESTS can be sent.
+- Only GET and POST exist, and only the (method, path) pairs in
+  endpoints.ALLOWED_REQUESTS can be sent. The only POSTs are the login and
+  the Matter add.
+- The add is single flight, sends exactly one POST (one more only after a
+  401, which means the first was not processed) and never auto retries. A
+  lost response is reconciled by diffing the node list.
 - Response bodies are never logged. Only status codes and error class names.
-- Only the fields needed are parsed; setup code style keys are never read.
+- Only the fields needed are parsed; setup code keys are never read, and the
+  manual pairing code never appears in a log line or an exception.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
 import hashlib
 import json
 import logging
@@ -26,12 +33,17 @@ import aiohttp
 from . import endpoints
 from .api import (
     AddResult,
+    AddStatus,
+    MatterNode,
     MatterShareCode,
+    UnifiAddInProgress,
     UnifiAuthError,
     UnifiCertificateChanged,
+    UnifiCommissioningFailed,
     UnifiConnectionError,
     UnifiControllerInfo,
     UnifiError,
+    UnifiInvalidSetupCode,
     UnifiRateLimited,
     UnifiThreadClient,
     UnifiWriteUnsupported,
@@ -46,6 +58,25 @@ REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=15)
 HEADER_CSRF = "x-csrf-token"
 HEADER_CSRF_UPDATED = "x-updated-csrf-token"
 TOKEN_COOKIE = "TOKEN"  # noqa: S105 - cookie name, not a secret
+
+# Matter add flow.
+POLL_INTERVAL = 3.0
+ADD_TIMEOUT_GRACE = 30.0
+MANUAL_CODE_LENGTH = 11
+_WRITE_UNSUPPORTED_STATUSES = frozenset({403, 404, 405})
+_CODE_SEPARATORS = str.maketrans("", "", " -")
+
+# Single flight for the whole process: a second add is refused, never queued.
+_ADD_LOCK = asyncio.Lock()
+
+
+class _DeliveryUncertain(UnifiConnectionError):
+    """The request may have reached the console, but no response arrived."""
+
+
+class _InvalidBody(UnifiConnectionError):
+    """A success status came with a body that is not JSON."""
+
 
 # Keys copied into UnifiThreadClient.raw. No MACs, addresses or codes.
 _RAW_ALLOWLIST = frozenset(
@@ -145,6 +176,62 @@ def _as_opt_int(value: Any) -> int | None:
     return None
 
 
+def normalize_manual_code(value: object) -> str:
+    """Return the 11 digit manual pairing code without spaces or dashes.
+
+    Anything else (including an MT: QR payload) is refused. The error message
+    never contains the value.
+    """
+    if not isinstance(value, str):
+        raise UnifiInvalidSetupCode("setup code must be a string")
+    cleaned = value.translate(_CODE_SEPARATORS)
+    if (
+        len(cleaned) != MANUAL_CODE_LENGTH
+        or not cleaned.isascii()
+        or not cleaned.isdigit()
+    ):
+        raise UnifiInvalidSetupCode(
+            "setup code must be an 11 digit manual pairing code"
+        )
+    return cleaned
+
+
+def parse_matter_node(record: object) -> MatterNode:
+    """Map one matter/nodes record into a MatterNode.
+
+    Only the listed fields are read. setup_code (masked by UniFi) is dropped.
+    A record without an integer node_id is an unexpected shape, and a status
+    outside endpoints.KNOWN_NODE_STATUSES is unknown: both latch write mode.
+    """
+    if not isinstance(record, Mapping):
+        raise UnifiWriteUnsupported("unexpected_response")
+    node_id = _as_opt_int(record.get("node_id"))
+    if node_id is None:
+        raise UnifiWriteUnsupported("unexpected_response")
+    status = record.get("status")
+    if not isinstance(status, str) or status not in endpoints.KNOWN_NODE_STATUSES:
+        raise UnifiWriteUnsupported("unknown_status")
+    client_id = record.get("client_id")
+    if isinstance(client_id, int) and not isinstance(client_id, bool):
+        client_id = str(client_id)
+    return MatterNode(
+        node_id=node_id,
+        client_id=_as_opt_str(client_id),
+        status=status,
+        error_code=_as_opt_str(record.get("error_code")),
+        created_at=_as_opt_int(record.get("created_at")),
+        finished_at=_as_opt_int(record.get("finished_at")),
+    )
+
+
+def _add_budget(expires_at: datetime) -> float:
+    """Seconds to wait for commissioning: the rest of the window plus grace."""
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    remaining = (expires_at - datetime.now(UTC)).total_seconds()
+    return max(0.0, remaining) + ADD_TIMEOUT_GRACE
+
+
 def parse_thread_client(record: Mapping[str, Any]) -> UnifiThreadClient | None:
     """Map one V2 active client record into a UnifiThreadClient.
 
@@ -204,7 +291,7 @@ def parse_thread_client(record: Mapping[str, Any]) -> UnifiThreadClient | None:
 
 
 class UnifiClient:
-    """Read-only UniFi Network client with fingerprint pinning."""
+    """UniFi Network client with fingerprint pinning and one guarded write."""
 
     def __init__(
         self,
@@ -218,6 +305,7 @@ class UnifiClient:
         fingerprint: str,
         owns_session: bool = True,
         clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         """Initialize the client. The session must be dedicated to it."""
         self._session = session
@@ -231,6 +319,7 @@ class UnifiClient:
         )
         self._owns_session = owns_session
         self._clock = clock
+        self._sleep = sleep
         self._csrf: str | None = None
         self._logged_in = False
         self._last_login: float | None = None
@@ -244,8 +333,11 @@ class UnifiClient:
         self, method: str, template: str, payload: dict[str, Any] | None = None
     ) -> tuple[int, Any]:
         """Send one allowed request and return (status, parsed json or None)."""
-        if (method, template) not in endpoints.ALLOWED_REQUESTS:
-            raise UnifiError("request not allowed in v0.1")
+        if (
+            method not in endpoints.ALLOWED_METHODS
+            or (method, template) not in endpoints.ALLOWED_REQUESTS
+        ):
+            raise UnifiError("request not allowed")
         headers: dict[str, str] = {"Accept": "application/json"}
         if method != "GET" and self._csrf:
             headers[HEADER_CSRF] = self._csrf
@@ -271,18 +363,22 @@ class UnifiClient:
                             or self._csrf
                         )
                     return resp.status, None
-                if resp.status != 200:
+                if not 200 <= resp.status < 300:
                     return resp.status, None
                 try:
                     return resp.status, await resp.json(content_type=None)
                 except ValueError, aiohttp.ContentTypeError:
-                    raise UnifiConnectionError("invalid response") from None
+                    raise _InvalidBody("invalid response") from None
         except aiohttp.ServerFingerprintMismatch:
             _LOGGER.warning("UniFi certificate fingerprint mismatch")
             raise UnifiCertificateChanged from None
-        except (aiohttp.ClientError, TimeoutError) as err:
+        except aiohttp.ClientConnectorError as err:
+            # The connection was never established, so nothing was sent.
             _LOGGER.debug("UniFi request failed: %s", type(err).__name__)
             raise UnifiConnectionError(type(err).__name__) from None
+        except (aiohttp.ClientError, TimeoutError) as err:
+            _LOGGER.debug("UniFi request failed: %s", type(err).__name__)
+            raise _DeliveryUncertain(type(err).__name__) from None
 
     async def async_login(self) -> None:
         """Log in. Throttled to one attempt per 60 s, 15 min circuit on 429."""
@@ -313,18 +409,29 @@ class UnifiClient:
         self._circuit_until = None
         self._logged_in = True
 
-    async def _get(self, template: str) -> Any:
+    async def _request(
+        self, method: str, template: str, payload: dict[str, Any] | None = None
+    ) -> tuple[int, Any]:
+        """Send with one re-login after a 401.
+
+        A 401 means the console did not process the request, so repeating it
+        once after a fresh login is safe, also for the add POST.
+        """
         if not self._logged_in:
             await self.async_login()
-        status, data = await self._send("GET", template)
+        status, data = await self._send(method, template, payload)
         if status == 401:
             _LOGGER.debug("UniFi session expired, logging in again")
             self._logged_in = False
             await self.async_login()
-            status, data = await self._send("GET", template)
+            status, data = await self._send(method, template, payload)
             if status == 401:
                 self._logged_in = False
                 raise UnifiAuthError("session rejected after re-login")
+        return status, data
+
+    async def _get(self, template: str) -> Any:
+        status, data = await self._request("GET", template)
         if status in (403,):
             raise UnifiAuthError("access denied")
         if status != 200:
@@ -363,15 +470,126 @@ class UnifiClient:
         _LOGGER.debug("UniFi returned %s thread clients", len(result))
         return result
 
+    async def async_list_matter_nodes(self) -> list[MatterNode]:
+        """Return the UniFi Matter node list (GET only).
+
+        403, 404 and 405 mean the console or role does not offer this, which
+        raises UnifiWriteUnsupported, as does an unexpected payload shape.
+        """
+        status, data = await self._request("GET", endpoints.MATTER_NODES)
+        if status in _WRITE_UNSUPPORTED_STATUSES:
+            raise UnifiWriteUnsupported(f"http_{status}")
+        if status != 200:
+            raise UnifiConnectionError(f"HTTP {status}")
+        if isinstance(data, Mapping):
+            data = data.get("data")
+        if not isinstance(data, list):
+            raise UnifiWriteUnsupported("unexpected_response")
+        nodes = [parse_matter_node(record) for record in data]
+        _LOGGER.debug("UniFi returned %s matter nodes", len(nodes))
+        return nodes
+
     async def async_probe_write_support(self) -> bool:
-        """Return False: v0.1 never writes and never probes write endpoints."""
-        return False
+        """Return whether the Matter node list is readable.
+
+        This only sends a GET. The write endpoint is never probed with a POST.
+        """
+        try:
+            await self.async_list_matter_nodes()
+        except UnifiWriteUnsupported:
+            return False
+        return True
 
     async def async_add_matter_device(
         self, share_code: MatterShareCode, name: str
     ) -> AddResult:
-        """Not available in v0.1."""
-        raise UnifiWriteUnsupported("adding devices is not available in v0.1")
+        """Add one Matter device to UniFi and wait for the outcome.
+
+        `name` is not sent: no rename endpoint is known, so UniFi picks the
+        name. Raises UnifiInvalidSetupCode before any request when the code is
+        not 11 digits, UnifiAddInProgress when another add is running,
+        UnifiWriteUnsupported on 403, 404, 405 or an unexpected shape and
+        UnifiCommissioningFailed when UniFi reports FAILED. Nothing is ever
+        deleted. Returns a TIMEOUT result when no outcome arrives in time.
+        """
+        code = normalize_manual_code(share_code.manual_code)
+        if _ADD_LOCK.locked():
+            raise UnifiAddInProgress("another add is running")
+        async with _ADD_LOCK:
+            return await self._async_add_locked(code, share_code.expires_at)
+
+    async def _async_add_locked(self, code: str, expires_at: datetime) -> AddResult:
+        before = await self.async_list_matter_nodes()
+        if any(n.status in endpoints.NODE_STATUSES_IN_PROGRESS for n in before):
+            raise UnifiAddInProgress("another add is queued or commissioning")
+        known = frozenset(n.node_id for n in before)
+        deadline = self._clock() + _add_budget(expires_at)
+        node_id: int | None = None
+        try:
+            status, data = await self._request(
+                "POST", endpoints.MATTER_NODES, {"setup_code": code}
+            )
+        except _InvalidBody:
+            raise UnifiWriteUnsupported("unexpected_response") from None
+        except _DeliveryUncertain:
+            # Never retry: the add may have been accepted. Find it instead.
+            _LOGGER.debug("UniFi add response lost, reconciling by node list")
+        else:
+            _LOGGER.debug("UniFi add status %s", status)
+            if status in _WRITE_UNSUPPORTED_STATUSES:
+                raise UnifiWriteUnsupported(f"http_{status}")
+            if status == 429:
+                raise UnifiRateLimited("controller rate limited the add")
+            if 200 <= status < 300:
+                node_id = self._accepted_node_id(data)
+            elif status < 500:
+                raise UnifiCommissioningFailed(f"HTTP_{status}")
+            # 5xx: the console may have queued it anyway, so reconcile.
+        return await self._async_wait(node_id, known, deadline)
+
+    @staticmethod
+    def _accepted_node_id(data: Any) -> int:
+        if isinstance(data, Mapping) and isinstance(data.get("data"), Mapping):
+            data = data["data"]
+        return parse_matter_node(data).node_id
+
+    async def _async_wait(
+        self, node_id: int | None, known: frozenset[int], deadline: float
+    ) -> AddResult:
+        """Poll the node list until COMMISSIONED, FAILED or the deadline."""
+        while True:
+            await self._sleep(POLL_INTERVAL)
+            try:
+                nodes = await self.async_list_matter_nodes()
+            except (UnifiConnectionError, UnifiRateLimited) as err:
+                _LOGGER.debug("UniFi node poll failed: %s", type(err).__name__)
+                nodes = []
+            if node_id is None:
+                new = [n for n in nodes if n.node_id not in known]
+                if len(new) > 1:
+                    raise UnifiCommissioningFailed("RECONCILE_AMBIGUOUS")
+                if new:
+                    node_id = new[0].node_id
+            node = next((n for n in nodes if n.node_id == node_id), None)
+            if node is not None:
+                _LOGGER.debug("UniFi matter node status %s", node.status)
+                if node.status == endpoints.NODE_STATUS_COMMISSIONED:
+                    return AddResult(
+                        success=True,
+                        thread_client_id=node.client_id or str(node.node_id),
+                        message="commissioned",
+                        node_id=node.node_id,
+                        status=AddStatus.COMMISSIONED,
+                    )
+                if node.status == endpoints.NODE_STATUS_FAILED:
+                    raise UnifiCommissioningFailed(node.error_code, node.node_id)
+            if self._clock() >= deadline:
+                return AddResult(
+                    success=False,
+                    message="timed out waiting for UniFi",
+                    node_id=node_id,
+                    status=AddStatus.TIMEOUT,
+                )
 
     async def async_close(self) -> None:
         """Release the dedicated session.

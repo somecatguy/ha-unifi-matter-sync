@@ -12,6 +12,8 @@ CONF_SITE: Final = "site"
 CONF_FINGERPRINT: Final = "fingerprint"
 CONF_WRITE_MODE: Final = "write_mode"
 WRITE_MODE_REPORT_ONLY: Final = "report_only"
+WRITE_MODE_API: Final = "api"
+WRITE_MODES: Final[tuple[str, ...]] = (WRITE_MODE_REPORT_ONLY, WRITE_MODE_API)
 
 DEFAULT_PORT: Final = 443
 DEFAULT_SITE: Final = "default"
@@ -21,12 +23,19 @@ OPT_IGNORED_DEVICES: Final = "ignored_devices"
 OPT_MANUAL_MAPPINGS: Final = "manual_mappings"
 OPT_SLEEPY_MODELS: Final = "sleepy_models"
 OPT_ALLOW_UNTESTED_VERSION: Final = "allow_untested_version"
+# Not stored: a one shot toggle in the settings step that clears pending adds.
+OPT_CLEAR_PENDING: Final = "clear_pending"
 
 DEFAULT_SLEEPY_MODELS: Final[tuple[str, ...]] = ("BILRESA", "HEIMAN Smoke")
 
 # Matching
 PENDING_WINDOW: Final = timedelta(minutes=30)
 TEST_NODE_ID_MIN: Final = 0xFFFFFFFE00000000
+
+# Write mode: a failed or timed out add blocks a new window for this long.
+ADD_PENDING_TTL: Final = timedelta(minutes=30)
+MAX_DEVICES_DEFAULT: Final = 1
+MAX_DEVICES_LIMIT: Final = 10
 
 # Commissioning window (seconds)
 SHARE_TIMEOUT_MIN: Final = 120
@@ -40,6 +49,7 @@ ATTR_DRY_RUN: Final = "dry_run"
 ATTR_CONFIRM: Final = "confirm"
 ATTR_DEVICE_ID: Final = "device_id"
 ATTR_TIMEOUT: Final = "timeout"
+ATTR_MAX_DEVICES: Final = "max_devices"
 
 # Notification
 NOTIFICATION_ID: Final = "unifi_matter_sync_report"

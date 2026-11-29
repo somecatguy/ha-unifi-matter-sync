@@ -1,7 +1,8 @@
 # Publishing checklist
 
-Nothing in this repository has been published. These are the manual steps to
-publish later. Run them from the repository root. Each step is a deliberate
+Versions 0.1.x are published from `main`. Version 0.2.0 (write mode) lives on
+the `v0.2-write-mode` branch and has not been published. These are the manual
+steps to publish. Run them from the repository root. Each step is a deliberate
 decision; none of them is automated.
 
 Sources checked: https://hacs.xyz/docs/publish/integration and
@@ -12,6 +13,13 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
 - [ ] Run the local gate: `scripts/gate.sh` (must be green).
 - [ ] Verify the items in "Verify on a real Home Assistant" in the build
       report (Matter runtime data path, commissioning window, View Only role).
+- [ ] For 0.2.0 also verify write mode live, with one device you can easily
+      re-pair: the minimum UniFi role that may add a Matter device, that the
+      11 digit manual code is accepted (the QR payload is never sent), what
+      UniFi reports when the device has no free fabric slot, and whether the
+      commissioning window revoke works (log says "revoked" or "revoke
+      unsupported"). Until then keep the README wording that write mode is
+      tested only against fakes.
 - [ ] Pin every GitHub Action to a full commit SHA. Search for
       `TODO_PIN_SHA` in `.github/workflows/` and replace each `@tag` or
       `@branch` with `@<40 character SHA>  # <tag>`. Look up a SHA with, for
@@ -25,8 +33,10 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
       ```
 
       For annotated tags use the peeled `^{}` line. Commit the change.
-- [ ] Confirm `custom_components/unifi_matter_sync/manifest.json` has
-      `"version": "0.1.0"`; the release tag must be `v0.1.0`.
+- [ ] Confirm `custom_components/unifi_matter_sync/manifest.json` and
+      `pyproject.toml` have the version being released (currently
+      `"version": "0.2.0"`); the release tag must match, for example
+      `v0.2.0`.
 
 ## 1. Create the GitHub repository
 
@@ -78,8 +88,21 @@ gh release create v0.1.0 \
   --notes "First release. Report only: compares Matter Thread devices in Home Assistant with UniFi Network and reports what is missing. Never writes to UniFi and never deletes anything."
 ```
 
-For later releases: bump `version` in `manifest.json`, commit, wait for CI,
-then tag `vX.Y.Z` with the same number and create the release.
+For later releases: bump `version` in `manifest.json`, `pyproject.toml` and
+`tests/test_repo_hygiene.py`, commit, wait for CI, then tag `vX.Y.Z` with the
+same number and create the release.
+
+Release 0.2.0 (only after the live checks in step 0 and merging the
+`v0.2-write-mode` branch into `main`):
+
+```bash
+git tag -a v0.2.0 -m "v0.2.0: opt in write mode"
+git push origin v0.2.0
+gh release create v0.2.0 \
+  --repo somecatguy/ha-unifi-matter-sync \
+  --title "v0.2.0" \
+  --notes "Adds an opt in write mode: the sync service can add Matter Thread devices reported as missing to UniFi Network, one at a time, with dry_run false and confirm true. Report only stays the default. Write mode is tested only against fakes and a captured request shape; the minimum UniFi role is unknown. Never deletes anything."
+```
 
 ## 4. Add as a HACS custom repository
 
