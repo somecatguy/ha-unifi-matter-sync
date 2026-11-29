@@ -16,6 +16,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
+    async_fire_time_changed,
     async_mock_service,
 )
 
@@ -25,6 +26,7 @@ from custom_components.unifi_matter_sync.const import (
     EVENT_CHANGED,
     ISSUE_MISSING_SUMMARY,
     MAX_MISSING_ISSUES,
+    OPT_AUTO_SYNC,
     OPT_IGNORED_DEVICES,
     OPT_NOTIFY_SERVICE,
     WRITE_MODE_API,
@@ -756,3 +758,40 @@ async def test_add_event_error_code_is_sanitized_at_the_tracker(
     )
     adds = [e for e in events if e.data["reason"] == "add"]
     assert adds[0].data["error_code"] == "OTHER"
+
+
+# ------------------------------------------------------- automatic sync path
+
+
+async def test_automatic_report_run_emits_the_change_event(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    events: list[Event],
+) -> None:
+    _set_options(hass, setup_integration, **{OPT_AUTO_SYNC: True})
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [e.data["reason"] for e in events] == ["missing_changed"]
+    assert events[0].data["new_missing"] == [GLOBE]
+
+
+async def test_automatic_add_run_emits_the_add_event(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    events: list[Event],
+) -> None:
+    _set_options(
+        hass,
+        setup_integration,
+        **{CONF_WRITE_MODE: WRITE_MODE_API, OPT_AUTO_SYNC: True},
+    )
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    adds = [e for e in events if e.data["reason"] == "add"]
+    assert [(e.data["device"], e.data["outcome"]) for e in adds] == [(GLOBE, "added")]

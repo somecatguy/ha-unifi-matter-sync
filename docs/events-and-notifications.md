@@ -9,8 +9,8 @@ None of them contains a pairing code, an address or an id. Only device names,
 models, states and a sanitized UniFi error code are used.
 
 A report is any run of the report button, the `sync` service (dry run or
-write) or any other caller of the integration's sync manager. They all go
-through the same code, so a manual and an automatic run behave the same.
+write) or the automatic sync. They all go through the same code, so a manual
+and an automatic run behave the same.
 A report that is blocked (for example an untested UniFi Network version) does
 not change anything described here.
 
