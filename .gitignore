@@ -14,3 +14,4 @@ secrets.yaml
 .pytest_cache/
 coverage.xml
 htmlcov/
+.claude/
