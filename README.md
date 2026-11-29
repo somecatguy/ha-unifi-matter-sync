@@ -36,6 +36,8 @@ Version 0.4 adds an optional **automatic sync**, off by default. See
   the outcome.
 - Optionally (off by default) runs the report on a schedule, and in write
   mode `api` adds at most one missing device per scheduled run.
+- Fires an event, creates repair issues and can call a notify service when devices
+  become missing: see [Events and notifications](docs/events-and-notifications.md).
 
 ## What it does not do
 

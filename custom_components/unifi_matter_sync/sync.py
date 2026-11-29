@@ -54,6 +54,7 @@ from .const import (
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
+from .events import MissingTracker
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
     PRESENT_OFFLINE_MESSAGE,
@@ -198,6 +199,7 @@ class SyncManager:
         options: Mapping[str, Any],
         entry_data: Mapping[str, Any] | None = None,
         options_updater: Callable[[dict[str, Any]], None] | None = None,
+        tracker: MissingTracker | None = None,
     ) -> None:
         """Initialize the manager."""
         self._hass = hass
@@ -206,6 +208,7 @@ class SyncManager:
         self._options = options
         self._entry_data: Mapping[str, Any] = entry_data or {}
         self._options_updater = options_updater
+        self._tracker = tracker
         self._lock = asyncio.Lock()
 
     def update_options(self, options: Mapping[str, Any]) -> None:
@@ -273,6 +276,8 @@ class SyncManager:
             )
             plan = await self._async_build(target_device_id, target_node_id)
             async_publish_report(self._hass, plan.report)
+            if self._tracker is not None:
+                await self._tracker.async_report(plan.report)
             return plan.report
 
     def _match_config(
@@ -554,10 +559,12 @@ class SyncManager:
         aborted = False
         latched: str | None = None
         attempted = 0
+        attempts: list[DeviceApplyResult] = []
         for node in selected:
             attempted += 1
             outcome = await self._async_apply_one(node, plan, report, timeout)
             devices.append(outcome)
+            attempts.append(outcome)
             if self._store.write_latch is not None:
                 latched = self._store.write_latch["reason"]
             if outcome.outcome not in _CONTINUE or latched is not None:
@@ -593,6 +600,9 @@ class SyncManager:
             apply_lines=tuple(_apply_line(d) for d in devices) or ("Nothing to add.",),
         )
         async_publish_report(self._hass, final)
+        if self._tracker is not None:
+            await self._tracker.async_report(final)
+            await self._tracker.async_add_attempts(final, attempts)
         return ApplyReport(
             report=final,
             devices=tuple(devices),

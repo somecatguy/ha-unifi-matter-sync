@@ -25,6 +25,7 @@ from custom_components.unifi_matter_sync.const import (
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
+    OPT_NOTIFY_SERVICE,
     OPT_SLEEPY_MODELS,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
@@ -317,6 +318,7 @@ async def test_options_settings(
         OPT_IGNORED_DEVICES: ["6"],
         OPT_SLEEPY_MODELS: ["BILRESA"],
         OPT_ALLOW_UNTESTED_VERSION: True,
+        OPT_NOTIFY_SERVICE: "",
         OPT_ALLOW_UNTESTED_VERSION_WRITE: False,
         # v0.4.0: automatic sync, off by default.
         "auto_sync": False,

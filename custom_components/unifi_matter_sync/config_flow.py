@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import logging
+import re
 from typing import Any
 
 from homeassistant.config_entries import (
@@ -54,6 +55,7 @@ from .const import (
     OPT_CLEAR_PENDING,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
+    OPT_NOTIFY_SERVICE,
     OPT_SLEEPY_MODELS,
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
@@ -82,6 +84,7 @@ CONF_CONFIRM_FINGERPRINT = "confirm_fingerprint"
 CONF_NODE = "node"
 CONF_THREAD_CLIENT = "thread_client"
 UNMAPPED = "__unmapped__"
+NOTIFY_SERVICE_RE = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 
 WRITE_MODE_SELECTOR = SelectSelector(
     SelectSelectorConfig(
@@ -393,7 +396,12 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         )
         latched = runtime is not None and runtime.store.write_latch is not None
         paused = runtime is not None and runtime.store.auto_pause is not None
+        errors: dict[str, str] = {}
         if user_input is not None:
+            notify_service = str(user_input.get(OPT_NOTIFY_SERVICE) or "").strip()
+            if notify_service and not NOTIFY_SERVICE_RE.fullmatch(notify_service):
+                errors[OPT_NOTIFY_SERVICE] = "invalid_notify_service"
+        if user_input is not None and not errors:
             write_mode = str(user_input.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY))
             if runtime is not None:
                 # Choosing api while latched is an explicit request to try again.
@@ -427,6 +435,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 OPT_ALLOW_UNTESTED_VERSION: bool(
                     user_input.get(OPT_ALLOW_UNTESTED_VERSION, False)
                 ),
+                OPT_NOTIFY_SERVICE: notify_service,
                 OPT_ALLOW_UNTESTED_VERSION_WRITE: bool(
                     user_input.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
                 ),
@@ -499,6 +508,10 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                         options.get(OPT_AUTO_SYNC_INTERVAL, AUTO_SYNC_INTERVAL_DEFAULT)
                     ),
                 ): AUTO_SYNC_INTERVAL_SELECTOR,
+                probatio.Optional(
+                    OPT_NOTIFY_SERVICE,
+                    default=str(options.get(OPT_NOTIFY_SERVICE, "")),
+                ): TextSelector(),
                 probatio.Optional(OPT_CLEAR_PENDING, default=[]): SelectSelector(
                     SelectSelectorConfig(
                         options=_store_key_options(
@@ -521,7 +534,9 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 ),
             }
         )
-        return self.async_show_form(step_id="settings", data_schema=schema)
+        return self.async_show_form(
+            step_id="settings", data_schema=schema, errors=errors
+        )
 
     @staticmethod
     async def _async_active_client_ids(runtime: Any) -> list[str] | None:

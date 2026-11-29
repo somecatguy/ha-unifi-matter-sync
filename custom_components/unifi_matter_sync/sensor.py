@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .button import service_device_info
 from .coordinator import UnifiMatterSyncConfigEntry, UnifiMatterSyncCoordinator
+from .events import missing_entries
 
 
 async def async_setup_entry(
@@ -54,6 +55,17 @@ class MissingInUnifiSensor(CoordinatorEntity[UnifiMatterSyncCoordinator], Sensor
         if report is None or report.blocked_reason:
             return None
         return report.missing_count
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the missing device names and when the report was made."""
+        report = self.coordinator.data
+        if report is None or report.blocked_reason:
+            return None
+        return {
+            "missing_devices": [m["name"] for m in missing_entries(report)],
+            "last_report": report.created_at.isoformat(),
+        }
 
 
 class LastAutoSyncSensor(SensorEntity):

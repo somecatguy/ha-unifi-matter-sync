@@ -75,7 +75,8 @@
           "allow_untested_version_write": "Allow writes on an untested UniFi Network version",
           "clear_add_records": "Clear add records for these devices",
           "auto_sync": "Automatic sync",
-          "auto_sync_interval": "Automatic sync interval"
+          "auto_sync_interval": "Automatic sync interval",
+          "notify_service": "Notify service for new missing devices"
         },
         "data_description": {
           "ignored_devices": "These Matter nodes are never reported.",
@@ -86,7 +87,8 @@
           "allow_untested_version_write": "Lets write mode add devices on an untested version. It is bound to the first untested version it is used on and switches itself off when the detected version changes. Off by default.",
           "auto_sync": "Off by default. When on, a sync runs 5 minutes after it is switched on or after Home Assistant starts, then every chosen interval. With write mode api it adds at most one confirmed missing device per run; otherwise it only runs the report. After any failed automatic add, automatic adds pause themselves and a repair issue explains why; reports keep running. While paused this toggle shows off: switch it on again to resume.",
           "auto_sync_interval": "How often the automatic sync runs. Only used when automatic sync is on.",
-          "clear_add_records": "A device added by this integration, or with a stored mapping, is never added again automatically. Pick only devices you have checked in the UniFi UI. Mappings whose UniFi client is still listed are kept. UniFi usually lists devices added this way as Node N, so a cleared device is not matched by name again; map it manually if it is still in UniFi."
+          "clear_add_records": "A device added by this integration, or with a stored mapping, is never added again automatically. Pick only devices you have checked in the UniFi UI. Mappings whose UniFi client is still listed are kept. UniFi usually lists devices added this way as Node N, so a cleared device is not matched by name again; map it manually if it is still in UniFi.",
+          "notify_service": "Optional. A notify service such as notify.mobile_app_phone, called when more devices become missing in UniFi. The message lists device names only. Leave empty to turn it off."
         }
       },
       "map_node": {
@@ -107,6 +109,9 @@
       "cannot_connect": "Failed to connect to UniFi.",
       "not_loaded": "The integration must be loaded to list UniFi clients.",
       "no_nodes": "No Matter devices found."
+    },
+    "error": {
+      "invalid_notify_service": "Use the form notify.service_name, for example notify.mobile_app_phone."
     }
   },
   "entity": {
@@ -248,6 +253,14 @@
     "untested_version_write": {
       "title": "Writes paused on untested UniFi Network version",
       "description": "UniFi Network {version} has not been tested with write mode (tested: {tested}). No device is added until you enable 'allow writes on an untested UniFi Network version' in the options. The toggle switches itself off when the detected version changes."
+    },
+    "missing_device": {
+      "title": "Matter device missing in UniFi",
+      "description": "{name} ({model}) is known to Home Assistant but not to UniFi. Add it in the UniFi Network app, or use the sync service in write mode. This issue clears after the next report finds it in UniFi."
+    },
+    "missing_summary": {
+      "title": "More Matter devices missing in UniFi",
+      "description": "{count} more Matter devices are missing in UniFi than are listed as separate issues. See the report notification or the Missing in UniFi sensor for the full list."
     }
   },
   "selector": {
