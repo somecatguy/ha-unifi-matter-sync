@@ -8,10 +8,18 @@ has one once it has added the device, and other ecosystems (for example a
 phone platform or a voice assistant) each have their own.
 
 When UniFi drops or loses a device without telling the device (no
-RemoveFabric is sent), UniFi no longer lists it, neither as a Thread client
-nor in its Matter node list, but the device still holds UniFi's fabric. That
-entry is stale. UniFi then rejects a new add with `COMMISSIONING_REJECTED`,
-because the device refuses a second fabric from the same controller.
+RemoveFabric is sent), the device still holds UniFi's fabric although UniFi
+no longer has it. That entry is stale. UniFi then rejects a new add with
+`COMMISSIONING_REJECTED`, because the device refuses a second fabric from the
+same controller.
+
+The integration cannot see directly that UniFi lost a device. It reports
+`stale_unifi_fabric` only when all of these hold: the device is confirmed
+missing, its own fabric table holds UniFi's fabric, and this run **proved**
+the absence from UniFi (the node list was read, no unmatched record or client
+could be the device, no conflict is open; the exact rules are below). In
+any other case the device is `missing_unconfirmed`: a matching miss alone
+is not evidence that UniFi lost the device.
 
 ## How the integration detects it
 

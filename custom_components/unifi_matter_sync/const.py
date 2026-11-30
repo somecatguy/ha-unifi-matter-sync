@@ -91,8 +91,9 @@ MAX_DEVICES_LIMIT: Final = 10
 
 # Commissioning window (seconds). Fixed at the Matter server default: the
 # window is always opened with default arguments (no timeout is passed),
-# because an explicit timeout failed live. Live-sensitive, not yet verified
-# live. A shorter window stays unsupported until it is verified live.
+# because one early attempt with an explicit timeout ended in UnknownError
+# (cause unexplained, not shown to be the argument). Live-sensitive, not yet
+# verified live. A shorter window stays unsupported until it is verified live.
 SHARE_TIMEOUT_DEFAULT: Final = 300
 
 # Services

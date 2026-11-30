@@ -36,7 +36,7 @@ from datetime import datetime, timedelta
 import inspect
 import logging
 import re
-from typing import Any, NoReturn
+from typing import Any, Final, NoReturn
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError

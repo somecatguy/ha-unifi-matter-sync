@@ -6,7 +6,10 @@ What the integration reads, what it does and what it never does. [Back to the RE
 
 - Reads Matter nodes from Home Assistant's built-in Matter integration.
 - Reads the Matter Thread client list from UniFi Network (read-only GET
-  requests, plus the login POST).
+  requests, plus the login POST). A device listed there is treated as
+  present in UniFi; that this means "commissioned in UniFi" is not verified,
+  see [Known limitations](known-limitations.md). Only UniFi OS consoles are
+  supported.
 - Matches them (manual mapping, learned mapping, IPv6 address, name, then a
   count per vendor and model) and shows a report as one persistent
   notification, a "Missing in UniFi" sensor and a service response.

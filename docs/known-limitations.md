@@ -9,25 +9,51 @@ What is unverified or not supported yet. [Back to the README](../README.md)
   missing, the integration fails closed with a repair issue.
 - **Commissioning window API** (live-sensitive, not yet verified live) is
   always `MatterClient.open_commissioning_window(node_id)` with default
-  arguments, believed but not verified to be equivalent to Home Assistant's
-  own share button. It is assumed to return an object with
-  `setup_manual_code`, `setup_qr_code` and `setup_pin_code`. The first live
-  write attempt failed with `UnknownError` when a timeout was passed; the
-  default argument call has not been verified live yet. There are no
-  retries and no other parameters are set.
+  arguments (enhanced commissioning, 300 seconds, 1000 iterations in
+  python-matter-server's defaults), believed but not verified to be
+  equivalent to Home Assistant's own share button. It is assumed to return an
+  object with `setup_manual_code`, `setup_qr_code` and `setup_pin_code`.
+  The first live write attempt passed an explicit timeout and failed once
+  with `UnknownError`; a power cycle of the device fixed it. **The cause is
+  unexplained.** It was not shown to be the timeout argument: python-matter-
+  server's default is the same 300 seconds, so an explicit 300 would be the
+  same request, and a device state such as a window still open (the Matter
+  specification answers that with status Busy) or an armed fail safe would
+  look the same. The default argument call has not been verified live yet.
+  A failed open that carries the status Busy, PAKEParameterError or
+  WindowNotOpen gets a distinct message, recognised from the error text
+  because the client exposes no status field. There are no retries and no
+  other parameters are set.
 - **IPv6 matching** is verified only against fakes. Whether Home Assistant's
   Matter nodes carry NetworkInterfaces (0/51/0) with Thread addresses, and in
   which encoding, has not been checked on a live install. If they do not,
   the report shows "IPv6 evidence for 0 of M Matter nodes" and matching
-  works as in 0.2.
-- **Revoking a window** has no direct client method in python-matter-server.
-  The integration tries a `revoke_commissioning` method, then an
-  AdministratorCommissioning RevokeCommissioning command through
-  `send_device_command` when the CHIP cluster objects are importable, and
-  otherwise logs "revoke unsupported" and lets the window expire. A revoke is
-  only sent when UniFi provably did not take the code. Whether
-  `send_device_command` with this command works on the installed Matter
-  server has not been verified live.
+  falls back to the mapping and name rules, which are less reliable for
+  identical devices.
+- **Revoking a window** has no client method in python-matter-server. The
+  integration sends an AdministratorCommissioning RevokeCommissioning command
+  through `send_device_command` when the CHIP cluster objects are importable
+  (that is the only path in practice), and otherwise logs "revoke
+  unsupported" and lets the window expire. A revoke is only sent when UniFi
+  provably did not take the code, because per the Matter specification a
+  revoke also aborts an armed fail safe, which could cancel a commissioning
+  UniFi has started. Whether `send_device_command` with this command works
+  on the installed Matter server has not been verified live.
+- **"Listed as a Thread client" is not "commissioned in UniFi".** The matcher
+  treats a device in UniFi's active Thread client list (requested with
+  Matter Thread clients included) as present in UniFi. It is **not
+  verified** that this list holds only devices commissioned into UniFi's
+  Matter fabric: devices that are merely on UniFi's Thread network may be
+  listed too. The `matter.status` field of a client is read and shown in
+  diagnostics but is not used for any decision. If it distinguishes the two
+  cases, such devices are reported as matched and never added. Check the
+  UniFi Matter device list (Settings > Matter) when in doubt.
+- **UniFi OS consoles only.** The request paths are the UniFi OS ones
+  (`/api/auth/login` and `/proxy/network`). A self hosted UniFi Network
+  application uses other paths and is not supported. Other consoles than the
+  UCG Ultra are untested.
+- **Network requirements are not checked.** See
+  [Network requirements](troubleshooting.md#network-requirements).
 - **Thread detection** uses the NetworkCommissioning feature map on endpoint 0
   when available, otherwise a node is assumed to be Thread. Ignore it in the
   options if that is wrong.
@@ -63,8 +89,8 @@ What is unverified or not supported yet. [Back to the README](../README.md)
   IPv6 evidence. Without it they are reported as ambiguous and a manual
   mapping is the fallback.
 - Only one UniFi console is supported: the integration can be set up once
-  (a second setup stops with "already set up"), and the services use the
-  first loaded Matter entry. Multi console support is tracked in
+  (a second setup stops with "already set up"), and the services act on that
+  one entry. Multi console support is tracked in
   [issue 16](https://github.com/somecatguy/ha-unifi-matter-sync/issues/16).
 - Only UniFi Network 11.0.104 (UCG Ultra) has been tested, see the version gate
   in the [Safety model](safety-model.md).

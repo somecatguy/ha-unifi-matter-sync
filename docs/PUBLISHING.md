@@ -64,8 +64,8 @@ https://hacs.xyz/docs/publish/include (read 2026-11-29).
         "via ipv6", that no row says "stored mapping contradicts address
         evidence" unexpectedly, and which rows are `missing_unconfirmed`.
       - Check that a write run opens the commissioning window with the
-        default arguments (fixed 300 s) without the `UnknownError` seen with
-        an explicit timeout, and what a failure shows (`window_failed`, the
+        default arguments (fixed 300 s) without the unexplained `UnknownError`
+        seen once with an explicit timeout, and what a failure shows (`window_failed`, the
         class name and any error code in the log).
       Until then keep the README wording that these areas are live-sensitive
       and not yet verified live.

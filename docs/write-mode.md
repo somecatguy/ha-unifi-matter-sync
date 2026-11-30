@@ -53,17 +53,30 @@ you have seen it work on your own console.
 
 ## Checks right before the add
 
-Right before opening a window the device is matched again against a fresh
-UniFi client list and a fresh UniFi Matter node list. The node list is read
-strictly: if it cannot be read the run stops with `error` (or latches write
-mode), so the orphan rule always runs on this last match, and the same list
-is used for the check that no other add is queued or commissioning. The
-device's fabric table is read again from the device, without the cache, and
-the window opens only when that read succeeded and shows no UniFi fabric.
-The fresh match only catches a device UniFi lists under a mapping or a unique
-name, vendor and model. A device someone added in the UniFi UI that UniFi
-lists as "Node <id>" without vendor or model is **not** recognised, so it
-would cost a window and UniFi decides what happens.
+Right before opening a window the device is matched again, with the same
+rules as a report (manual and stored mapping, IPv6 evidence, name, vendor
+and model, the orphan rule and the fabric rule, see
+[How devices are matched](matching.md)), against fresh data:
+
+- a fresh UniFi client list and a fresh UniFi Matter node list. The node list
+  is read strictly: if it cannot be read the run stops with `error` (or
+  latches write mode), so the orphan rule always runs on this last match.
+  The same list is used for the check that no other add is queued or
+  commissioning;
+- the device's fabric table, read again from the device without the cache.
+  The window opens only when that read succeeded and shows no UniFi fabric.
+
+The device is added only when this last match is still plain `missing`
+(and not `missing_unconfirmed`). If it is now `matched`, `present_offline`,
+`ambiguous`, `stale_unifi_fabric` or `missing_unconfirmed`, no window is
+opened.
+
+This is only as good as UniFi's data. A device someone added in the UniFi UI
+that UniFi lists as "Node N" without a usable vendor, model or client id can
+slip past, and the matcher has no other evidence for it, so it would cost a
+window and UniFi decides what happens. Whether UniFi's records carry the
+fields the orphan rule needs is not verified live (see
+[Known limitations](known-limitations.md)).
 
 ## One request, no retries
 
@@ -87,7 +100,8 @@ would cost a window and UniFi decides what happens.
   has not expired yet. Once the request may have reached UniFi (queued,
   commissioning, FAILED, a timeout, a lost response or any unknown outcome),
   the window is left to expire by itself (at most 300 seconds). Per the
-  Matter specification a revoke also ends an armed fail safe, so it could
+  Matter specification (RevokeCommissioning, Administrator Commissioning
+  cluster) a revoke also aborts an armed fail safe, so it could
   abort a commissioning UniFi has started. The revoke is best effort and
   takes at most 10 seconds. python-matter-server has no revoke method of its
   own, so it is sent as an AdministratorCommissioning RevokeCommissioning
