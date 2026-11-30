@@ -1,4 +1,4 @@
-"""Config flow for UniFi Matter Sync: user, fingerprint confirm, reauth, options."""
+"""Config flow for UniFi Matter Sync: user, fingerprint confirm, reauth, reconfigure, options."""
 
 from __future__ import annotations
 
@@ -135,6 +135,22 @@ USER_SCHEMA = probatio.Schema(
         ): WRITE_MODE_SELECTOR,
     }
 )
+
+RECONFIGURE_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_HOST): TextSelector(),
+        probatio.Required(CONF_PORT, default=DEFAULT_PORT): NumberSelector(
+            NumberSelectorConfig(min=1, max=65535, mode=NumberSelectorMode.BOX)
+        ),
+        probatio.Required(CONF_USERNAME): TextSelector(),
+        probatio.Required(CONF_PASSWORD): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
+        probatio.Required(CONF_SITE, default=DEFAULT_SITE): TextSelector(),
+    }
+)
+# Prefilled from the entry; the password never is.
+RECONFIGURE_SUGGESTED = (CONF_HOST, CONF_PORT, CONF_USERNAME, CONF_SITE)
 
 FINGERPRINT_SCHEMA = probatio.Schema(
     {probatio.Required(CONF_CONFIRM_FINGERPRINT, default=False): BooleanSelector()}
@@ -365,6 +381,116 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(info.controller_id)
         self._abort_if_unique_id_mismatch(reason="wrong_controller")
         return self.async_update_reload_and_abort(entry, data=data)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the address, port, account or site of the configured console.
+
+        Only the certificate is read here; credentials are sent after the
+        fingerprint is known to be pinned or was confirmed again.
+        """
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = {
+                **entry.data,
+                CONF_HOST: str(user_input[CONF_HOST]).strip(),
+                CONF_PORT: int(user_input[CONF_PORT]),
+                CONF_USERNAME: user_input[CONF_USERNAME],
+                CONF_PASSWORD: user_input[CONF_PASSWORD],
+                CONF_SITE: user_input[CONF_SITE],
+            }
+            try:
+                fingerprint = await async_fetch_fingerprint(
+                    data[CONF_HOST], data[CONF_PORT]
+                )
+            except Exception as err:  # noqa: BLE001 - shown as a form error
+                errors["base"] = _fingerprint_error_key(err)
+            else:
+                self._pending = data
+                self._fingerprint = fingerprint
+                if not _same_host(data[CONF_HOST], entry.data[CONF_HOST]):
+                    # A new address may be a different console: always ask.
+                    return await self.async_step_reconfigure_new_console()
+                if normalize_fingerprint(fingerprint) != normalize_fingerprint(
+                    entry.data[CONF_FINGERPRINT]
+                ):
+                    return await self.async_step_reconfigure_fingerprint()
+                return await self._async_finish_reconfigure()
+        return self._show_reconfigure_form(user_input or entry.data, errors)
+
+    def _show_reconfigure_form(
+        self, values: Mapping[str, Any], errors: dict[str, str]
+    ) -> ConfigFlowResult:
+        """Show the reconfigure form; the password is never filled in."""
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                RECONFIGURE_SCHEMA,
+                {k: v for k, v in values.items() if k in RECONFIGURE_SUGGESTED},
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure_fingerprint(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Require an explicit confirmation of a new certificate (same address)."""
+        return await self._async_reconfirm_step("reconfigure_fingerprint", user_input)
+
+    async def async_step_reconfigure_new_console(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Require a confirmation for a new address, even with the pinned certificate."""
+        return await self._async_reconfirm_step("reconfigure_new_console", user_input)
+
+    async def _async_reconfirm_step(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        assert self._fingerprint is not None
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get(CONF_CONFIRM_FINGERPRINT):
+                return await self._async_finish_reconfigure()
+            errors["base"] = "fingerprint_not_confirmed"
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=FINGERPRINT_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "old_host": str(entry.data.get(CONF_HOST, "")),
+                "host": str(self._pending.get(CONF_HOST, "")),
+                "old_fingerprint": format_fingerprint(entry.data[CONF_FINGERPRINT]),
+                "fingerprint": format_fingerprint(self._fingerprint),
+            },
+        )
+
+    async def _async_finish_reconfigure(self) -> ConfigFlowResult:
+        """Log in with the pinned fingerprint and check the console identity."""
+        assert self._fingerprint is not None
+        entry = self._get_reconfigure_entry()
+        data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
+        try:
+            info = await _async_validate(self.hass, data)
+        except Exception as err:  # noqa: BLE001 - shown as a form error
+            return self._show_reconfigure_form(data, {"base": _error_key(err)})
+        await self.async_set_unique_id(info.controller_id)
+        # The same check as reauth: a different console never takes over the
+        # entry, its mappings and add records. That needs a new entry.
+        self._abort_if_unique_id_mismatch(reason="wrong_controller")
+        # The entry has an update listener (options), so the reload is
+        # scheduled here instead of by async_update_reload_and_abort. The
+        # options and the store (keyed by entry id) are kept as they are.
+        self.hass.config_entries.async_update_entry(entry, data=data)
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason="reconfigure_successful")
+
+
+def _same_host(new: str, old: str) -> bool:
+    """Return True when two console addresses are the same (case, spaces)."""
+    return new.strip().casefold() == old.strip().casefold()
 
 
 def _node_label(node: HaMatterNode) -> str:

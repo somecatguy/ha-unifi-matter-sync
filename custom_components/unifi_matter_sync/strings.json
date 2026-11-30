@@ -26,6 +26,9 @@
         "description": "The console at {host} presented a certificate with this SHA-256 fingerprint:\n\n{fingerprint}\n\nOpen the console URL in your browser, view its certificate and compare the SHA-256 fingerprint character by character. Only confirm if they are identical. The fingerprint is pinned and every later connection must match it.",
         "data": {
           "confirm_fingerprint": "The fingerprint matches what my browser shows"
+        },
+        "data_description": {
+          "confirm_fingerprint": "Turn this on only after the fingerprint above matched the one in your browser character by character."
         }
       },
       "reauth_confirm": {
@@ -34,6 +37,10 @@
         "data": {
           "username": "Username",
           "password": "Password"
+        },
+        "data_description": {
+          "username": "Name of the dedicated local UniFi account, not your personal login.",
+          "password": "Password of that account. It is stored in the Home Assistant config entry and sent only to the console you entered."
         }
       },
       "reauth_fingerprint": {
@@ -41,6 +48,47 @@
         "description": "The certificate of the console at {host} changed.\n\nPinned fingerprint:\n{old_fingerprint}\n\nNew fingerprint:\n{fingerprint}\n\nOnly confirm if you replaced the certificate yourself and the new fingerprint matches what your browser shows for the console URL. If you did not expect this change, do not confirm.",
         "data": {
           "confirm_fingerprint": "The new fingerprint matches what my browser shows"
+        },
+        "data_description": {
+          "confirm_fingerprint": "Leave this off if you did not replace the certificate yourself. The new fingerprint is pinned only after a successful login to the same console."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure the UniFi connection",
+        "description": "Change the console address, port, account or site without removing the integration. Mappings, add records, pending add attempts and options are kept. Enter the password again, it is never shown. Only the console certificate is read before it is confirmed; the password is sent after that. If the certificate or the address changed, the next step asks you to compare the fingerprint again. Write mode is changed in the options.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password",
+          "site": "Site"
+        },
+        "data_description": {
+          "host": "Address of the same UniFi console, for example 192.0.2.1. A new address needs a new fingerprint confirmation.",
+          "port": "HTTPS port of the console, usually 443.",
+          "username": "Name of the dedicated local UniFi account, not your personal login.",
+          "password": "Password of that account, also when it did not change. It is stored in the Home Assistant config entry and sent only to the console after its certificate is confirmed.",
+          "site": "UniFi site name, usually default."
+        }
+      },
+      "reconfigure_fingerprint": {
+        "title": "The console certificate changed",
+        "description": "The console at {host} now presents a different certificate.\n\nPinned fingerprint:\n{old_fingerprint}\n\nNew fingerprint:\n{fingerprint}\n\nOpen the console URL in your browser, view its certificate and compare the SHA-256 fingerprint character by character. Only confirm if you replaced the certificate yourself and the new fingerprint matches. Nothing is sent to the console until you confirm. After you confirm, the integration logs in and stops without changes if this is a different console.",
+        "data": {
+          "confirm_fingerprint": "The new fingerprint matches what my browser shows"
+        },
+        "data_description": {
+          "confirm_fingerprint": "Leave this off if you did not expect the change. The new fingerprint is pinned only after a successful login to the same console."
+        }
+      },
+      "reconfigure_new_console": {
+        "title": "Confirm the new console address",
+        "description": "You changed the console address from {old_host} to {host}. Until it proves otherwise, the console at {host} is treated as a different console.\n\nPinned fingerprint of {old_host}:\n{old_fingerprint}\n\nFingerprint presented by {host}:\n{fingerprint}\n\nOpen the console URL at {host} in your browser, view its certificate and compare the SHA-256 fingerprint character by character. Only confirm if it matches and {host} is the same console as before, for example after an address change.\n\nThe stored mappings, add records and pending add attempts belong to the console at {old_host}. They are kept and are only correct for that console. After you confirm, the integration logs in and stops without changes if {host} is a different console. To switch to another console, remove the integration and add it again.",
+        "data": {
+          "confirm_fingerprint": "The fingerprint matches what my browser shows for the new address"
+        },
+        "data_description": {
+          "confirm_fingerprint": "Leave this off if you are not sure that the new address is the same console. Nothing is sent to it until you confirm."
         }
       }
     },
@@ -56,7 +104,8 @@
       "matter_not_loaded": "The Matter integration must be set up and loaded first.",
       "reauth_successful": "Re-authentication was successful",
       "single_instance_allowed": "UniFi Matter Sync is already set up. Only one UniFi console is supported for now.",
-      "wrong_controller": "The credentials belong to a different UniFi console."
+      "wrong_controller": "This is a different UniFi console than the configured one. Nothing was changed. To switch to another console, remove the integration and add it again.",
+      "reconfigure_successful": "Reconfiguration was successful"
     }
   },
   "options": {
