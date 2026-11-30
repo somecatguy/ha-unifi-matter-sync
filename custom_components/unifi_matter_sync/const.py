@@ -32,6 +32,8 @@ OPT_UNTESTED_WRITE_VERSION: Final = "untested_write_version"
 OPT_WRITE_HISTORY: Final = "write_history"
 # Optional notify service, for example notify.mobile_app_phone. Empty: off.
 OPT_NOTIFY_SERVICE: Final = "notify_service"
+# Only services of this domain may be used as the notify target.
+NOTIFY_DOMAIN: Final = "notify"
 # Not stored: one shot toggles in the settings step.
 OPT_CLEAR_PENDING: Final = "clear_pending"
 OPT_CLEAR_ADD_RECORDS: Final = "clear_add_records"

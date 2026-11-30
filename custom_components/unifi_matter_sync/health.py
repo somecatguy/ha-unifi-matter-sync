@@ -39,6 +39,7 @@ from .const import (
     OPT_HEALTH_INTERVAL,
     OPT_HEALTH_POLLING,
 )
+from .display import display_name
 from .models import MatchOutcome, MatchState
 from .topology import BorderRouter, TopologyNode
 from .unifi.api import (
@@ -196,7 +197,9 @@ def build_health_data(
             signal_dbm=client.signal_dbm,
             online=client.online,
             last_seen=client.last_seen,
-            parent_name=client.parent_name,
+            parent_name=(
+                display_name(client.parent_name) if client.parent_name else None
+            ),
             parent_kind=client.parent_kind,
             network_name=client.network_name,
         )

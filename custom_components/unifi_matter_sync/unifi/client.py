@@ -70,6 +70,26 @@ _LOGGER = logging.getLogger(__name__)
 LOGIN_MIN_INTERVAL = 60.0
 LOGIN_CIRCUIT_SECONDS = 15 * 60.0
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=15)
+# A console response larger than this is refused unread (4 MiB). Real lists are
+# a few hundred kilobytes at most.
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+# More records than this in one list is treated as an unexpected payload.
+MAX_LIST_RECORDS = 5000
+# Anything a parser can raise on a hostile or broken record. They are all
+# turned into the UniFi error contract at the client boundary.
+_PARSE_ERRORS: tuple[type[BaseException], ...] = (
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    OverflowError,
+    ArithmeticError,
+    RecursionError,
+)
+_BODY_ERRORS: tuple[type[BaseException], ...] = (
+    *_PARSE_ERRORS,
+    aiohttp.ContentTypeError,
+)
 
 # Read only requests may be sent once more after a connection class error.
 READ_ONLY_METHODS: frozenset[str] = frozenset({"GET"})
@@ -342,6 +362,41 @@ def parse_matter_node(record: object) -> MatterNode:
     )
 
 
+async def _read_json(resp: aiohttp.ClientResponse) -> Any:
+    """Read a bounded body and parse it. Raises on size, syntax or nesting.
+
+    An empty body is None, like aiohttp's own json(). Deep nesting raises
+    RecursionError, which the caller maps to an invalid body.
+    """
+    length = resp.headers.get("Content-Length", "")
+    if length.isascii() and length.isdigit() and int(length) > MAX_RESPONSE_BYTES:
+        raise ValueError("response too large")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in resp.content.iter_chunked(64 * 1024):
+        size += len(chunk)
+        if size > MAX_RESPONSE_BYTES:
+            raise ValueError("response too large")
+        chunks.append(chunk)
+    body = b"".join(chunks).strip()
+    if not body:
+        return None
+    return json.loads(body)
+
+
+def _check_size(data: list[Any]) -> None:
+    if len(data) > MAX_LIST_RECORDS:
+        raise UnifiConnectionError("unexpected payload")
+
+
+def _ascii_int(text: str) -> int | None:
+    """Return int(text) for ASCII digits only, else None."""
+    text = text.strip()
+    if text.isascii() and text.isdigit():
+        return int(text)
+    return None
+
+
 def _add_budget(expires_at: datetime) -> float:
     """Seconds to wait for commissioning: the rest of the window plus grace."""
     if expires_at.tzinfo is None:
@@ -457,8 +512,8 @@ def parse_thread_network(record: object) -> ThreadNetwork | None:
         else ()
     )
     channel_raw = record.get("channel")
-    if isinstance(channel_raw, str) and channel_raw.strip().isdigit():
-        channel_raw = int(channel_raw.strip())
+    if isinstance(channel_raw, str):
+        channel_raw = _ascii_int(channel_raw)
     channel = _as_opt_int(channel_raw)
     return ThreadNetwork(
         name=name,
@@ -613,8 +668,8 @@ class UnifiClient:
             if not 200 <= resp.status < 300:
                 return resp.status, None
             try:
-                return resp.status, await resp.json(content_type=None)
-            except ValueError, aiohttp.ContentTypeError:
+                return resp.status, await _read_json(resp)
+            except _BODY_ERRORS:
                 raise _InvalidBody("invalid response") from None
 
     async def async_login(self) -> None:
@@ -705,10 +760,16 @@ class UnifiClient:
             data = data.get("data")
         if not isinstance(data, list):
             raise UnifiConnectionError("unexpected clients payload")
+        _check_size(data)
         result: list[UnifiThreadClient] = []
-        for record in data:
-            if isinstance(record, Mapping) and (client := parse_thread_client(record)):
-                result.append(client)
+        try:
+            for record in data:
+                if isinstance(record, Mapping) and (
+                    client := parse_thread_client(record)
+                ):
+                    result.append(client)
+        except _PARSE_ERRORS:
+            raise UnifiConnectionError("unexpected clients payload") from None
         _LOGGER.debug("UniFi returned %s thread clients", len(result))
         return result
 
@@ -723,7 +784,11 @@ class UnifiClient:
             data = data.get("data")
         if not isinstance(data, list):
             raise UnifiConnectionError("unexpected thread networks payload")
-        result = [n for record in data if (n := parse_thread_network(record))]
+        _check_size(data)
+        try:
+            result = [n for record in data if (n := parse_thread_network(record))]
+        except _PARSE_ERRORS:
+            raise UnifiConnectionError("unexpected thread networks payload") from None
         _LOGGER.debug("UniFi returned %s thread networks", len(result))
         return result
 
@@ -742,7 +807,14 @@ class UnifiClient:
             data = data.get("data")
         if not isinstance(data, list):
             raise UnifiWriteUnsupported("unexpected_response")
-        nodes = [parse_matter_node(record) for record in data]
+        if len(data) > MAX_LIST_RECORDS:
+            raise UnifiWriteUnsupported("unexpected_response")
+        try:
+            nodes = [parse_matter_node(record) for record in data]
+        except UnifiError:
+            raise
+        except _PARSE_ERRORS:
+            raise UnifiWriteUnsupported("unexpected_response") from None
         _LOGGER.debug("UniFi returned %s matter nodes", len(nodes))
         return nodes
 
@@ -850,7 +922,12 @@ class UnifiClient:
     def _accepted_node_id(data: Any) -> int:
         if isinstance(data, Mapping) and isinstance(data.get("data"), Mapping):
             data = data["data"]
-        return parse_matter_node(data).node_id
+        try:
+            return parse_matter_node(data).node_id
+        except UnifiError:
+            raise
+        except _PARSE_ERRORS:
+            raise UnifiWriteUnsupported("unexpected_response") from None
 
     async def _async_wait(
         self,

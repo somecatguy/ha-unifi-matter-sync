@@ -25,6 +25,22 @@ used while the toggle is on.
 - The sensor "Last automatic sync" shows when the last automatic run happened
   and its result keyword and counts as attributes.
 
+## Standing Site Admin credential
+
+Automatic adds in write mode `api` need the **Site Admin** role, so the
+account's password stays stored in the Home Assistant config entry and in every
+Home Assistant backup for as long as automatic adds are on, and it is used
+unattended every interval. Site Admin on the UniFi Network application can
+change firewall rules, port forwards and networks. Anyone who can read a
+backup, use a Home Assistant administrator account or reach the Home Assistant
+host therefore also holds that power on your network.
+
+- Prefer manual write runs: raise the role to Site Admin only while you add,
+  then lower it again.
+- Encrypt your Home Assistant backups and keep them off shared storage.
+- Switch automatic adds off, and lower the role, when you do not need them.
+- Use a password that is used nowhere else.
+
 ## Never added automatically
 
 Devices that are ambiguous, skipped, sleepy (battery and ICD devices are never

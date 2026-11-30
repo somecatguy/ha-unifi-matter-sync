@@ -6,10 +6,16 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
 
 - **Allowlisted client.** The UniFi client can only send GET and POST, and
   only the (method, path) pairs in an allowlist: GET for sysinfo, the active
-  client list and the Matter node list, POST for login and POST for adding one
-  Matter device. DELETE, PUT and PATCH cannot be sent at all. A contract test
+  client list, the Thread networks list and the Matter node list, POST for
+  login and POST for adding one Matter device. The full table is in
+  [UniFi account and permissions](unifi-account-permissions.md). DELETE, PUT and PATCH cannot be sent at all. A contract test
   enforces this and also forbids any delete, remove, forget, unadopt or rename
   method.
+- **Standing credential with automatic adds.** Automatic adds keep a Site
+  Admin password in the Home Assistant config entry and in its backups for as
+  long as they are on. Read the warning in
+  [Automatic sync](automatic-sync.md#standing-site-admin-credential) before
+  enabling them.
 - **Pinned TLS.** During setup the integration fetches the console certificate
   and shows its SHA-256 fingerprint. You compare it out of band with your
   browser's certificate viewer for the console URL and confirm. Every later

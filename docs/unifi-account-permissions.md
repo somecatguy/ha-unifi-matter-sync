@@ -15,10 +15,14 @@ refused by the client itself.
 | Request | Purpose | Needed in |
 |---|---|---|
 | `POST /api/auth/login` | Log in | Report only and write mode |
-| `GET .../stat/sysinfo` | Network version check | Report only and write mode |
-| `GET .../v2/api/site/{site}/clients/active?includeMatterThreadClients=true` | List the Matter Thread devices UniFi already knows | Report only and write mode |
-| `GET .../v2/api/site/{site}/matter/nodes` | Presence evidence for every report (optional, see [UniFi nodes without a live client](matching.md#unifi-nodes-without-a-live-client)); in write mode also check for an add in progress and follow the add | Report only (optional) and write mode |
-| `POST .../v2/api/site/{site}/matter/nodes` | Add exactly one device with a pairing code | Write mode only |
+| `GET /proxy/network/api/s/{site}/stat/sysinfo` | Network version check | Report only and write mode |
+| `GET /proxy/network/v2/api/site/{site}/clients/active?includeMatterThreadClients=true` | List the Matter Thread devices UniFi already knows. Also sent by Thread health polling every health interval (default 5 minutes) | Report only and write mode |
+| `GET /proxy/network/v2/api/site/{site}/thread-networks` | Thread network name, channel, device count and border routers for the Thread health sensors. Sent every health interval (default 5 minutes) while Thread health polling is on, which it is by default, see [Thread health](thread-health.md) | Report only and write mode |
+| `GET /proxy/network/v2/api/site/{site}/matter/nodes` | Presence evidence for every report (optional, see [UniFi nodes without a live client](matching.md#unifi-nodes-without-a-live-client)); in write mode also check for an add in progress and follow the add | Report only (optional) and write mode |
+| `POST /proxy/network/v2/api/site/{site}/matter/nodes` | Add exactly one device with a pairing code | Write mode only |
+
+A test compares this table with the client's request allowlist, so a request
+cannot be added to the code without being listed here.
 
 The integration never deletes, renames or edits anything in UniFi. It does not
 touch firewall rules, networks, other administrators or any setting.
@@ -73,6 +77,16 @@ offers. Raise the role one step at a time and stop at the first that works:
   applications, remote access or administrator management.
 - The password is stored in the Home Assistant config entry, which is part of
   Home Assistant backups. Use a password that is used nowhere else.
+- **Automatic adds keep a Site Admin credential permanently.** With automatic
+  sync in write mode `api` the account must stay at Site Admin, so its password
+  is stored in Home Assistant and in every Home Assistant backup for as long as
+  automatic adds are on, and it is used unattended every interval. Site Admin
+  on the Network application can change firewall rules, port forwards and
+  networks, so anyone with a backup, a Home Assistant administrator account or
+  access to the host holds that power too. Prefer manual write runs with a
+  temporary role raise, encrypt your backups, and switch automatic adds off and
+  lower the role when you do not need them. See
+  [Automatic sync](automatic-sync.md#standing-site-admin-credential).
 - If the account lacks a permission the integration reports invalid
   authentication or access denied. In write mode a `403`, `404` or `405` on
   the add switches write mode off by itself and a repair issue says why.

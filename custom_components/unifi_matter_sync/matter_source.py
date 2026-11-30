@@ -219,7 +219,7 @@ def _interface_type(value: Any) -> int | None:
         return value
     if isinstance(value, str):
         text = value.strip()
-        if text.isdigit():
+        if text.isascii() and text.isdigit():
             return int(text)
         if "thread" in text.casefold():
             return _INTERFACE_TYPE_THREAD
@@ -318,7 +318,7 @@ def _vendor_id(value: Any) -> int | None:
         return value
     if isinstance(value, str):
         text = value.strip()
-        if text.isdigit():
+        if text.isascii() and text.isdigit():
             return int(text)
         if text[:2].casefold() == "0x" and text[2:] and _is_hex(text[2:]):
             return int(text[2:], 16)

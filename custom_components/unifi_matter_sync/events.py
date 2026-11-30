@@ -23,8 +23,10 @@ from .const import (
     ISSUE_MISSING_PREFIX,
     ISSUE_MISSING_SUMMARY,
     MAX_MISSING_ISSUES,
+    NOTIFY_DOMAIN,
     OPT_NOTIFY_SERVICE,
 )
+from .display import display_name
 from .models import DeviceApplyResult, MatchResult, MatchState, SyncReport
 from .store import MappingStore
 from .unifi.api import sanitize_error_code
@@ -112,7 +114,7 @@ class MissingTracker:
             _LOGGER.warning("Missing device repairs failed: %s", type(err).__name__)
         if current == previous:
             return
-        grown = [names[k] for k in sorted(current - previous)]
+        grown = [display_name(names[k]) for k in sorted(current - previous)]
         await self._store.async_set_last_missing(current)
         self._hass.bus.async_fire(
             EVENT_CHANGED,
@@ -149,8 +151,8 @@ class MissingTracker:
                 severity=ir.IssueSeverity.WARNING,
                 translation_key="missing_device",
                 translation_placeholders={
-                    "name": result.node.name,
-                    "model": result.node.model or "unknown",
+                    "name": display_name(result.node.name),
+                    "model": display_name(result.node.model or "unknown"),
                 },
             )
         if extra > 0:
@@ -172,6 +174,11 @@ class MissingTracker:
         if not target:
             return
         domain, _, service = target.partition(".")
+        if domain != NOTIFY_DOMAIN:
+            # An older stored value or a hand edited entry must never turn the
+            # option into a general action hook.
+            _LOGGER.debug("Notify target ignored: not a notify service")
+            return
         message = "Missing in UniFi: " + ", ".join(names)
         try:
             if not service or not self._hass.services.has_service(domain, service):

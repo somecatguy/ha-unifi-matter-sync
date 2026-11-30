@@ -115,7 +115,7 @@
       "no_nodes": "No Matter devices found."
     },
     "error": {
-      "invalid_notify_service": "Use the form notify.service_name, for example notify.mobile_app_phone."
+      "invalid_notify_service": "Use a notify service in the form notify.service_name, for example notify.mobile_app_phone. Other services are not accepted."
     }
   },
   "device": {

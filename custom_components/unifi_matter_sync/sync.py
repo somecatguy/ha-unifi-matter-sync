@@ -57,6 +57,7 @@ from .const import (
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
+from .display import display_name
 from .events import MissingTracker
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
@@ -197,7 +198,7 @@ def _stale_fabric(node: HaMatterNode) -> DeviceApplyResult:
 
 
 def _apply_line(result: DeviceApplyResult) -> str:
-    line = f"{result.node.name}: {result.outcome.value}"
+    line = f"{display_name(result.node.name)}: {result.outcome.value}"
     if result.error_code:
         line += f" ({result.error_code})"
     return line
