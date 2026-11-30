@@ -110,6 +110,9 @@ automation:
 
 Replace `notify.mobile_app_phone` with your own notify service.
 
+Ready made blueprints (with import buttons) and more examples are in
+[Automations and blueprints](automations.md).
+
 ## Repair issues
 
 Every missing device gets one repair issue (severity warning, not fixable). It
