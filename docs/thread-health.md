@@ -81,8 +81,9 @@ keeps its entities, and they show **unavailable** until it matches again.
 - Polls use the same UniFi session as the report, so the login throttle (one
   login per minute) and the 15 minute circuit breaker after an HTTP 429
   apply to polls as well.
-- On an error the wait doubles (2x, then 4x the interval) and stays at four
-  times the interval until a poll succeeds, which resets it.
+- After a failed poll the next one runs after about one minute, then the
+  wait doubles per failure up to four times the interval, until a poll
+  succeeds, which resets it. See [connection handling](connection-handling.md).
 - While a write run or `generate_share_code` holds the sync lock, polls are
   skipped and the last values are kept.
 - Rejected credentials or a changed certificate stop polling and start the
