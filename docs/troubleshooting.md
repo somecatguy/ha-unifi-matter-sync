@@ -100,6 +100,41 @@ the report again. Logins are throttled to at most one per 60 seconds, see
 - Write mode switched itself off: a `write_unsupported` repair issue names the
   reason; see [Safety model](safety-model.md).
 
+## Diagnostics bundle
+
+Open the integration under **Settings > Devices & services**, choose
+**Download diagnostics** and attach the file to a bug report (the issue
+template asks what it shows). It is redacted, but look it over first.
+
+It contains:
+
+- Versions: the integration, Home Assistant, UniFi Network and Python.
+- Settings as keywords, booleans and counts: write mode, automatic sync on or
+  off and its interval, whether a notify target is set (not which one),
+  Thread health polling, the untested version toggles, and how many manual
+  mappings, ignored devices and sleepy models are set.
+- The debounce settings for automatic adds.
+- The last report: how many devices are in each state, the evidence counts
+  (IPv6, node client ids, fabric evidence), warnings count, and per device
+  vendor, model, state, reason and strength.
+- The write section (write mode, latch reason, pending and added counts) and
+  the last automatic run (time, result keyword, counts, pause reason).
+- Thread health counts.
+- Whether the Matter fabric is known (a yes or no) and how many records the
+  store holds.
+
+It never contains: UniFi host, username, password or certificate fingerprint,
+pairing codes or QR payloads, the notify service name, the Matter fabric id,
+Matter node ids, device ids, MAC addresses, IPv6 addresses, serial numbers,
+UniFi client or node ids, border router or parent names, the manual mapping
+and ignored device lists, or device names.
+
+Device names are left out by default. The code can add them, cut to plain
+letters and digits and 32 characters, when the stored option
+`diagnostics_include_names` is true. There is no switch for it in the
+options screen yet. A name can still hold a personal name, so review the file
+before you share it.
+
 ## Rollback
 
 - To undo anything you did in UniFi with a share code or with write mode,

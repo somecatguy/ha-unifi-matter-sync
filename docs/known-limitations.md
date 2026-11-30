@@ -2,6 +2,9 @@
 
 What is unverified or not supported yet. [Back to the README](../README.md)
 
+See the [compatibility matrix](compatibility.md) for what has been tested,
+what is unverified and what is known not to work.
+
 - **Matter internals are unverified on the target release.** The integration
   reads `hass.config_entries.async_loaded_entries("matter")[0].runtime_data.adapter.matter_client`.
   This exists in the Home Assistant 2026.10.4 source used by the test harness,

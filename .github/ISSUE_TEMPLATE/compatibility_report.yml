@@ -1,0 +1,66 @@
+name: Compatibility report
+description: Tell us what worked or did not work on your setup.
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Results feed the [compatibility matrix](https://github.com/somecatguy/ha-unifi-matter-sync/blob/main/docs/compatibility.md).
+        Remove names, addresses, codes and fingerprints before you submit.
+  - type: input
+    id: integration_version
+    attributes:
+      label: Integration version
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+    validations:
+      required: true
+  - type: input
+    id: unifi_version
+    attributes:
+      label: UniFi Network version
+      placeholder: "11.0.104"
+    validations:
+      required: true
+  - type: input
+    id: console_model
+    attributes:
+      label: UniFi console model
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Matter devices (vendor and model only)
+      placeholder: "IKEA TOFSMYGGA"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: What did you try
+      options:
+        - Report only
+        - Write mode, manual run
+        - Write mode, automatic sync
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Worked (matched or added as expected)
+        - Partly worked
+        - Did not work
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: States and outcomes you saw, with names removed, and anything surprising.
