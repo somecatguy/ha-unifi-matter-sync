@@ -3,8 +3,10 @@
 One poll is one request pair: the active client list and the Thread network
 list, both GET. The client is shared with the report, so the login throttle
 and the 429 circuit breaker apply to polls too. Polls are skipped while a
-write run or a share holds the sync lock, back off exponentially on errors
-(up to four times the interval) and never run faster than the interval.
+write run or a share holds the sync lock and never run faster than the
+interval while polls succeed. After a failed poll the next one runs after
+about one minute, then the wait doubles per failure (up to four times the
+interval) until a poll succeeds.
 
 Matched devices come from the report matcher (manual, stored, IPv6 or name),
 run read only: nothing is learned or stored. The models here never hold an
@@ -27,6 +29,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
+    HEALTH_BACKOFF_FIRST,
     HEALTH_BACKOFF_MAX_FACTOR,
     HEALTH_FIRST_DELAY,
     HEALTH_INTERVAL_DEFAULT,
@@ -65,6 +68,19 @@ def health_settings(options: Mapping[str, Any]) -> tuple[bool, int]:
     except TypeError, ValueError:
         minutes = HEALTH_INTERVAL_DEFAULT
     return enabled, max(HEALTH_INTERVAL_MIN, min(HEALTH_INTERVAL_MAX, minutes))
+
+
+def health_backoff(interval: timedelta, failures: int) -> timedelta:
+    """Return the wait before the next poll after `failures` failed polls.
+
+    60 s, 120 s, 240 s and so on, never more than four times the interval.
+    """
+    cap = interval * HEALTH_BACKOFF_MAX_FACTOR
+    if failures <= 0:
+        return interval
+    # Bound the exponent so a long outage cannot overflow the timedelta.
+    doublings = min(failures - 1, 32)
+    return min(HEALTH_BACKOFF_FIRST * (1 << doublings), cap)
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,9 +312,13 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
             self._schedule_refresh()
 
     def _backoff(self) -> None:
+        """Wait about one minute after the first failure, then double.
+
+        The wait is capped at HEALTH_BACKOFF_MAX_FACTOR times the interval and
+        reset to the interval by the next successful poll.
+        """
         self._failures += 1
-        factor = min(2**self._failures, HEALTH_BACKOFF_MAX_FACTOR)
-        self.update_interval = self._interval * factor
+        self.update_interval = health_backoff(self._interval, self._failures)
 
     async def _async_networks(self) -> tuple[ThreadNetwork, ...] | None:
         """Read the Thread networks, or None.

@@ -57,8 +57,12 @@ HEALTH_POLLING_DEFAULT: Final = True
 HEALTH_INTERVAL_DEFAULT: Final = 5
 HEALTH_INTERVAL_MIN: Final = 1
 HEALTH_INTERVAL_MAX: Final = 60
-# Errors back off exponentially up to this multiple of the interval.
+# After a failed poll the next one runs after HEALTH_BACKOFF_FIRST, then the
+# wait doubles per failure, up to this multiple of the interval.
 HEALTH_BACKOFF_MAX_FACTOR: Final = 4
+# One minute: a restart glitch recovers quickly, and the login throttle (one
+# login per 60 s, timed from before the failed poll) has always passed.
+HEALTH_BACKOFF_FIRST: Final = timedelta(seconds=60)
 # First poll after setup, so the Matter integration has loaded.
 HEALTH_FIRST_DELAY: Final = timedelta(seconds=60)
 

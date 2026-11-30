@@ -9,7 +9,14 @@ Safety properties:
 - The add is single flight, sends exactly one POST (one more only after a
   401, which means the first was not processed) and never auto retries. A
   lost response is reconciled by diffing the node list.
-- Response bodies are never logged. Only status codes and error class names.
+- A read only GET is retried exactly once, after a short pause, when it
+  fails with a connection class error (connect, reset, timeout, TLS
+  handshake). Nothing else is retried: not the add POST, not the login POST
+  (apart from the re-login after a 401), not a fingerprint mismatch, not an
+  HTTP status. The retry never logs in, so the login throttle and the 429
+  circuit breaker see exactly what they saw before.
+- Response bodies are never logged. Only status codes, stage names and error
+  class names.
 - Only the fields needed are parsed; setup code keys are never read, and the
   manual pairing code never appears in a log line or an exception.
 """
@@ -63,6 +70,22 @@ _LOGGER = logging.getLogger(__name__)
 LOGIN_MIN_INTERVAL = 60.0
 LOGIN_CIRCUIT_SECONDS = 15 * 60.0
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=15)
+
+# Read only requests may be sent once more after a connection class error.
+READ_ONLY_METHODS: frozenset[str] = frozenset({"GET"})
+READ_RETRY_PAUSE = 2.0
+# Errors that say the transport failed, not the console. A fingerprint
+# mismatch is also a ClientConnectionError; it is caught before these.
+_CONNECTION_ERRORS: tuple[type[BaseException], ...] = (
+    aiohttp.ClientConnectionError,
+    TimeoutError,
+)
+
+# Stage names used in log lines. Fixed words only, never data.
+STAGE_CONNECT = "connect"
+STAGE_TLS = "tls"
+STAGE_LOGIN = "login"
+STAGE_REQUEST = "request"
 
 HEADER_CSRF = "x-csrf-token"
 HEADER_CSRF_UPDATED = "x-updated-csrf-token"
@@ -153,6 +176,27 @@ async def async_fetch_fingerprint(host: str, port: int, timeout: float = 10.0) -
     if not der:
         raise UnifiConnectionError("no certificate")
     return hashlib.sha256(der).hexdigest()
+
+
+def failure_stage(template: str, err: BaseException) -> str:
+    """Return the fixed stage name of a transport failure, for logging only.
+
+    tls: the TLS handshake failed (never a fingerprint mismatch, which is
+    handled before). connect: no connection was established. Otherwise the
+    connection existed and the login or the request itself failed.
+    """
+    if isinstance(err, aiohttp.ClientSSLError | ssl.SSLError):
+        return STAGE_TLS
+    if isinstance(err, aiohttp.ClientConnectorError | aiohttp.ConnectionTimeoutError):
+        return STAGE_CONNECT
+    return STAGE_LOGIN if template == endpoints.LOGIN else STAGE_REQUEST
+
+
+def _operation(method: str, template: str) -> str:
+    """Return a fixed word for what was being sent, for logging only."""
+    if template == endpoints.LOGIN:
+        return "login"
+    return "read" if method in READ_ONLY_METHODS else "add"
 
 
 def _csrf_from_jwt(token: str | None) -> str | None:
@@ -460,6 +504,9 @@ class UnifiClient:
         self._logged_in = False
         self._last_login: float | None = None
         self._circuit_until: float | None = None
+        # True from a failed request until the next response: one warning per
+        # failure episode, not one per request or retry.
+        self._failing = False
 
     def _url(self, template: str) -> str:
         path = template.format(site=quote(self._site, safe=""))
@@ -468,52 +515,107 @@ class UnifiClient:
     async def _send(
         self, method: str, template: str, payload: dict[str, Any] | None = None
     ) -> tuple[int, Any]:
-        """Send one allowed request and return (status, parsed json or None)."""
+        """Send one allowed request and return (status, parsed json or None).
+
+        A read only request is sent once more after READ_RETRY_PAUSE when the
+        first attempt fails with a connection class error. Any other request
+        is sent exactly once here. The retry never logs in, so it cannot
+        count against the login throttle or the circuit breaker.
+        """
         # ALLOWED_REQUESTS only holds GET and POST pairs (a contract test checks
         # it), so this one check also makes DELETE, PUT and PATCH impossible.
         if (method, template) not in endpoints.ALLOWED_REQUESTS:
             raise UnifiError("request not allowed")
+        attempts = 2 if method in READ_ONLY_METHODS else 1
+        first_failure: str | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                result = await self._send_once(method, template, payload)
+            except aiohttp.ServerFingerprintMismatch:
+                # The certificate changed: never retried, never reconnected.
+                _LOGGER.warning("UniFi certificate fingerprint mismatch")
+                raise UnifiCertificateChanged from None
+            except _CONNECTION_ERRORS as err:
+                stage = failure_stage(template, err)
+                if attempt < attempts:
+                    first_failure = f"{stage}: {type(err).__name__}"
+                    _LOGGER.debug(
+                        "UniFi %s failed at stage %s: %s, retrying once",
+                        _operation(method, template),
+                        stage,
+                        type(err).__name__,
+                    )
+                    await self._sleep(READ_RETRY_PAUSE)
+                    continue
+                self._log_failure(method, template, stage, err)
+                if isinstance(err, aiohttp.ClientConnectorError):
+                    # The connection was never established, so nothing was sent.
+                    raise UnifiConnectionError(type(err).__name__) from None
+                raise _DeliveryUncertain(type(err).__name__) from None
+            except aiohttp.ClientError as err:
+                # Not a transport failure (for example a bad payload): no retry.
+                self._log_failure(method, template, failure_stage(template, err), err)
+                raise _DeliveryUncertain(type(err).__name__) from None
+            if self._failing:
+                self._failing = False
+                _LOGGER.info("UniFi connection recovered")
+            if first_failure is not None:
+                _LOGGER.info(
+                    "UniFi read succeeded on the retry; first attempt failed at"
+                    " stage %s",
+                    first_failure,
+                )
+            return result
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _log_failure(
+        self, method: str, template: str, stage: str, err: BaseException
+    ) -> None:
+        """Warn once per failure episode with the stage and class name only."""
+        level = logging.DEBUG if self._failing else logging.WARNING
+        self._failing = True
+        _LOGGER.log(
+            level,
+            "UniFi %s failed at stage %s: %s",
+            _operation(method, template),
+            stage,
+            type(err).__name__,
+        )
+
+    async def _send_once(
+        self, method: str, template: str, payload: dict[str, Any] | None
+    ) -> tuple[int, Any]:
+        """Send one request. Transport errors propagate unchanged."""
         headers: dict[str, str] = {"Accept": "application/json"}
         if method != "GET" and self._csrf:
             headers[HEADER_CSRF] = self._csrf
-        try:
-            async with self._session.request(
-                method,
-                self._url(template),
-                json=payload,
-                headers=headers,
-                ssl=self._ssl,
-                timeout=REQUEST_TIMEOUT,
-                allow_redirects=False,
-            ) as resp:
-                updated = resp.headers.get(HEADER_CSRF_UPDATED)
-                if updated:
-                    self._csrf = updated
-                if template == endpoints.LOGIN:
-                    if resp.status == 200:
-                        token = resp.cookies.get(TOKEN_COOKIE)
-                        self._csrf = (
-                            resp.headers.get(HEADER_CSRF)
-                            or _csrf_from_jwt(token.value if token else None)
-                            or self._csrf
-                        )
-                    return resp.status, None
-                if not 200 <= resp.status < 300:
-                    return resp.status, None
-                try:
-                    return resp.status, await resp.json(content_type=None)
-                except ValueError, aiohttp.ContentTypeError:
-                    raise _InvalidBody("invalid response") from None
-        except aiohttp.ServerFingerprintMismatch:
-            _LOGGER.warning("UniFi certificate fingerprint mismatch")
-            raise UnifiCertificateChanged from None
-        except aiohttp.ClientConnectorError as err:
-            # The connection was never established, so nothing was sent.
-            _LOGGER.debug("UniFi request failed: %s", type(err).__name__)
-            raise UnifiConnectionError(type(err).__name__) from None
-        except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.debug("UniFi request failed: %s", type(err).__name__)
-            raise _DeliveryUncertain(type(err).__name__) from None
+        async with self._session.request(
+            method,
+            self._url(template),
+            json=payload,
+            headers=headers,
+            ssl=self._ssl,
+            timeout=REQUEST_TIMEOUT,
+            allow_redirects=False,
+        ) as resp:
+            updated = resp.headers.get(HEADER_CSRF_UPDATED)
+            if updated:
+                self._csrf = updated
+            if template == endpoints.LOGIN:
+                if resp.status == 200:
+                    token = resp.cookies.get(TOKEN_COOKIE)
+                    self._csrf = (
+                        resp.headers.get(HEADER_CSRF)
+                        or _csrf_from_jwt(token.value if token else None)
+                        or self._csrf
+                    )
+                return resp.status, None
+            if not 200 <= resp.status < 300:
+                return resp.status, None
+            try:
+                return resp.status, await resp.json(content_type=None)
+            except ValueError, aiohttp.ContentTypeError:
+                raise _InvalidBody("invalid response") from None
 
     async def async_login(self) -> None:
         """Log in. Throttled to one attempt per 60 s, 15 min circuit on 429."""
