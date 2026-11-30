@@ -8,7 +8,7 @@ What is planned and where to ask for more. [Back to the README](../README.md)
   groups what is needed for 1.0.
 - Stale UniFi fabric detection
   ([issue 1](https://github.com/somecatguy/ha-unifi-matter-sync/issues/1)) was
-  planned earlier. It reads the device's fabric table (attribute path 0/62/1),
+  planned earlier. It reads the device's fabric table,
   recognises a UniFi fabric by vendor id 5587 and reports a state instead of
   attempting an add that UniFi would reject. Fabrics are never removed
   automatically. See [Stale UniFi fabric](stale-fabric.md).
