@@ -258,6 +258,9 @@ class ApplyOutcome(StrEnum):
     THREAD_NOT_CONFIRMED = "thread_not_confirmed"
     FABRICS_FULL = "fabrics_full"
     STALE_UNIFI_FABRIC = "stale_unifi_fabric"
+    # The fresh fabric read right before the window did not succeed (failed,
+    # timed out, node unavailable, or only the filtered cache): no window.
+    FABRIC_UNKNOWN = "fabric_unknown"
     OUTCOME_UNKNOWN = "outcome_unknown"
     NOT_MISSING = "not_missing"
     PENDING_RETRY = "pending_retry"

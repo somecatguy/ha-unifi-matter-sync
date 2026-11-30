@@ -29,6 +29,12 @@ from .fakes import (
 )
 
 
+@pytest.fixture
+def fake_matter_client() -> FakeMatterClient:
+    """Override: a Matter client without get_matter_fabrics (cache fallback)."""
+    return FakeMatterClient()
+
+
 def test_unifi_vendor_id_is_ubiquiti() -> None:
     assert UNIFI_VENDOR_ID == UNIFI_VENDOR == 5587
 

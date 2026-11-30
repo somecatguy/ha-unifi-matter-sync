@@ -9,11 +9,14 @@ Apply rules, all enforced here:
 - a node whose fabric table still holds UniFi's fabric (STALE_UNIFI_FABRIC)
   is never added and no window is opened for it, also when targeted and in
   the fresh re-match; a fabric is never removed here;
+- right before a window the node's fabric table must have been read fresh
+  and successfully without UniFi's fabric; unknown is FABRIC_UNKNOWN, never
+  a window; the fresh re-match uses the strict UniFi node list;
 - sleepy nodes only when explicitly targeted, mains powered nodes first;
 - devices strictly one at a time, at most max_devices (default 1);
 - a node that matches a fresh UniFi list costs no window;
-- the window is revoked only when this run opened it and UniFi is not
-  queued or commissioning it;
+- the window is revoked only when this run opened it and the add POST was
+  provably not processed; after a POST it is left to expire by itself;
 - a failure, timeout, commissioning window error or unexpected error aborts
   the run;
 - an attempt whose POST may have reached UniFi stays blocked until reconcile
@@ -108,13 +111,15 @@ _LOGGER = logging.getLogger(__name__)
 _CONTINUE = frozenset(
     {ApplyOutcome.ADDED, ApplyOutcome.ALREADY_PRESENT, ApplyOutcome.NOT_MISSING}
 )
-# A stale fabric, or an absence that is no longer confirmed (UniFi's fabric
-# on the device without proof that UniFi lost it), found by the fresh re-match
-# before the window skips that device without a window and lets the run go
-# on; it does not count as a change.
+# A stale fabric, an absence that is no longer confirmed (UniFi's fabric on
+# the device without proof that UniFi lost it) or a fabric table that could
+# not be read, found by the fresh re-match before the window, skips that
+# device without a window and lets the run go on; it does not count as a
+# change.
 _NEXT_DEVICE = _CONTINUE | {
     ApplyOutcome.STALE_UNIFI_FABRIC,
     ApplyOutcome.MISSING_UNCONFIRMED,
+    ApplyOutcome.FABRIC_UNKNOWN,
 }
 # Only name matches are persisted. IPv6 matches are derived again every run,
 # so a wrong or stale pairing never becomes a permanent mapping, and a stored
@@ -123,6 +128,15 @@ _LEARNED = frozenset({MatchStrength.NAME})
 _WINDOW_FAILED_MESSAGE = (
     "Home Assistant's Matter server could not open a commissioning window "
     "({error_class}). Nothing was sent to UniFi."
+)
+FABRIC_UNKNOWN_MESSAGE = (
+    "the device's fabric table could not be read right before the window, "
+    "so it is unknown whether UniFi's fabric is still on it; nothing was "
+    "opened or sent. Try again later, or check the device's fabrics in Home "
+    "Assistant"
+)
+NODE_LIST_UNAVAILABLE_MESSAGE = (
+    "UniFi's Matter node list could not be read, so the absence is not confirmed"
 )
 _SESSION_MESSAGE = (
     "the UniFi session expired and a new login is throttled; try again in "
@@ -201,6 +215,12 @@ def _stale_fabric(node: HaMatterNode) -> DeviceApplyResult:
     return DeviceApplyResult(
         node, ApplyOutcome.STALE_UNIFI_FABRIC, message=STALE_UNIFI_FABRIC_MESSAGE
     )
+
+
+def _unconfirm(result: MatchResult) -> MatchResult:
+    if result.state is not MatchState.MISSING or result.unconfirmed:
+        return result
+    return replace(result, unconfirmed=True, message=NODE_LIST_UNAVAILABLE_MESSAGE)
 
 
 def _apply_line(result: DeviceApplyResult) -> str:
@@ -439,6 +459,8 @@ class SyncManager:
         target_device_id: str | None,
         target_node_id: int | None = None,
         target_node_ids: frozenset[int] = frozenset(),
+        *,
+        for_write: bool = False,
     ) -> _Plan:
         options = self._options
         info = await self._client.async_get_controller_info()
@@ -494,6 +516,12 @@ class SyncManager:
         await self._async_learn(outcome)
 
         results = outcome.results
+        if unifi_nodes is None and not for_write:
+            # Without the node list the orphan rule could not run: a missing
+            # row is not confirmed, so it is reported but never added. A write
+            # run instead reads the list strictly before any window (and fails
+            # or latches there), so its candidates are kept for that read.
+            results = tuple(_unconfirm(r) for r in results)
         only_in_unifi = outcome.only_in_unifi
         if target_node_id is not None:
             results = tuple(r for r in results if r.node.node_id == target_node_id)
@@ -648,11 +676,13 @@ class SyncManager:
             matter_source.node_id_for_device(self._hass, device_id)
             for device_id in device_ids
         )
-        plan = await self._async_build(None, target_node_ids=targets)
+        plan = await self._async_build(None, target_node_ids=targets, for_write=True)
         if not plan.report.blocked_reason and await self._async_reconcile(
             plan.report.controller_version
         ):
-            plan = await self._async_build(None, target_node_ids=targets)
+            plan = await self._async_build(
+                None, target_node_ids=targets, for_write=True
+            )
         report = plan.report
         if not report.blocked_reason and (
             blocked := self._untested_write_block(report.controller_version)
@@ -730,7 +760,9 @@ class SyncManager:
             created_at=final.created_at,
             controller_version=final.controller_version,
             blocked_reason=final.blocked_reason,
-            results=final.results,
+            results=final.results
+            if final.node_list_available
+            else tuple(_unconfirm(r) for r in final.results),
             only_in_unifi=final.only_in_unifi,
             warnings=final.warnings,
             ipv6_evidence=final.ipv6_evidence,
@@ -820,14 +852,16 @@ class SyncManager:
 
     async def _async_current_result(
         self, node: HaMatterNode, plan: _Plan
-    ) -> MatchResult:
+    ) -> tuple[MatchResult, list[MatterNode]]:
         """Re-match against fresh UniFi lists with the current store.
 
-        The node's fabric table is read again without the cache, right before
-        a commissioning window could be opened.
+        The node list is read strictly (an error raises, so the orphan rule
+        always runs here) and returned for the in-progress check. The node's
+        fabric table is read again without the cache, right before a
+        commissioning window could be opened.
         """
         clients = await self._client.async_list_thread_clients()
-        unifi_nodes = await self._async_plan_nodes()
+        unifi_nodes = await self._client.async_list_matter_nodes()
         nodes = await self._fabrics.async_update_nodes(
             self._hass,
             plan.nodes,
@@ -842,7 +876,8 @@ class SyncManager:
             self._client.non_thread_client_ids(),
         )
         await self._async_learn(outcome)
-        return next(r for r in outcome.results if r.node.node_id == node.node_id)
+        result = next(r for r in outcome.results if r.node.node_id == node.node_id)
+        return result, unifi_nodes
 
     async def _async_mark_write_history(self) -> None:
         await self._store.async_mark_write_history()
@@ -882,7 +917,7 @@ class SyncManager:
     ) -> DeviceApplyResult:
         version = report.controller_version
         try:
-            current = await self._async_current_result(node, plan)
+            current, unifi_nodes = await self._async_current_result(node, plan)
             if current.state is MatchState.MATCHED:
                 # Matches a fresh UniFi list: no window is opened.
                 return DeviceApplyResult(node, ApplyOutcome.ALREADY_PRESENT)
@@ -900,7 +935,6 @@ class SyncManager:
                 )
             if (skip := self._skip_reason(current, dt_util.utcnow())) is not None:
                 return skip
-            unifi_nodes = await self._client.async_list_matter_nodes()
         except UnifiWriteUnsupported as err:
             await self.async_latch(err.reason, version)
             return DeviceApplyResult(
@@ -908,6 +942,12 @@ class SyncManager:
             )
         except UnifiError as err:
             return self._error_result(node, err)
+        if current.node.unifi_fabric is not False:
+            # Unknown is never proof that UniFi's fabric is absent: no window.
+            _LOGGER.info("No window: fabric table unknown right before the window")
+            return DeviceApplyResult(
+                node, ApplyOutcome.FABRIC_UNKNOWN, message=FABRIC_UNKNOWN_MESSAGE
+            )
         if any(n.status in NODE_STATUSES_IN_PROGRESS for n in unifi_nodes):
             return DeviceApplyResult(
                 node,

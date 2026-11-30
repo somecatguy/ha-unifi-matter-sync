@@ -33,6 +33,7 @@ from .fakes import (
     FAKE_FABRIC,
     FAKE_FINGERPRINT,
     FAKE_PASSWORD,
+    FabricMatterClient,
     FakeMatterClient,
     FakeUnifiClient,
     fixture_thread_clients,
@@ -59,8 +60,13 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 
 @pytest.fixture
 def fake_matter_client() -> FakeMatterClient:
-    """Return a fake Matter client."""
-    return FakeMatterClient()
+    """Return a fake Matter client with get_matter_fabrics, like live HA.
+
+    Its fabric tables hold Home Assistant's fabric only unless a test sets
+    another one. Tests of the cached attribute fallback override this with
+    a plain FakeMatterClient.
+    """
+    return FabricMatterClient(yields=0)
 
 
 @pytest.fixture

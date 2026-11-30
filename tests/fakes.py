@@ -438,13 +438,15 @@ class FabricMatterClient(FakeMatterClient):
     fabric_wait: asyncio.Event | None = None
     in_flight: int = 0
     max_in_flight: int = 0
+    # How often a call yields to the loop (concurrency tests need some).
+    yields: int = 5
 
     async def get_matter_fabrics(self, node_id: int) -> Any:
         self.fabric_calls.append(node_id)
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
         try:
-            for _ in range(5):
+            for _ in range(self.yields):
                 await asyncio.sleep(0)
             if self.fabric_wait is not None:
                 await self.fabric_wait.wait()

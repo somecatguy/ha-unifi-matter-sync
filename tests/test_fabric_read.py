@@ -480,15 +480,20 @@ async def test_fresh_read_happens_even_when_cached(
     assert len(fake_matter_client.open_calls) == 1
 
 
-async def test_failed_fresh_read_changes_nothing(
+async def test_failed_fresh_read_opens_no_window(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
     fake_matter_client: FabricMatterClient,
+    fake_unifi: FakeUnifiClient,
 ) -> None:
+    # Issue 54/46: a cached clean verdict is not enough; the fresh read right
+    # before the window failed, so the evidence is unknown and nothing opens.
     await _call(hass)  # cache says clean
     fake_matter_client.fabric_tables = {GLOBE: RuntimeError("x")}
     response = await _call(hass, dry_run=False, confirm=True)
-    assert [r["outcome"] for r in response["results"]] == ["added"]
+    assert [r["outcome"] for r in response["results"]] == ["fabric_unknown"]
+    assert fake_matter_client.open_calls == []
+    assert "add" not in fake_unifi.calls
 
 
 async def test_no_leaks_anywhere(

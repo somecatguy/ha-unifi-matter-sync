@@ -41,6 +41,7 @@ from custom_components.unifi_matter_sync.models import (
     MatchStrength,
     SkipReason,
 )
+from custom_components.unifi_matter_sync.sync import NODE_LIST_UNAVAILABLE_MESSAGE
 from custom_components.unifi_matter_sync.unifi.api import (
     MatterNode,
     UnifiConnectionError,
@@ -416,8 +417,14 @@ async def test_d_unreadable_node_list_degrades_to_v030(
     fake_unifi.matter_nodes = [_globe_orphan()]
     fake_unifi.nodes_exc = error
     response = await _call(hass)
-    # Exactly the result without any node list (the v0.3.0 behaviour).
-    assert _states(response) == baseline
+    # The result without any node list (the v0.3.0 behaviour), except that a
+    # missing row is not confirmed without the node list (issue 54).
+    assert baseline["Globe lamp"] == ("missing", "")
+    assert _states(response) == {
+        **baseline,
+        "Globe lamp": ("missing", NODE_LIST_UNAVAILABLE_MESSAGE),
+    }
+    assert response["missing_unconfirmed"] == 1
     assert response["node_list_available"] is False
     assert response["orphan_nodes"] == 0
     assert response["present_offline"] == 0
