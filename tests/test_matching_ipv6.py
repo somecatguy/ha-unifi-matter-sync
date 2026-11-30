@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 from custom_components.unifi_matter_sync.matching import (
+    EVIDENCE_CONFLICT_MESSAGE,
     MANUAL_CONTRADICTED,
     MISSING_UNCONFIRMED_MESSAGE,
     STORED_CONTRADICTED,
@@ -318,8 +319,9 @@ def test_v1_remaining_node_without_evidence_is_unconfirmed() -> None:
     assert res[3].message == MISSING_UNCONFIRMED_MESSAGE
 
 
-def test_v1_own_evidence_overlapping_a_client_is_unconfirmed() -> None:
-    # Node 3 overlaps a plug client (another bucket): not a rule out.
+def test_v1_own_evidence_overlapping_a_client_is_an_evidence_conflict() -> None:
+    # Node 3 overlaps a plug client (another bucket): not a rule out, and
+    # since issue 53 never MISSING at all, but an evidence conflict.
     stray = addrs(41)[0]
     nodes = [hn(1, 11), hn(2, 12), replace(hn(3, 13), ipv6_addresses=(stray,))]
     clients = [
@@ -328,8 +330,8 @@ def test_v1_own_evidence_overlapping_a_client_is_unconfirmed() -> None:
         replace(tc("1000004", None, PLUG), ipv6_addresses=(stray,)),
     ]
     _, res = run(nodes, clients)
-    assert res[3].state is MatchState.MISSING
-    assert res[3].unconfirmed is True
+    assert res[3].state is MatchState.AMBIGUOUS
+    assert res[3].message == EVIDENCE_CONFLICT_MESSAGE
 
 
 def test_v1_bucket_client_without_evidence_makes_it_unconfirmed() -> None:
@@ -381,26 +383,34 @@ def test_v3_reviewer_stale_mapping_probe() -> None:
         replace(tc("1000002", None), ipv6_addresses=unifi_addrs(13)),
     ]
     outcome, res = run(nodes, clients, stored_mappings={"1": "1000002"})
-    assert res[1].state is MatchState.AMBIGUOUS
-    assert res[1].message == STORED_CONTRADICTED
-    assert _reason(res[1]) == STORED_CONTRADICTED
+    # Issue 55: the contradicted mapping is reported for removal and node 1
+    # gets its own exclusive IPv6 pair instead of AMBIGUOUS forever.
+    assert outcome.contradicted_mappings == frozenset({"1"})
+    assert (res[1].state, res[1].strength, res[1].thread_client_id) == (
+        MatchState.MATCHED,
+        MatchStrength.IPV6,
+        "1000001",
+    )
     assert (res[3].strength, res[3].thread_client_id) == (
         MatchStrength.IPV6,
         "1000002",
     )
-    # 1000001 belongs to node 1 by evidence: nobody takes it by name.
-    assert all(r.thread_client_id != "1000001" for r in outcome.results)
-    assert res[2].state is MatchState.AMBIGUOUS
+    # 1000001 belongs to node 1 by evidence: nobody takes it by name, and
+    # node 2 without own evidence is never confirmed missing.
     assert not [r for r in outcome.results if r.strength is MatchStrength.NAME]
+    assert (res[2].state, res[2].unconfirmed) == (MatchState.MISSING, True)
 
 
 def test_v3_contradiction_from_the_client_side() -> None:
     # Node 1 has no evidence; its stored client exclusively overlaps node 2.
     nodes = [hn(1, None), hn(2, 12)]
     clients = [tc("1000002", 12), tc("1000009", None)]
-    _, res = run(nodes, clients, stored_mappings={"1": "1000002"})
+    outcome, res = run(nodes, clients, stored_mappings={"1": "1000002"})
+    # No own pair: AMBIGUOUS for this run, and the mapping is removed.
     assert res[1].state is MatchState.AMBIGUOUS
     assert res[1].message == STORED_CONTRADICTED
+    assert _reason(res[1]) == STORED_CONTRADICTED
+    assert outcome.contradicted_mappings == frozenset({"1"})
     assert (res[2].strength, res[2].thread_client_id) == (
         MatchStrength.IPV6,
         "1000002",
@@ -411,9 +421,14 @@ def test_v3_contradiction_from_the_node_side() -> None:
     # The stored client has no evidence; node 1 exclusively overlaps 1000001.
     nodes = [hn(1, 11), hn(2, None)]
     clients = [tc("1000001", 11), tc("1000009", None)]
-    _, res = run(nodes, clients, stored_mappings={"1": "1000009"})
-    assert res[1].state is MatchState.AMBIGUOUS
-    assert res[1].message == STORED_CONTRADICTED
+    outcome, res = run(nodes, clients, stored_mappings={"1": "1000009"})
+    # Issue 55: the node's own exclusive pair replaces the stored mapping.
+    assert (res[1].state, res[1].strength, res[1].thread_client_id) == (
+        MatchState.MATCHED,
+        MatchStrength.IPV6,
+        "1000001",
+    )
+    assert outcome.contradicted_mappings == frozenset({"1"})
 
 
 def test_v3_manual_mapping_is_never_demoted() -> None:

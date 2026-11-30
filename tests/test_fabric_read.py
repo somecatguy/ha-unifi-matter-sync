@@ -28,7 +28,9 @@ from custom_components.unifi_matter_sync.const import (
 from custom_components.unifi_matter_sync.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.unifi_matter_sync.matching import STALE_UNIFI_FABRIC_MESSAGE
+from custom_components.unifi_matter_sync.matching import (
+    UNIFI_FABRIC_UNCONFIRMED_MESSAGE,
+)
 from custom_components.unifi_matter_sync.matter_source import (
     FABRIC_CACHE_TTL,
     FABRIC_READ_CONCURRENCY,
@@ -156,6 +158,18 @@ def _states(response: dict[str, Any]) -> dict[str, str]:
     return {d["name"]: d["state"] for d in response["devices"]}
 
 
+# The fixture leaves two IKEA G95 clients unmatched next to the IKEA devices
+# read here, so UniFi's fabric on a device is not proof that UniFi lost it
+# (issue 52): the device is never added and the message sends the user to
+# the UniFi UI first, never straight to removing the fabric.
+FABRIC_HELD = ("missing", UNIFI_FABRIC_UNCONFIRMED_MESSAGE)
+
+
+def _held(response: dict[str, Any], name: str) -> tuple[str, str]:
+    device = next(d for d in response["devices"] if d["name"] == name)
+    return device["state"], device["message"]
+
+
 async def test_report_uses_the_call_not_the_filtered_cache(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
@@ -167,12 +181,12 @@ async def test_report_uses_the_call_not_the_filtered_cache(
         _attr(fake_matter_client, raw.node_id, [fabric(HA_VENDOR)])
     fake_matter_client.fabric_tables = {GLOBE: UNIFI_TABLE, PLUGG: UNIFI_TABLE}
     response = await _call(hass)
-    assert _states(response)["Globe lamp"] == "stale_unifi_fabric"
+    assert _held(response, "Globe lamp") == FABRIC_HELD
     assert _states(response)["PLUGG smart plug"] == "matched"
     evidence = response["fabric_evidence"]
     assert evidence["readable"] == len(REPORT_NODES)
     assert evidence["unifi_fabric_present"] == 2
-    assert evidence["stale_unifi_fabric"] == 1
+    assert evidence["stale_unifi_fabric"] == 0
     assert set(fake_matter_client.fabric_calls) == REPORT_NODES
 
 
@@ -186,7 +200,7 @@ async def test_call_missing_falls_back_to_the_attribute(
     matter_entry.runtime_data.adapter.matter_client = plain
     _attr(plain, GLOBE, [fabric(HA_VENDOR), fabric(UNIFI_VENDOR, index=2)])
     response = await _call(hass)
-    assert _states(response)["Globe lamp"] == "stale_unifi_fabric"
+    assert _held(response, "Globe lamp") == FABRIC_HELD
     assert response["fabric_evidence"]["readable"] == 1
 
 
@@ -245,7 +259,7 @@ async def test_synchronous_call_shape_is_accepted(
 
     fake_matter_client.get_matter_fabrics = sync_call  # type: ignore[method-assign,assignment]
     response = await _call(hass)
-    assert _states(response)["Globe lamp"] == "stale_unifi_fabric"
+    assert _held(response, "Globe lamp") == FABRIC_HELD
 
 
 async def test_garbage_result_is_unknown(
@@ -296,7 +310,7 @@ async def test_failed_read_is_not_cached(
     await _call(hass)
     fake_matter_client.fabric_tables = {GLOBE: UNIFI_TABLE}
     response = await _call(hass)
-    assert _states(response)["Globe lamp"] == "stale_unifi_fabric"
+    assert _held(response, "Globe lamp") == FABRIC_HELD
     assert fake_matter_client.fabric_calls.count(GLOBE) == 2
 
 
@@ -347,7 +361,7 @@ async def test_targeted_sleepy_report_reads_on_demand(
 ) -> None:
     fake_matter_client.fabric_tables = {SLEEPY: UNIFI_TABLE}
     response = await _call(hass, device_id=ha_nodes[SLEEPY])
-    assert _states(response) == {"Remote": "stale_unifi_fabric"}
+    assert _held(response, "Remote") == FABRIC_HELD
     assert SLEEPY in fake_matter_client.fabric_calls
     assert UNAVAILABLE not in fake_matter_client.fabric_calls
 
@@ -390,7 +404,7 @@ async def test_stale_in_the_fresh_read_does_not_abort_the_run(
     fake_matter_client.get_matter_fabrics = changing  # type: ignore[method-assign]
     response = await _call(hass, dry_run=False, confirm=True, max_devices=10)
     outcomes = {r["name"]: r["outcome"] for r in response["results"]}
-    assert outcomes == {"Globe lamp": "stale_unifi_fabric", "Second plug": "added"}
+    assert outcomes == {"Globe lamp": "missing_unconfirmed", "Second plug": "added"}
     assert response["aborted"] is False
     assert [node_id for node_id, _ in fake_matter_client.open_calls] == [11]
 
@@ -406,7 +420,7 @@ async def test_targeted_sleepy_is_read_on_demand_and_never_added(
     response = await _call(
         hass, dry_run=False, confirm=True, device_id=ha_nodes[SLEEPY]
     )
-    assert [r["outcome"] for r in response["results"]] == ["stale_unifi_fabric"]
+    assert [r["outcome"] for r in response["results"]] == ["missing_unconfirmed"]
     assert SLEEPY in fake_matter_client.fabric_calls
     assert fake_matter_client.open_calls == []
     assert "add" not in fake_unifi.calls
@@ -443,7 +457,7 @@ async def test_fresh_read_right_before_the_window_stops_the_add(
     fake_matter_client.get_matter_fabrics = changing  # type: ignore[method-assign]
     response = await _call(hass, dry_run=False, confirm=True)
     assert [(r["name"], r["outcome"], r["message"]) for r in response["results"]] == [
-        ("Globe lamp", "stale_unifi_fabric", STALE_UNIFI_FABRIC_MESSAGE)
+        ("Globe lamp", "missing_unconfirmed", UNIFI_FABRIC_UNCONFIRMED_MESSAGE)
     ]
     assert fake_matter_client.fabric_calls.count(GLOBE) >= 2
     assert fake_matter_client.open_calls == []

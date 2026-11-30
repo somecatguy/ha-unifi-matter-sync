@@ -33,6 +33,7 @@ from custom_components.unifi_matter_sync.matching import (
     ORPHAN_SURPLUS_MESSAGE,
     PRESENT_OFFLINE_MESSAGE,
     STALE_UNIFI_FABRIC_MESSAGE,
+    UNIFI_FABRIC_UNCONFIRMED_MESSAGE,
 )
 from custom_components.unifi_matter_sync.models import (
     ApplyOutcome,
@@ -133,17 +134,25 @@ def test_present_offline_is_unaffected() -> None:
     assert res[1].message == PRESENT_OFFLINE_MESSAGE
 
 
-def test_orphan_surplus_unconfirmed_becomes_stale() -> None:
+def test_orphan_goes_to_the_device_that_holds_unifis_fabric() -> None:
+    # Issue 60: a device whose fabric table is readable without UniFi's
+    # fabric cannot be UniFi's orphan; the one that holds it is present
+    # offline, never stale (an orphan means UniFi still lists a node).
     orphans = [un(1000001, device_name=PLUG_MODEL)]
     _, res = run([stale(1), stale(2, unifi_fabric=False)], [], unifi_nodes=orphans)
-    assert res[1].state is STALE
-    assert res[1].unconfirmed is False
-    assert res[2].state is MatchState.MISSING
-    assert res[2].unconfirmed is True
+    assert res[1].state is MatchState.PRESENT_OFFLINE
+    # The one orphan is explained by node 1: node 2 is plainly missing.
+    assert (res[2].state, res[2].unconfirmed) == (MatchState.MISSING, False)
+    # A second orphan that nobody explains keeps node 2 unconfirmed.
+    orphans.append(un(1000002, device_name=PLUG_MODEL))
+    _, res = run([stale(1), stale(2, unifi_fabric=False)], [], unifi_nodes=orphans)
+    assert res[1].state is MatchState.PRESENT_OFFLINE
+    assert (res[2].state, res[2].unconfirmed) == (MatchState.MISSING, True)
     assert res[2].message == ORPHAN_SURPLUS_MESSAGE.format(count=1)
 
 
-def test_ipv6_unconfirmed_becomes_stale() -> None:
+def test_ipv6_unconfirmed_is_never_stale() -> None:
+    # Issue 52: an unconfirmed absence is no proof that UniFi lost it.
     a1, a2 = "fd00:0:0:1::1", "fd00:0:0:1::2"
     nodes = [
         node(1, "One", ipv6_addresses=(a1,)),
@@ -153,7 +162,8 @@ def test_ipv6_unconfirmed_becomes_stale() -> None:
     clients = [replace(client("c1", "Other name"), ipv6_addresses=(a1, a2))]
     _, res = run(nodes, clients)
     assert res[1].state is MatchState.MATCHED
-    assert res[2].state is STALE
+    assert (res[2].state, res[2].unconfirmed) == (MatchState.MISSING, True)
+    assert res[2].message == UNIFI_FABRIC_UNCONFIRMED_MESSAGE
     assert res[3].state is MatchState.MISSING
     assert res[3].message == MISSING_UNCONFIRMED_MESSAGE
 

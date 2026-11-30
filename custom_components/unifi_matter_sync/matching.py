@@ -2,24 +2,37 @@
 
 No Home Assistant imports. Order of evaluation, strongest first:
 1. manual mapping from options (HA node id to thread_client_id)
-2. stored mapping
+2. stored mapping, unless address evidence contradicts it: then it is
+   reported for removal and the node's own exclusive IPv6 pair is used, or the
+   node is AMBIGUOUS for this run
 3. stable IPv6 address overlap, exclusive over every node and every client,
    and only within a compatible vendor+model bucket
 4. normalized name plus vendor alias plus same model, one to one, never
    against address evidence
 5. availability, only as a tie-breaker inside a vendor+model bucket
-6. vendor+model bucket rule on whatever is left, then the orphan node rule:
+6. a node that still shares a stable IPv6 address with any UniFi client
+   (other bucket, or not exclusive) is AMBIGUOUS: an evidence conflict, never
+   MISSING and never added
+7. vendor+model bucket rule on whatever is left, then the orphan node rule:
    commissioned UniFi nodes without a live Thread client whose device name
-   equals the model make the bucket's nodes PRESENT_OFFLINE (enough of them)
-   or missing_unconfirmed (fewer), never plainly MISSING
-A UniFi client is consumed at most once. A stored mapping that address
-evidence contradicts is demoted to AMBIGUOUS; a manual mapping is kept and
-only noted. A MISSING node in a bucket where IPv6 pairing consumed clients is
-marked unconfirmed unless its own evidence rules UniFi out. IPv6 matches are
-derived again every run. Addresses are evidence only and never appear in a
-result. Last, a MISSING node (confirmed or not) whose own fabric table still
-holds UniFi's fabric becomes STALE_UNIFI_FABRIC: never added, the user
-removes the stale fabric by hand. An unreadable fabric table changes nothing.
+   equals the model, less the live clients of that model that no node record
+   references, make the bucket's nodes PRESENT_OFFLINE (enough of them) or
+   missing_unconfirmed (fewer), never plainly MISSING. A node whose own fabric
+   table is readable without UniFi's fabric is never PRESENT_OFFLINE, and a
+   node record whose client_id is a known non Thread client is no orphan.
+A UniFi client is consumed at most once. A manual mapping is never demoted,
+only noted. A MISSING node in a bucket where IPv6 pairing, a stored mapping
+or a name match consumed clients is marked unconfirmed unless its own
+evidence rules those clients out. IPv6 matches are derived again every run.
+Addresses are evidence only and never appear in a result.
+
+Last, a MISSING node whose own fabric table still holds UniFi's fabric is
+never added. It becomes STALE_UNIFI_FABRIC only when the absence from UniFi is
+reliable: the node list was read in this run, every node record that is not
+FAILED belongs to a matched client, the run has no unresolved conflict, the
+node is confirmed missing and no unmatched client could be it. Otherwise it is
+missing_unconfirmed with a message that never tells the user to remove a
+fabric before checking UniFi. An unreadable fabric table changes nothing.
 """
 
 from __future__ import annotations
@@ -39,10 +52,11 @@ from .models import (
     MatchResult,
     MatchState,
     MatchStrength,
+    NodeClientIds,
     SkipReason,
 )
 from .unifi.api import MatterNode, UnifiThreadClient
-from .unifi.endpoints import NODE_STATUS_COMMISSIONED
+from .unifi.endpoints import NODE_STATUS_COMMISSIONED, NODE_STATUS_FAILED
 
 VENDOR_ALIASES: Mapping[str, str] = {
     "ikea of sweden": "ikea",
@@ -60,8 +74,31 @@ ORPHAN_SURPLUS_MESSAGE = (
     "a live Thread client. Check which device is the missing one; not added "
     "automatically"
 )
-STORED_CONTRADICTED = "stored mapping contradicts address evidence"
+STORED_CONTRADICTED = (
+    "stored mapping contradicts address evidence; it was removed, run the report again"
+)
 MANUAL_CONTRADICTED = "manual mapping contradicts address evidence"
+# Same text as the evidence_conflict exception string in strings.json.
+EVIDENCE_CONFLICT_MESSAGE = (
+    "This device shares an IPv6 address with a UniFi client that cannot be "
+    "paired with it (other vendor or model text, or more than one match), so "
+    "UniFi probably has it. It is never added automatically. Check the UniFi "
+    "UI, then map it manually in the options."
+)
+# Same text as the missing_unconfirmed_name exception string in strings.json.
+NAME_UNCONFIRMED_MESSAGE = (
+    "Missing in UniFi is not confirmed: another device of this model was "
+    "matched by name or by a learned mapping, and names can be swapped. It is "
+    "never added automatically. Check the UniFi UI, then map it manually or "
+    "share it by hand."
+)
+# Same text as the unifi_fabric_unconfirmed exception string in strings.json.
+UNIFI_FABRIC_UNCONFIRMED_MESSAGE = (
+    "This device holds UniFi's fabric, and UniFi's lists do not prove that "
+    "UniFi lost it. It is never added automatically. Check the UniFi Matter "
+    "device list first; remove the Ubiquiti fabric only if UniFi does not "
+    "list this device."
+)
 # Same text as the missing_unconfirmed exception string in strings.json.
 MISSING_UNCONFIRMED_MESSAGE = (
     "Missing in UniFi is not confirmed: other devices of this model were "
@@ -71,9 +108,11 @@ MISSING_UNCONFIRMED_MESSAGE = (
 )
 # Same text as the stale_unifi_fabric exception string in strings.json.
 STALE_UNIFI_FABRIC_MESSAGE = (
-    "This device still holds UniFi's fabric although UniFi does not list it. "
-    "Remove the stale Ubiquiti fabric in Home Assistant (device menu, Manage "
-    "fabrics), then run the report again."
+    "This device still holds UniFi's fabric although UniFi lists neither a "
+    "Thread client nor a Matter node for it. First check the UniFi Matter "
+    "device list. Only if the device is not there, remove the stale Ubiquiti "
+    "fabric in Home Assistant (device menu, Manage fabrics), then run the "
+    "report again."
 )
 
 type BucketKey = tuple[str, str]
@@ -194,29 +233,85 @@ class _Evidence:
         """Return True when the node has own evidence that overlaps no client."""
         return node_id in self.node_addrs and not self.node_clients.get(node_id)
 
+    def separates(self, node_id: int, cid: str) -> bool:
+        """Return True when both have evidence and it does not overlap."""
+        return (
+            node_id in self.node_addrs
+            and cid in self.client_addrs
+            and cid not in self.node_clients.get(node_id, frozenset())
+        )
+
 
 def orphan_models(
-    unifi_nodes: Iterable[MatterNode], clients: Iterable[UnifiThreadClient]
+    unifi_nodes: Iterable[MatterNode],
+    clients: Iterable[UnifiThreadClient],
+    client_models: Mapping[str, str] | None = None,
+    non_thread_ids: frozenset[str] = frozenset(),
 ) -> dict[str, int]:
     """Count commissioned UniFi nodes without a live client, per model name.
 
-    A node is an orphan when it is COMMISSIONED and its client_id is missing
-    or not in the active Thread client list (compared as strings). Nodes
-    without a device name are ignored. FAILED and in progress nodes are not
-    presence.
+    A node is an orphan when it is COMMISSIONED and its client_id is not in
+    the active Thread client list (compared as strings). A client_id that is a
+    known non Thread client (Matter over Wi-Fi or Ethernet) is no orphan. A
+    node without a client_id may belong to any live client, so those are
+    counted only beyond the live clients of the same model that no node
+    record references (the model of a client is its own model text or the
+    model of the HA node it matched, from `client_models`). Nodes without a
+    device name are ignored. FAILED and in progress nodes are not presence.
     """
+    clients = list(clients)
     live = {str(c.thread_client_id) for c in clients}
-    counts: dict[str, int] = defaultdict(int)
-    for unifi_node in unifi_nodes:
-        if unifi_node.status != NODE_STATUS_COMMISSIONED:
+    commissioned = [
+        n
+        for n in unifi_nodes
+        if n.status == NODE_STATUS_COMMISSIONED and normalize(n.device_name)
+    ]
+    referenced = {str(n.client_id) for n in commissioned if n.client_id is not None}
+    models = client_models or {}
+    unreferenced: dict[str, int] = defaultdict(int)
+    for c in clients:
+        cid = str(c.thread_client_id)
+        if cid in referenced:
             continue
+        for model in {normalize(c.model), models.get(cid, "")} - {""}:
+            unreferenced[model] += 1
+    definite: dict[str, int] = defaultdict(int)
+    unknown: dict[str, int] = defaultdict(int)
+    for unifi_node in commissioned:
         model = normalize(unifi_node.device_name)
-        if not model:
+        if unifi_node.client_id is None:
+            unknown[model] += 1
             continue
-        if unifi_node.client_id is not None and str(unifi_node.client_id) in live:
+        cid = str(unifi_node.client_id)
+        if cid in live or cid in non_thread_ids:
             continue
-        counts[model] += 1
-    return dict(counts)
+        definite[model] += 1
+    counts = {
+        model: definite.get(model, 0)
+        + max(0, unknown.get(model, 0) - unreferenced.get(model, 0))
+        for model in definite.keys() | unknown.keys()
+    }
+    return {model: count for model, count in counts.items() if count}
+
+
+def _related(
+    vendor_a: str | None, model_a: str | None, vendor_b: str | None, model_b: str | None
+) -> bool:
+    """Return True when two vendor and model texts could name one device.
+
+    Deliberately loose (an empty model, or one text containing the other,
+    for the model or the vendor): used only to refuse destructive advice.
+    """
+    va, ma = bucket_key(vendor_a, model_a)
+    vb, mb = bucket_key(vendor_b, model_b)
+    if not ma or not mb or ma in mb or mb in ma:
+        return True
+    return bool(va and vb and (va in vb or vb in va))
+
+
+def _could_be(node: HaMatterNode, client: UnifiThreadClient) -> bool:
+    """Return True when a client's vendor or model text could be this node."""
+    return _related(node.vendor, node.model, client.vendor, client.model)
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +324,9 @@ class MatchConfig:
     targeted_node_id: int | None = None
     now: datetime | None = None
     targeted_node_ids: frozenset[int] = frozenset()
+    # HA node keys with a permanent add record: their stored mapping came
+    # from UniFi's own answer to an add, not from a name match.
+    added_keys: frozenset[str] = frozenset()
 
     def is_targeted(self, node_id: int) -> bool:
         """Return True when the caller explicitly targeted this node."""
@@ -257,25 +355,39 @@ def match_nodes(
     nodes: Iterable[HaMatterNode],
     clients: Iterable[UnifiThreadClient],
     config: MatchConfig,
-    unifi_nodes: Iterable[MatterNode] = (),
+    unifi_nodes: Iterable[MatterNode] | None = None,
+    non_thread_client_ids: Iterable[str] = (),
 ) -> MatchOutcome:
     """Classify every HA node.
 
-    `unifi_nodes` is the UniFi Matter node list, or empty when it could not
-    be read (then the orphan rule has no effect).
+    `unifi_nodes` is the UniFi Matter node list read in this run, or None when
+    it could not be read: then the orphan rule has no effect and no node is
+    ever STALE_UNIFI_FABRIC. `non_thread_client_ids` are the ids of active
+    clients that are not Thread clients (Matter over Wi-Fi or Ethernet).
     """
     all_nodes = sorted(nodes, key=lambda n: n.node_id)
     all_clients = sorted(clients, key=lambda c: c.thread_client_id)
-    orphans_left = orphan_models(unifi_nodes, all_clients)
-    orphan_total = sum(orphans_left.values())
+    node_list = list(unifi_nodes) if unifi_nodes is not None else None
+    non_thread = frozenset(str(cid) for cid in non_thread_client_ids)
     by_id = {c.thread_client_id: c for c in all_clients}
     consumed: set[str] = set()
     ipv6_paired: set[str] = set()
+    # Clients consumed by a match that may be the wrong device: a name match
+    # or a stored mapping that no add record backs.
+    weakly_consumed: set[str] = set()
+    contradicted: set[str] = set()
     results: dict[int, MatchResult] = {}
     evidence = _Evidence.build(all_nodes, all_clients)
 
     def done(result: MatchResult) -> None:
         results[result.node.node_id] = result
+        if result.state is MatchState.MATCHED and result.thread_client_id:
+            consumed.add(result.thread_client_id)
+            if result.strength is MatchStrength.NAME or (
+                result.strength is MatchStrength.STORED
+                and result.node.key not in config.added_keys
+            ):
+                weakly_consumed.add(result.thread_client_id)
 
     eligible: list[HaMatterNode] = []
     for node in all_nodes:
@@ -309,7 +421,6 @@ def match_nodes(
             )
         else:
             # An explicit user decision: never demoted, only noted.
-            consumed.add(cid)
             done(
                 MatchResult(
                     node,
@@ -323,13 +434,19 @@ def match_nodes(
             )
 
     # 2. Stored mappings (silently ignored when stale or already consumed).
-    # One that address evidence contradicts is demoted, never trusted.
+    # One that address evidence contradicts is never trusted and is reported
+    # for removal. The node's own exclusive IPv6 pair (step 3) replaces it;
+    # without one the node is AMBIGUOUS for this run.
     for node in eligible:
         if node.node_id in results:
             continue
         cid = config.stored_mappings.get(node.key)
         if cid and cid in by_id and cid not in consumed:
             if evidence.contradicts(node.node_id, cid):
+                contradicted.add(node.key)
+                own = evidence.pair_of_node.get(node.node_id)
+                if own is not None and own not in consumed:
+                    continue
                 done(
                     MatchResult(
                         node,
@@ -339,7 +456,6 @@ def match_nodes(
                     )
                 )
                 continue
-            consumed.add(cid)
             done(
                 MatchResult(
                     node,
@@ -356,7 +472,6 @@ def match_nodes(
         cid = evidence.pair_of_node.get(node.node_id)
         if cid is None or cid in consumed:
             continue
-        consumed.add(cid)
         ipv6_paired.add(cid)
         done(
             MatchResult(
@@ -392,7 +507,6 @@ def match_nodes(
             continue
         if evidence.blocks_name_pair(node.node_id, client.thread_client_id):
             continue
-        consumed.add(client.thread_client_id)
         done(
             MatchResult(
                 node,
@@ -419,7 +533,20 @@ def match_nodes(
         else:
             remaining.append(node)
 
-    # 5. Availability tie-breaker and 6. bucket rule.
+    # Orphans, now that it is known which client matched which model.
+    client_models = {
+        r.thread_client_id: normalize(r.node.model)
+        for r in results.values()
+        if r.state is MatchState.MATCHED and r.thread_client_id
+    }
+    orphans_left = (
+        orphan_models(node_list, all_clients, client_models, non_thread)
+        if node_list is not None
+        else {}
+    )
+    orphan_total = sum(orphans_left.values())
+
+    # 5. Availability tie-breaker, 6. evidence conflicts and 7. bucket rule.
     ha_buckets: dict[BucketKey, list[HaMatterNode]] = defaultdict(list)
     for node in remaining:
         ha_buckets[bucket_key(node.vendor, node.model)].append(node)
@@ -437,15 +564,26 @@ def match_nodes(
         for node in [n for n in group if not n.available]:
             done(MatchResult(node, MatchState.SKIPPED, reason=SkipReason.UNAVAILABLE))
         group = [n for n in group if n.available]
+        # 6. Address evidence says UniFi lists this device, but it could not
+        # be paired (other bucket, or not exclusive): never MISSING.
+        for node in [n for n in group if evidence.node_clients.get(n.node_id)]:
+            done(
+                MatchResult(
+                    node, MatchState.AMBIGUOUS, message=EVIDENCE_CONFLICT_MESSAGE
+                )
+            )
+        group = [n for n in group if not evidence.node_clients.get(n.node_id)]
         if not group:
             continue
         # Orphan rule: UniFi nodes of this model without a live client. The
-        # model is compared, never the user given name.
+        # model is compared, never the user given name. A node whose fabric
+        # table is readable without UniFi's fabric cannot be one of them.
         orphan_count = orphans_left.get(bkey[1], 0)
+        pool = [n for n in group if n.unifi_fabric is not False]
         if orphan_count:
-            orphans_left[bkey[1]] = max(0, orphan_count - len(group))
-        if orphan_count >= len(group):
-            for node in group:
+            orphans_left[bkey[1]] = max(0, orphan_count - len(pool))
+        if pool and orphan_count >= len(pool):
+            for node in pool:
                 done(
                     MatchResult(
                         node,
@@ -453,19 +591,29 @@ def match_nodes(
                         message=PRESENT_OFFLINE_MESSAGE,
                     )
                 )
-            continue
+            # Only orphans the fabric holders do not explain stay in play.
+            orphan_count -= len(pool)
+            group = [n for n in group if n.unifi_fabric is False]
+            if not group:
+                continue
         unifi_count = unifi_buckets.get(bkey, 0)
         ha_count = len(group)
         if unifi_count == 0:
             cids = bucket_clients.get(bkey, [])
             ipv6_used = any(cid in ipv6_paired for cid in cids)
             all_by_evidence = all(cid in ipv6_paired for cid in cids)
+            # Clients paired by a stored mapping or a name may be the wrong
+            # device; only own non overlapping evidence rules them out.
+            weak = [cid for cid in cids if cid in weakly_consumed]
             for node in group:
-                confirmed = not ipv6_used or (
+                confirmed_ipv6 = not ipv6_used or (
                     all_by_evidence and evidence.rules_out_unifi(node.node_id)
                 )
+                confirmed_weak = all(
+                    evidence.separates(node.node_id, cid) for cid in weak
+                )
                 if orphan_count:
-                    # Fewer orphans than nodes: some device here is known to
+                    # Orphans of this model: some device here may be known to
                     # UniFi, but which one cannot be told.
                     done(
                         MatchResult(
@@ -475,9 +623,7 @@ def match_nodes(
                             unconfirmed=True,
                         )
                     )
-                elif confirmed:
-                    done(MatchResult(node, MatchState.MISSING))
-                else:
+                elif not confirmed_ipv6:
                     done(
                         MatchResult(
                             node,
@@ -486,6 +632,17 @@ def match_nodes(
                             unconfirmed=True,
                         )
                     )
+                elif not confirmed_weak:
+                    done(
+                        MatchResult(
+                            node,
+                            MatchState.MISSING,
+                            message=NAME_UNCONFIRMED_MESSAGE,
+                            unconfirmed=True,
+                        )
+                    )
+                else:
+                    done(MatchResult(node, MatchState.MISSING))
         elif unifi_count >= ha_count:
             for node in group:
                 done(
@@ -518,7 +675,15 @@ def match_nodes(
         if c.thread_client_id not in consumed
         and bucket_key(c.vendor, c.model) not in ha_bucket_keys
     )
-    ordered = tuple(_stale_fabric_rule(results[n.node_id]) for n in all_nodes)
+    absence = _AbsenceEvidence.build(
+        node_list,
+        results.values(),
+        consumed,
+        non_thread,
+        [c for c in all_clients if c.thread_client_id not in consumed],
+        evidence,
+    )
+    ordered = tuple(_stale_fabric_rule(results[n.node_id], absence) for n in all_nodes)
     counts = Ipv6Evidence(
         nodes=len(evidence.node_addrs),
         nodes_total=len(all_nodes),
@@ -536,17 +701,112 @@ def match_nodes(
             unifi_present=sum(1 for n in all_nodes if n.unifi_fabric is True),
             stale=sum(1 for r in ordered if r.state is MatchState.STALE_UNIFI_FABRIC),
         ),
+        contradicted_mappings=frozenset(contradicted),
+        node_client_ids=_node_client_id_counts(node_list, all_clients, non_thread),
     )
 
 
-def _stale_fabric_rule(result: MatchResult) -> MatchResult:
-    """Turn a MISSING result into STALE_UNIFI_FABRIC when UniFi's fabric is there.
+def _node_client_id_counts(
+    node_list: list[MatterNode] | None,
+    clients: list[UnifiThreadClient],
+    non_thread: frozenset[str],
+) -> NodeClientIds | None:
+    """Count node records whose client_id is found in the active client list."""
+    if node_list is None:
+        return None
+    active = {str(c.thread_client_id) for c in clients} | non_thread
+    with_id = [n for n in node_list if n.client_id is not None]
+    return NodeClientIds(
+        found=sum(1 for n in with_id if str(n.client_id) in active),
+        with_client_id=len(with_id),
+        total=len(node_list),
+    )
 
-    Covers missing_unconfirmed too. An unreadable fabric table (None) keeps
-    the result exactly as it is; every other state is never touched.
+
+@dataclass(frozen=True, slots=True)
+class _AbsenceEvidence:
+    """Whether the run as a whole can prove that UniFi lost a device."""
+
+    node_list_read: bool
+    # Nodes with an unresolved conflict: AMBIGUOUS, or a manual mapping that
+    # address evidence contradicts.
+    conflicts: tuple[HaMatterNode, ...]
+    unaccounted_thread: bool
+    unaccounted_other: bool
+    unmatched: tuple[UnifiThreadClient, ...]
+    evidence: _Evidence
+
+    @classmethod
+    def build(
+        cls,
+        node_list: list[MatterNode] | None,
+        results: Iterable[MatchResult],
+        consumed: set[str],
+        non_thread: frozenset[str],
+        unmatched: list[UnifiThreadClient],
+        evidence: _Evidence,
+    ) -> _AbsenceEvidence:
+        conflicts = tuple(
+            r.node
+            for r in results
+            if r.state is MatchState.AMBIGUOUS or r.message == MANUAL_CONTRADICTED
+        )
+        thread = other = False
+        matched = {str(cid) for cid in consumed}
+        for unifi_node in node_list or ():
+            if unifi_node.status == NODE_STATUS_FAILED:
+                continue
+            cid = unifi_node.client_id
+            if cid is not None and str(cid) in matched:
+                continue
+            if cid is not None and str(cid) in non_thread:
+                other = True
+            else:
+                thread = True
+        return cls(
+            node_list is not None,
+            conflicts,
+            thread,
+            other,
+            tuple(unmatched),
+            evidence,
+        )
+
+    def reliable(self, result: MatchResult) -> bool:
+        """Return True when UniFi provably does not have this node."""
+        node = result.node
+        return (
+            self.node_list_read
+            and not any(
+                _related(node.vendor, node.model, other.vendor, other.model)
+                for other in self.conflicts
+            )
+            and not result.unconfirmed
+            and not self.unaccounted_thread
+            and not (self.unaccounted_other and not node.thread_confirmed)
+            and not self.evidence.node_clients.get(node.node_id)
+            and not any(_could_be(node, c) for c in self.unmatched)
+        )
+
+
+def _stale_fabric_rule(result: MatchResult, absence: _AbsenceEvidence) -> MatchResult:
+    """Handle a MISSING result whose device still holds UniFi's fabric.
+
+    STALE_UNIFI_FABRIC only when the absence from UniFi is reliable, else
+    missing_unconfirmed with a message that sends the user to UniFi first.
+    Both are never added. An unreadable fabric table (None) keeps the result
+    exactly as it is; every other state is never touched.
     """
     if result.state is not MatchState.MISSING or result.node.unifi_fabric is not True:
         return result
+    if not absence.reliable(result):
+        return MatchResult(
+            result.node,
+            MatchState.MISSING,
+            strength=result.strength,
+            message=UNIFI_FABRIC_UNCONFIRMED_MESSAGE,
+            unconfirmed=True,
+        )
     return MatchResult(
         result.node,
         MatchState.STALE_UNIFI_FABRIC,

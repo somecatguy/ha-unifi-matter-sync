@@ -67,9 +67,11 @@ class MatchState(StrEnum):
     # client: the device is probably known to UniFi. Never added.
     PRESENT_OFFLINE = "present_offline"
     MISSING = "missing"
-    # Would be MISSING, but the device's own fabric table still holds UniFi's
-    # fabric. Never added and no window is opened; the user removes the stale
-    # fabric by hand. The integration never removes a fabric itself.
+    # Would be MISSING, the device's own fabric table still holds UniFi's
+    # fabric, and the run proves UniFi lost the device (node list read, every
+    # node record accounted for, no conflict). Never added and no window is
+    # opened; the user checks UniFi, then removes the stale fabric by hand.
+    # The integration never removes a fabric itself.
     STALE_UNIFI_FABRIC = "stale_unifi_fabric"
     AMBIGUOUS = "ambiguous"
     SKIPPED = "skipped"
@@ -106,8 +108,9 @@ class MatchResult:
     reason: SkipReason | None = None
     thread_client_id: str | None = None
     message: str = ""
-    # MISSING, but IPv6 pairing in this bucket means the absence is not
-    # confirmed by this node's own evidence: reported, never added.
+    # MISSING, but the absence is not confirmed (IPv6, stored or name pairing
+    # in this bucket, orphans of this model, or UniFi's fabric on the device
+    # without proof that UniFi lost it): reported, never added.
     unconfirmed: bool = False
 
 
@@ -167,6 +170,35 @@ class FabricEvidence:
 
 
 @dataclass(frozen=True, slots=True)
+class NodeClientIds:
+    """How many UniFi node records name a client from the active list.
+
+    Counts only. A low share means the node list client_id is unset or not in
+    the active client id namespace, which weakens the orphan rule.
+    """
+
+    found: int = 0
+    with_client_id: int = 0
+    total: int = 0
+
+    def summary(self) -> str:
+        """Return the one line text used in diagnostics."""
+        return (
+            f"node client ids found in active client list: {self.found} of "
+            f"{self.with_client_id} ({self.total} node records)"
+        )
+
+    def as_dict(self) -> dict[str, int | str]:
+        """Return the counts for diagnostics."""
+        return {
+            "found": self.found,
+            "with_client_id": self.with_client_id,
+            "total": self.total,
+            "summary": self.summary(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class MatchOutcome:
     """Full matching output."""
 
@@ -176,6 +208,11 @@ class MatchOutcome:
     # Commissioned UniFi nodes without a live Thread client (count only).
     orphan_nodes: int = 0
     fabric_evidence: FabricEvidence = field(default_factory=FabricEvidence)
+    # HA node keys whose stored mapping address evidence contradicts; the
+    # caller removes them from storage.
+    contradicted_mappings: frozenset[str] = frozenset()
+    # None when the UniFi Matter node list was not read.
+    node_client_ids: NodeClientIds | None = None
 
     def by_state(self, state: MatchState) -> list[MatchResult]:
         """Return results with the given state."""
@@ -199,6 +236,7 @@ class SyncReport:
     # False when the UniFi Matter node list could not be read for this plan.
     node_list_available: bool = True
     fabric_evidence: FabricEvidence | None = None
+    node_client_ids: NodeClientIds | None = None
 
     def count(self, state: MatchState) -> int:
         """Return how many results have the given state."""

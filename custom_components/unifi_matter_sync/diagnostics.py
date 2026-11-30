@@ -93,6 +93,10 @@ async def async_get_config_entry_diagnostics(
             ),
             "orphan_nodes": report.orphan_nodes,
             "node_list_available": report.node_list_available,
+            # Counts only: how many node records name a known active client.
+            "node_client_ids": report.node_client_ids.as_dict()
+            if report.node_client_ids is not None
+            else None,
             "ipv6_evidence": report.ipv6_evidence.as_dict()
             if report.ipv6_evidence is not None
             else None,
