@@ -1,0 +1,51 @@
+# Troubleshooting
+
+Common failures, how to fix them, and how to roll back or remove the integration. [Back to the README](../README.md)
+
+## COMMISSIONING_REJECTED on a real add
+
+UniFi accepted the add request but the device refused to join. A likely cause
+is a stale fabric: the device still holds a UniFi fabric (vendor name
+Ubiquiti) from an earlier pairing, even though UniFi no longer lists the node.
+Fix it in Home Assistant: open the device page, open the Matter actions menu,
+choose **Manage fabrics** and remove only the stale **Ubiquiti** entry. Never
+remove Home Assistant's own fabric or those of other ecosystems. Then run the
+report again. See also [Stale UniFi fabric](stale-fabric.md).
+
+## Opening the commissioning window fails (`window_failed`)
+
+A device can misbehave here; restarting it (power cycling) helped once. The
+failure message names the failing step, so you can tell a window failure apart
+from a UniFi failure. Trying the "Share device" button in Home Assistant on the
+same device shows whether the Matter server can open a window at all. See
+[States and outcomes](states-and-outcomes.md).
+
+## The device must be online
+
+A device that Home Assistant shows as unavailable is skipped and is never
+added.
+
+## The first request after a restart can fail once
+
+After a Home Assistant restart the first request to UniFi can fail once. Run
+the report again. Logins are throttled to at most one per 60 seconds, see
+[Safety model](safety-model.md).
+
+## Other checks
+
+- Invalid authentication or access denied: the account lacks a permission, see
+  [UniFi account and permissions](unifi-account-permissions.md).
+- A device shows as `present_offline` or `missing_unconfirmed`: see
+  [How devices are matched](matching.md).
+- Write mode switched itself off: a `write_unsupported` repair issue names the
+  reason; see [Safety model](safety-model.md).
+
+## Rollback
+
+- To undo anything you did in UniFi with a share code or with write mode,
+  remove the device in the UniFi Network UI. The integration never removes
+  anything itself.
+- To stop all writes, set write mode to `report_only` in the options.
+- To remove this integration: delete it under **Settings > Devices &
+  services**, then uninstall it in HACS. It stores only its config entry and a
+  small mapping file (`.storage/unifi_matter_sync.<entry_id>`).

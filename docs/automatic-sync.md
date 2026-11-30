@@ -1,0 +1,60 @@
+# Automatic sync
+
+The optional scheduled report, and in write mode a scheduled add of at most one device per run. [Back to the README](../README.md)
+
+Off by default. Switch it on under **Settings > Devices & services > UniFi
+Matter Sync > Configure > Settings > Automatic sync** and pick an interval:
+15 minutes, 1 hour (the default), 6 hours or 24 hours. The interval is only
+used while the toggle is on.
+
+## What it does
+
+- The first run starts 5 minutes after the toggle is switched on, after
+  Home Assistant starts, or after the interval changes, so Matter and UniFi
+  are ready. Then it runs every interval. Manual runs never wait.
+- With write mode `report_only`, each run is the normal read-only report
+  (notification and sensors are updated). So you can stay on report only
+  and still get scheduled reports.
+- With write mode `api` (which needs the **Site Admin** role for adds, see
+  [UniFi account and permissions](unifi-account-permissions.md)), each run
+  is the normal guarded write run with **at most one device per run**. It
+  uses exactly the same checks as a manual write run, see
+  [Write mode](write-mode.md).
+- A run is skipped quietly while a manual report, write run or share code is
+  active. Runs never overlap, and a failing run never stops the schedule.
+- The sensor "Last automatic sync" shows when the last automatic run happened
+  and its result keyword and counts as attributes.
+
+## Never added automatically
+
+Devices that are ambiguous, skipped, sleepy (battery and ICD devices are never
+added automatically), unavailable, `present_offline`, missing with the note
+`missing_unconfirmed`, blocked by a pending attempt or an add record, and
+anything while write mode is latched off or the UniFi version is not cleared
+for writes.
+
+## Pausing
+
+After any failed automatic add (`failed`, `window_failed`, `outcome_unknown`,
+`timeout`, `error` or `write_unsupported`), automatic adds pause themselves.
+The pause is stored and survives restarts. A repair issue "Automatic adds
+paused" names the outcome and the sanitized code, and a notification shows the
+device name and outcome. Automatic reports keep running, and the failed device
+additionally stays blocked by the usual pending rules, so there is no retry
+storm. `in_progress_elsewhere` is not a failure: the next run simply tries
+again.
+
+## Resuming
+
+While adds are paused, the Automatic sync toggle in the settings shows off.
+Switch it on again and save to resume (saving it off turns automatic sync off
+and clears the pause). Choosing write mode `api` again after a latch works the
+same way.
+
+## Recommendation
+
+First watch at least one manual write run on your own console before you let it
+run unattended. An automatic sync in write mode `api` adds devices to UniFi
+without anyone watching; the notification and the repair issue are how you
+find out what happened. For events when devices become missing, see
+[Events and notifications](events-and-notifications.md).
