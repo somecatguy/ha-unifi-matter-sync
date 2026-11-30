@@ -10,18 +10,19 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
-import unicodedata
+
+# The label helpers moved to display.py; they are re-exported here on purpose
+# so existing imports from topology keep working.
+from .display import (  # noqa: F401
+    EMPTY_LABEL,
+    MAX_LABEL_CHARS,
+    sanitise_label,
+)
 
 # Home Assistant warns above 16 kB of state attributes; stay well below.
 MAX_OUTPUT_CHARS = 6000
-MAX_LABEL_CHARS = 32
-EMPTY_LABEL = "unnamed"
 DEFAULT_ROOT_NAME = "Thread network"
 OFFLINE = "offline"
-
-# Characters that can break out of a Mermaid label, a Markdown line or a
-# Home Assistant template. Each is replaced by a space.
-_UNSAFE = frozenset("<>\"'`|[]{}()\\*_#&;~$%!^=+/@:")
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,22 +156,6 @@ def build_forest(
             )
         )
     return tuple(roots)
-
-
-def sanitise_label(name: str, limit: int = MAX_LABEL_CHARS) -> str:
-    """Return a display-safe label: no markup, quotes, pipes or control chars."""
-    out: list[str] = []
-    for ch in str(name):
-        if ch in _UNSAFE or unicodedata.category(ch)[0] in ("C", "Z"):
-            out.append(" ")
-        else:
-            out.append(ch)
-    text = " ".join("".join(out).split())
-    if not text:
-        return EMPTY_LABEL
-    if len(text) > limit:
-        text = text[: max(limit - 3, 1)].rstrip() + "..."
-    return text
 
 
 def _label(entry: TreeEntry) -> str:

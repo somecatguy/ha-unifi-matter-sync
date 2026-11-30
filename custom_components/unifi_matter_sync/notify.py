@@ -6,14 +6,21 @@ from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 
 from .const import NOTIFICATION_ID
+from .display import display_name, plain_text
 from .models import MatchResult, MatchState, MatchStrength, SyncReport
 
 TITLE = "UniFi Matter Sync report"
 
 
 def _cell(value: str) -> str:
-    text = " ".join(value.split())
+    """Return free text for a table cell or list item, safe as Markdown."""
+    text = plain_text(value, limit=300)
     return text.replace("|", "/") or "-"
+
+
+def _name_cell(value: str) -> str:
+    """Return a device name (untrusted) for a table cell or list item."""
+    return display_name(value)
 
 
 def _reason(result: MatchResult) -> str:
@@ -35,7 +42,7 @@ def render_report(report: SyncReport) -> str:
     """Render a report as Markdown."""
     lines: list[str] = []
     if report.blocked_reason:
-        lines.append(f"Report not run: {report.blocked_reason}")
+        lines.append(f"Report not run: {_cell(report.blocked_reason)}")
         return "\n".join(lines)
     lines.append(
         f"Missing in UniFi: {report.count(MatchState.MISSING)}, "
@@ -70,19 +77,20 @@ def render_report(report: SyncReport) -> str:
     for result in report.results:
         node = result.node
         lines.append(
-            f"| {_cell(node.name)} | {_cell(f'{node.vendor} / {node.model}')} "
+            f"| {_name_cell(node.name)} "
+            f"| {_name_cell(node.vendor)} / {_name_cell(node.model)} "
             f"| {result.state.value} | {_cell(_reason(result))} |"
         )
     if report.only_in_unifi:
         lines.append("")
         lines.append("Only in UniFi (no action):")
         lines.extend(
-            f"- {_cell(c.name)} ({_cell(f'{c.vendor} / {c.model}')})"
+            f"- {_name_cell(c.name)} ({_name_cell(c.vendor)} / {_name_cell(c.model)})"
             for c in report.only_in_unifi
         )
     for warning in report.warnings:
         lines.append("")
-        lines.append(f"Note: {warning}")
+        lines.append(f"Note: {_cell(warning)}")
     return "\n".join(lines)
 
 

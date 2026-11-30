@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .button import service_device_info
 from .coordinator import UnifiMatterSyncConfigEntry, UnifiMatterSyncCoordinator
+from .display import display_name
 from .events import missing_entries
 from .health_sensor import async_setup_health_sensors
 
@@ -65,7 +66,9 @@ class MissingInUnifiSensor(CoordinatorEntity[UnifiMatterSyncCoordinator], Sensor
         if report is None or report.blocked_reason:
             return None
         return {
-            "missing_devices": [m["name"] for m in missing_entries(report)],
+            "missing_devices": [
+                display_name(m["name"]) for m in missing_entries(report)
+            ],
             "last_report": report.created_at.isoformat(),
         }
 

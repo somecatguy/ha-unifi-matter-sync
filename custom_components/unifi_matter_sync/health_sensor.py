@@ -18,6 +18,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import UnifiMatterSyncConfigEntry
+from .display import display_name
 from .health import HealthData, ThreadHealthCoordinator
 from .health_entity import (
     ThreadDeviceEntity,
@@ -127,7 +128,7 @@ class ThreadChannelSensor(ThreadNetworkEntity, SensorEntity):
         data = self.coordinator.data
         primary = data.primary_network if data else None
         return {
-            "network_name": primary.name if primary else None,
+            "network_name": display_name(primary.name) if primary else None,
             "network_count": len(self.networks),
             **self._topology_attributes(data),
         }
@@ -173,7 +174,11 @@ class ThreadBorderRoutersOnlineSensor(ThreadNetworkEntity, SensorEntity):
         return {
             "border_routers_total": len(routers),
             "border_routers": [
-                {"name": r.name, "model": r.model_name, "online": r.online}
+                {
+                    "name": display_name(r.name),
+                    "model": display_name(r.model_name) if r.model_name else None,
+                    "online": r.online,
+                }
                 for r in routers
             ],
         }
