@@ -180,11 +180,30 @@ def test_manifest_and_hacs() -> None:
     assert manifest["requirements"] == []
     assert manifest["version"] == "0.7.1"
     hacs = json.loads((ROOT / "hacs.json").read_text())
-    assert hacs == {
-        "name": "UniFi Matter Sync",
-        "homeassistant": "2026.10.0",
-        "render_readme": True,
+    assert hacs == {"name": "UniFi Matter Sync", "homeassistant": "2026.10.0"}
+
+
+# The hacs.json keys documented on https://hacs.xyz/docs/publish/start (read
+# 2026-11-30). render_readme is not listed any more; HACS renders the README.
+HACS_KEYS = frozenset(
+    {
+        "name",
+        "content_in_root",
+        "zip_release",
+        "filename",
+        "hide_default_branch",
+        "country",
+        "homeassistant",
+        "hacs",
+        "persistent_directory",
     }
+)
+
+
+def test_hacs_json_uses_documented_keys_only() -> None:
+    hacs = json.loads((ROOT / "hacs.json").read_text())
+    assert "name" in hacs
+    assert set(hacs) <= HACS_KEYS
 
 
 def test_services_yaml_matches_strings() -> None:
