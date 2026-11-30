@@ -35,7 +35,7 @@ import asyncio
 import base64
 import binascii
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import inspect
 import logging
@@ -224,8 +224,8 @@ def _raise_unavailable(hass: HomeAssistant) -> NoReturn:
     )
 
 
-def get_matter_client(hass: HomeAssistant) -> Any:
-    """Return the Matter client used by HA's Matter integration."""
+def peek_matter_client(hass: HomeAssistant) -> Any:
+    """Return the Matter client, or None. Never raises, never touches issues."""
     client: Any = None
     try:
         entries = hass.config_entries.async_loaded_entries(MATTER_DOMAIN)
@@ -233,9 +233,81 @@ def get_matter_client(hass: HomeAssistant) -> Any:
     except AttributeError, IndexError, KeyError:
         client = None
     if client is None or not callable(getattr(client, "get_nodes", None)):
+        return None
+    return client
+
+
+def get_matter_client(hass: HomeAssistant) -> Any:
+    """Return the Matter client used by HA's Matter integration."""
+    client = peek_matter_client(hass)
+    if client is None:
         _raise_unavailable(hass)
     ir.async_delete_issue(hass, DOMAIN, ISSUE_MATTER_UNAVAILABLE)
     return client
+
+
+@dataclass(frozen=True, slots=True)
+class MatterPreflight:
+    """What the setup doctor may know about Matter. Counts and booleans only.
+
+    `fabric` is Home Assistant's compressed fabric id, only to compare it with
+    the store; it is kept out of repr and never shown.
+    """
+
+    loaded: bool
+    client: bool
+    readable: bool
+    thread_nodes: int = 0
+    ipv6_nodes: int = 0
+    unavailable: int = 0
+    fabric: str | None = field(default=None, repr=False)
+
+
+def preflight(hass: HomeAssistant) -> MatterPreflight:
+    """Inspect the Matter side read only, from the client's cached nodes.
+
+    Unlike get_matter_client it never creates or deletes a repair issue and
+    never raises. It sends nothing to any device: get_nodes() and the node
+    attributes are the Matter server's cache.
+    """
+    loaded = bool(hass.config_entries.async_loaded_entries(MATTER_DOMAIN))
+    client = peek_matter_client(hass)
+    if client is None:
+        return MatterPreflight(loaded=loaded, client=False, readable=False)
+    try:
+        raw_nodes = list(client.get_nodes())
+    except Exception:  # noqa: BLE001 - unverified client API, unknown
+        return MatterPreflight(loaded=loaded, client=True, readable=False)
+    thread = ipv6_count = unavailable = 0
+    node_ids: list[int] = []
+    for raw in raw_nodes:
+        node_id = getattr(raw, "node_id", None)
+        if not isinstance(node_id, int) or isinstance(node_id, bool):
+            continue
+        node_ids.append(node_id)
+        attributes = _node_attributes(raw)
+        if (
+            node_id >= TEST_NODE_ID_MIN
+            or bool(getattr(raw, "is_bridge_device", False))
+            or not _is_thread(attributes)
+        ):
+            continue
+        thread += 1
+        if not bool(getattr(raw, "available", False)):
+            unavailable += 1
+        if parse_network_interfaces(
+            attributes.get(_NETWORK_INTERFACES), _thread_confirmed(attributes)
+        ):
+            ipv6_count += 1
+    return MatterPreflight(
+        loaded=loaded,
+        client=True,
+        readable=True,
+        thread_nodes=thread,
+        ipv6_nodes=ipv6_count,
+        unavailable=unavailable,
+        fabric=_fabric_of(hass, client, node_ids),
+    )
 
 
 def _node_attributes(node: Any) -> Mapping[str, Any]:
