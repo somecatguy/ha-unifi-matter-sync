@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 import json
@@ -454,8 +454,31 @@ class FabricMatterClient(FakeMatterClient):
 # ---------------------------------------------------------------- aiohttp fakes
 
 
+class FakeContent:
+    """Streams a body in chunks like aiohttp's StreamReader.iter_chunked."""
+
+    def __init__(self, body: Any, raw: bytes | None) -> None:
+        self._body = body
+        self._raw = raw
+
+    async def iter_chunked(self, size: int) -> AsyncIterator[bytes]:
+        if isinstance(self._body, Exception):
+            raise self._body
+        data = (
+            self._raw
+            if self._raw is not None
+            else (b"" if self._body is None else json.dumps(self._body).encode())
+        )
+        for i in range(0, len(data), size):
+            yield data[i : i + size]
+
+
 class FakeResponse:
-    """Minimal aiohttp response stand-in."""
+    """Minimal aiohttp response stand-in.
+
+    `raw` supplies exact body bytes (hostile or malformed bodies); otherwise the
+    body object is serialised as JSON.
+    """
 
     def __init__(
         self,
@@ -463,9 +486,11 @@ class FakeResponse:
         body: Any = None,
         headers: dict[str, str] | None = None,
         cookies: dict[str, str] | None = None,
+        raw: bytes | None = None,
     ) -> None:
         self.status = status
         self._body = body
+        self._raw = raw
         self.headers = CIMultiDict(headers or {})
         self.cookies: SimpleCookie = SimpleCookie()
         for key, value in (cookies or {}).items():
@@ -475,6 +500,10 @@ class FakeResponse:
         if isinstance(self._body, Exception):
             raise self._body
         return self._body
+
+    @property
+    def content(self) -> FakeContent:
+        return FakeContent(self._body, self._raw)
 
     async def __aenter__(self) -> FakeResponse:
         return self

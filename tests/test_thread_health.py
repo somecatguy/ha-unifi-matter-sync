@@ -51,11 +51,14 @@ from custom_components.unifi_matter_sync.unifi.api import (
     UnifiAuthError,
     UnifiCertificateChanged,
     UnifiConnectionError,
+    UnifiError,
     UnifiRateLimited,
 )
 
 from .fakes import (
     FakeMatterClient,
+    FakeResponse,
+    FakeSession,
     FakeUnifiClient,
     fixture_thread_clients,
     fixture_thread_networks,
@@ -1034,3 +1037,34 @@ def test_build_topology_status() -> None:
     assert [n.status for n in nodes] == ["online", "offline", None]
     tree = render_markdown_tree(build_forest(nodes, brs))
     assert tree.count("offline)") == 1
+
+
+@pytest.mark.parametrize("kind", ["deep", "oversize", "channel_records"])
+async def test_hostile_console_body_backs_off_the_health_poll(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
+    freezer: FrozenDateTimeFactory,
+    kind: str,
+) -> None:
+    """The error the real client raises for a hostile body is a UnifiError."""
+    from custom_components.unifi_matter_sync.unifi.client import MAX_LIST_RECORDS
+
+    from .test_hostile_responses import BIG, DEEP, login_ok, make
+
+    bodies = {
+        "deep": FakeResponse(200, raw=DEEP),
+        "oversize": FakeResponse(200, raw=BIG),
+        "channel_records": FakeResponse(200, [{}] * (MAX_LIST_RECORDS + 1)),
+    }
+    real = make(FakeSession([login_ok(), bodies[kind]]))
+    with pytest.raises(UnifiError) as caught:
+        await real.async_list_thread_clients()
+    await _setup(hass, config_entry, fake_unifi)
+    health = _health(config_entry)
+    fake_unifi.list_exc = caught.value
+    await _advance(hass, freezer, FIRST)
+    assert _polls(fake_unifi) == 1
+    assert health.failures == 1
+    assert health.update_interval == timedelta(seconds=60)
