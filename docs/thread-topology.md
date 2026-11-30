@@ -20,17 +20,37 @@ polling to be on (the default). It is read only: no extra request is made.
 - A device that hangs off another Thread device is drawn under that device,
   linked by UniFi's own client id, so several devices with the same name stay
   separate. A device that hangs off a border router is drawn under the router
-  whose name matches the parent name, when exactly one router has that name.
-  UniFi gives no router id, so a device with an unknown parent, or with a
-  parent name shared by two routers, is shown under the first border router
-  (sorted by name). A reference loop in the data is broken safely instead of
-  drawn.
+  whose name matches the parent name, when exactly one router in the device's
+  own Thread network has that name.
+- Every Thread network gets its own trees. A parent is linked only when it is
+  certain. A device whose parent cannot be resolved (no parent given, a
+  parent reference that is not a known client id, a parent name shared by
+  two routers, or a parent in another Thread network) is drawn under a
+  `Parent unknown` root of its own network, never under a border router
+  that it may not belong to. A device whose network is not known is only
+  linked when UniFi lists a single network or the router name is unique.
+  A reference loop in the data is broken safely: the device becomes unknown.
 - No MAC addresses, IPv6 addresses or UniFi ids are ever shown. Edges are built
   from ids internally, so several devices with the same name stay separate.
 - Names are cleaned for display: markup characters, quotes, backticks, pipes
   and line breaks are replaced by spaces and long names are shortened.
 - The output is capped (about 6000 characters per attribute). A very large
   network ends with a visible `... and N more` line.
+
+## Assumptions not verified live
+
+- The parent reference key. The parser reads `uplink_id`, `parent_id` or
+  `uplink_mac` and the parent name from `uplink_name` or `parent_name`. These
+  are guesses from the shapes seen so far, not a documented schema.
+- Thread clients have no MAC in the data seen so far, so a Thread **router**
+  parent can only be linked if UniFi sends the router's client id. If it sends
+  an extended address or RLOC16, the device is shown under `Parent unknown`,
+  and its Thread parent sensor still shows the parent name UniFi gave.
+- The client field that holds the Thread network name (`network_name` or
+  `thread_network_name`). Without it, membership is inferred only when UniFi
+  lists exactly one network.
+- Behaviour with several Thread networks has only been tested with synthetic
+  data.
 
 ## Attributes
 
