@@ -44,13 +44,16 @@ async def test_unusable_uptime_is_unknown(value: Any) -> None:
 def test_allowlist_is_unchanged() -> None:
     # #62 needs no new request: the allowlist stays the four GETs plus the
     # login and the single add POST.
-    assert endpoints.ALLOWED_REQUESTS == frozenset(
-        {
-            ("GET", endpoints.SYSINFO),
-            ("GET", endpoints.ACTIVE_CLIENTS),
-            ("GET", endpoints.MATTER_NODES),
-            ("GET", endpoints.THREAD_NETWORKS),
-            ("POST", endpoints.LOGIN),
-            ("POST", endpoints.MATTER_NODES),
-        }
+    assert (
+        frozenset(
+            {
+                ("GET", endpoints.SYSINFO),
+                ("GET", endpoints.ACTIVE_CLIENTS),
+                ("GET", endpoints.MATTER_NODES),
+                ("GET", endpoints.THREAD_NETWORKS),
+                ("POST", endpoints.LOGIN),
+                ("POST", endpoints.MATTER_NODES),
+            }
+        )
+        == endpoints.ALLOWED_REQUESTS
     )

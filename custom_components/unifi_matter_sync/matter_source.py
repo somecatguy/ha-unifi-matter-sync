@@ -23,6 +23,10 @@ Accessed internals (unverified on the target HA version, see README):
   subscription, so it normally shows Home Assistant's own fabric only: it
   counts as evidence only when it shows UniFi's fabric, otherwise unknown.
 - Device registry identifiers ("matter", "deviceid_<fabric>-<node>-MatterNodeDevice")
+- MatterClient.server_info.compressed_fabric_id (the value Home Assistant puts
+  in those identifiers), read tolerantly. When it is missing, the fabric is
+  taken from the identifiers of the current nodes only when they all agree.
+  The fabric id scopes stored state; it is never logged or shown.
 """
 
 from __future__ import annotations
@@ -607,8 +611,21 @@ def model_is_sleepy(vendor: str, model: str, sleepy_models: Iterable[str]) -> bo
     return False
 
 
-def _node_devices(hass: HomeAssistant) -> dict[int, dr.DeviceEntry]:
-    result: dict[int, dr.DeviceEntry] = {}
+def _server_fabric(client: Any) -> str | None:
+    """Return the compressed fabric id from server_info, as HA formats it."""
+    try:
+        info = getattr(client, "server_info", None)
+        value = getattr(info, "compressed_fabric_id", None)
+    except Exception:  # noqa: BLE001 - unverified client API, unknown
+        return None
+    if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 2**64:
+        return f"{value:016X}"
+    return None
+
+
+def _registry_identities(hass: HomeAssistant) -> list[tuple[str, int, dr.DeviceEntry]]:
+    """Return (fabric, node id, device) for every Matter node identifier."""
+    found: list[tuple[str, int, dr.DeviceEntry]] = []
     devices: Any = dr.async_get(hass).devices
     # HA 2026.10 exposes a Collection of entries; older versions a mapping.
     entries = devices.values() if isinstance(devices, Mapping) else devices
@@ -617,18 +634,84 @@ def _node_devices(hass: HomeAssistant) -> dict[int, dr.DeviceEntry]:
             if domain != MATTER_DOMAIN:
                 continue
             if match := _NODE_IDENTIFIER.match(identifier):
-                result[int(match.group("node"), 16)] = device
+                found.append(
+                    (
+                        match.group("fabric").upper(),
+                        int(match.group("node"), 16),
+                        device,
+                    )
+                )
+    return found
+
+
+def _fabric_of(hass: HomeAssistant, client: Any, node_ids: Iterable[int]) -> str | None:
+    if (fabric := _server_fabric(client)) is not None:
+        return fabric
+    wanted = set(node_ids)
+    fabrics = {f for f, node, _ in _registry_identities(hass) if node in wanted}
+    # Only an unanimous answer counts: two fabrics for the current nodes
+    # means the registry still holds another fabric's devices.
+    return fabrics.pop() if len(fabrics) == 1 else None
+
+
+def current_fabric(hass: HomeAssistant) -> str | None:
+    """Return Home Assistant's Matter fabric (compressed id, hex), or None.
+
+    None when it cannot be told: no server_info value and the device
+    registry does not agree on one fabric for the current nodes. Raises
+    HomeAssistantError (like async_get_nodes) when Matter is unavailable.
+    """
+    client = get_matter_client(hass)
+    try:
+        node_ids = [
+            node_id
+            for raw in client.get_nodes()
+            if isinstance(node_id := getattr(raw, "node_id", None), int)
+        ]
+    except Exception:  # noqa: BLE001 - unverified client API, unknown
+        return None
+    return _fabric_of(hass, client, node_ids)
+
+
+def _node_devices(hass: HomeAssistant, fabric: str | None) -> dict[int, dr.DeviceEntry]:
+    """Return the registry device per node id of the given fabric.
+
+    With a known fabric only identifiers of that fabric count. With an
+    unknown fabric a node id claimed by two different devices maps to none
+    of them, so names and created_at never mix between fabrics.
+    """
+    result: dict[int, dr.DeviceEntry] = {}
+    conflicts: set[int] = set()
+    for device_fabric, node_id, device in _registry_identities(hass):
+        if fabric is not None and device_fabric != fabric:
+            continue
+        known = result.get(node_id)
+        if known is not None and known.id != device.id:
+            conflicts.add(node_id)
+        result[node_id] = device
+    for node_id in conflicts:
+        del result[node_id]
     return result
 
 
 def node_id_for_device(hass: HomeAssistant, device_id: str) -> int:
-    """Return the Matter node id for an HA device id."""
+    """Return the Matter node id for an HA device id.
+
+    When Home Assistant's fabric is known, a device of another fabric (left
+    over after a Matter server reset) is refused like a non Matter device.
+    """
     device = dr.async_get(hass).async_get(device_id)
     if device is not None:
+        try:
+            fabric = current_fabric(hass)
+        except HomeAssistantError:
+            fabric = None
         for domain, identifier in device.identifiers:
             if domain == MATTER_DOMAIN and (
                 match := _NODE_IDENTIFIER.match(identifier)
             ):
+                if fabric is not None and match.group("fabric").upper() != fabric:
+                    continue
                 return int(match.group("node"), 16)
     raise ServiceValidationError(
         translation_domain=DOMAIN, translation_key="device_not_matter"
@@ -657,7 +740,18 @@ async def async_get_nodes(
         _raise_unavailable(hass)
     use_attribute = _fabrics_call(client) is None
     sleepy_list = list(sleepy_models)
-    devices = _node_devices(hass)
+    devices = _node_devices(
+        hass,
+        _fabric_of(
+            hass,
+            client,
+            [
+                n
+                for raw in raw_nodes
+                if isinstance(n := getattr(raw, "node_id", None), int)
+            ],
+        ),
+    )
     nodes: list[HaMatterNode] = []
     for raw in raw_nodes:
         node_id = getattr(raw, "node_id", None)
