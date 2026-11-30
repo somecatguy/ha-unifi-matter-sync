@@ -1,0 +1,119 @@
+blueprint:
+  name: UniFi Matter Sync, notify when a Thread device stays disconnected
+  description: >-
+    Sends a notification when the Thread connectivity binary sensor of a
+    Matter device has been off for the time you choose. Unavailable can count
+    as disconnected too, because UniFi may drop an offline device from its
+    active client list instead of listing it as offline. An optional guard
+    sensor (for example the Devices sensor of the Thread network device)
+    stops the alert while UniFi itself is unreachable, so a console restart
+    does not raise a false alarm.
+  domain: automation
+  source_url: https://raw.githubusercontent.com/somecatguy/ha-unifi-matter-sync/main/blueprints/automation/unifi_matter_sync/thread_disconnected.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    connectivity_sensors:
+      name: Thread connectivity sensors
+      description: The Thread connectivity sensors of the devices to watch.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: unifi_matter_sync
+              domain: binary_sensor
+              device_class: connectivity
+    disconnected_for:
+      name: Disconnected for
+      description: How long a device must stay disconnected before you are told.
+      default:
+        hours: 0
+        minutes: 15
+        seconds: 0
+      selector:
+        duration:
+    include_unavailable:
+      name: Count unavailable as disconnected
+      default: true
+      selector:
+        boolean:
+    guard_sensors:
+      name: Guard sensor (optional)
+      description: >-
+        If you pick a sensor here, no alert is sent while it is unavailable.
+        The Devices sensor of the Thread network device is a good choice.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: unifi_matter_sync
+              domain: sensor
+    notify_service:
+      name: Notify service
+      description: >-
+        The notify action to call, for example notify.notify. Only actions
+        that start with notify. are used. Leave empty to skip it.
+      default: notify.notify
+      selector:
+        text:
+    persistent_notification:
+      name: Also create a persistent notification
+      default: false
+      selector:
+        boolean:
+
+mode: queued
+max: 10
+
+variables:
+  include_unavailable: !input include_unavailable
+  guard_sensors: !input guard_sensors
+  notify_service: !input notify_service
+  persistent_notification: !input persistent_notification
+
+triggers:
+  - trigger: state
+    entity_id: !input connectivity_sensors
+    to: "off"
+    for: !input disconnected_for
+    id: disconnected
+  - trigger: state
+    entity_id: !input connectivity_sensors
+    to: unavailable
+    for: !input disconnected_for
+    id: unavailable
+
+conditions:
+  - condition: template
+    value_template: "{{ include_unavailable or trigger.id == 'disconnected' }}"
+  - condition: template
+    value_template: >-
+      {{ guard_sensors | length == 0
+         or guard_sensors | select('is_state', 'unavailable') | list | length == 0 }}
+
+actions:
+  - variables:
+      device_name: >-
+        {{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }}
+      message: >-
+        {{ device_name }} has been {{ trigger.to_state.state }} for
+        {{ trigger.for }}.
+  - if:
+      - condition: template
+        value_template: >-
+          {{ (notify_service | string | trim).startswith('notify.')
+             and (notify_service | string | trim) | length is gt 7 }}
+    then:
+      - action: "{{ notify_service | trim }}"
+        data:
+          title: Thread device disconnected
+          message: "{{ message }}"
+  - if:
+      - condition: template
+        value_template: "{{ persistent_notification }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: Thread device disconnected
+          message: "{{ message }}"
