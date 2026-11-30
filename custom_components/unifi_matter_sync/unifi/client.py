@@ -61,6 +61,8 @@ from .api import (
     UnifiSessionExpired,
     UnifiThreadClient,
     UnifiWriteUnsupported,
+    manual_code_tag,
+    masked_code_tag,
     sanitize_error_code,
     sanitize_status,
 )
@@ -336,7 +338,8 @@ def normalize_manual_code(value: object) -> str:
 def parse_matter_node(record: object) -> MatterNode:
     """Map one matter/nodes record into a MatterNode.
 
-    Only the listed fields are read. setup_code (masked by UniFi) is dropped.
+    Only the listed fields are read. setup_code (masked by UniFi) is reduced
+    to a keyed tag of its last four digits; the value itself is not kept.
     A record without an integer node_id is an unexpected shape, and a status
     outside endpoints.KNOWN_NODE_STATUSES is unknown: both latch write mode.
     """
@@ -359,6 +362,7 @@ def parse_matter_node(record: object) -> MatterNode:
         created_at=_as_opt_int(record.get("created_at")),
         finished_at=_as_opt_int(record.get("finished_at")),
         device_name=_as_opt_str(record.get("device_name")),
+        setup_code_tag=masked_code_tag(record.get("setup_code")),
     )
 
 
@@ -925,7 +929,9 @@ class UnifiClient:
                 raise UnifiCommissioningFailed(f"HTTP_{status}")
             # 5xx: the console may have queued it anyway, so reconcile.
         try:
-            return await self._async_wait(attempt, known, deadline, latch_reason)
+            return await self._async_wait(
+                attempt, known, deadline, latch_reason, manual_code_tag(code)
+            )
         except UnifiCommissioningFailed, UnifiAddOutcomeUnknown:
             raise
         except UnifiError as err:
@@ -961,8 +967,15 @@ class UnifiClient:
         known: frozenset[int],
         deadline: float,
         latch_reason: str | None,
+        code_tag: str | None = None,
     ) -> AddResult:
-        """Poll the node list until COMMISSIONED, FAILED or the deadline."""
+        """Poll the node list until COMMISSIONED, FAILED or the deadline.
+
+        Without a node id from the add response, a new node is adopted only
+        when its masked setup code ends in the digits of the code just sent
+        (compared through code_tag). A new node without that suffix is
+        someone else's add and is never adopted; two with it are ambiguous.
+        """
         while True:
             await self._sleep(POLL_INTERVAL)
             try:
@@ -973,13 +986,19 @@ class UnifiClient:
                 _LOGGER.debug("UniFi node poll failed: %s", type(err).__name__)
                 nodes = []
             if attempt.node_id is None:
-                new = [n for n in nodes if n.node_id not in known]
-                if len(new) > 1:
+                ours = [
+                    n
+                    for n in nodes
+                    if n.node_id not in known
+                    and code_tag is not None
+                    and n.setup_code_tag == code_tag
+                ]
+                if len(ours) > 1:
                     raise UnifiAddOutcomeUnknown(
                         "reconcile_ambiguous", latch_reason=latch_reason
                     )
-                if new:
-                    attempt.node_id = new[0].node_id
+                if ours:
+                    attempt.node_id = ours[0].node_id
             node = next((n for n in nodes if n.node_id == attempt.node_id), None)
             if node is not None:
                 attempt.last_status = node.status

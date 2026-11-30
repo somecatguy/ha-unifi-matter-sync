@@ -98,6 +98,7 @@ from .unifi.api import (
     UnifiSessionExpired,
     UnifiThreadClient,
     UnifiWriteUnsupported,
+    manual_code_tag,
 )
 from .unifi.endpoints import (
     NODE_STATUS_COMMISSIONED,
@@ -259,6 +260,11 @@ class SyncManager:
         # Blocked reason of the last published report notification. In memory
         # only: the missing set it is compared with is in the store.
         self._published_blocked: str | None = None
+        # Per node key, the keyed tag of the last four digits of the code sent
+        # in this process (see unifi.api.manual_code_tag). Memory only: never
+        # stored, logged or shown; lost on restart, which keeps an unmatched
+        # attempt blocked.
+        self._code_tags: dict[str, str] = {}
 
     def clear_fabric_cache(self) -> None:
         """Forget every cached fabric table result."""
@@ -798,8 +804,11 @@ class SyncManager:
     async def _async_reconcile(self, version: str | None) -> bool:
         """Resolve attempts whose outcome was unknown, using the node list.
 
-        Without a node id, the one node created at or after the attempt that
-        no other record claims is adopted; zero or several keep it blocked.
+        Without a node id, a node is adopted only when it was created during
+        the attempt, no other record claims it and its masked setup code ends
+        in the digits of the code this process sent (compared by tag). Any
+        other candidate is someone else's add: never adopted. No candidate
+        with the suffix, several, or no tag (after a restart) keep it blocked.
         """
         unresolved = {k: p for k, p in self._store.pending.items() if p.unresolved}
         if not unresolved:
@@ -824,9 +833,13 @@ class SyncManager:
             node_id = attempt.unifi_node_id
             if node_id is None:
                 found = _time_candidates(attempt, nodes, claimed)
-                if found is None or len(found) != 1:
+                if found is None:
                     continue
-                node_id = found[0].node_id
+                tag = self._code_tags.get(key)
+                ours = [n for n in found if tag is not None and n.setup_code_tag == tag]
+                if len(ours) != 1:
+                    continue
+                node_id = ours[0].node_id
                 claimed.add(node_id)
                 await self._store.async_set_pending(
                     key, replace(attempt, unifi_node_id=node_id)
@@ -879,6 +892,14 @@ class SyncManager:
         await self._async_learn(outcome)
         result = next(r for r in outcome.results if r.node.node_id == node.node_id)
         return result, unifi_nodes
+
+    def _remember_code(self, key: str, code: MatterShareCode) -> None:
+        """Keep only the tag of the code's last four digits, in memory."""
+        tag = manual_code_tag(code.manual_code)
+        if tag is None:
+            self._code_tags.pop(key, None)
+        else:
+            self._code_tags[key] = tag
 
     async def _async_mark_write_history(self) -> None:
         await self._store.async_mark_write_history()
@@ -984,6 +1005,7 @@ class SyncManager:
             code = await matter_source.async_open_commissioning_window(
                 self._hass, node.node_id
             )
+            self._remember_code(node.key, code)
             result = await self._client.async_add_matter_device(
                 code, node.name, attempt
             )

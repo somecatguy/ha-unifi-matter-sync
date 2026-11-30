@@ -25,6 +25,7 @@ from custom_components.unifi_matter_sync.unifi.api import (
     UnifiCommissioningFailed,
     UnifiControllerInfo,
     UnifiThreadClient,
+    manual_code_tag,
 )
 from custom_components.unifi_matter_sync.unifi.client import (
     parse_matter_node,
@@ -44,6 +45,11 @@ FAKE_MANUAL_CODE = "73915826041"
 FAKE_QR_CODE = "FAKEQR-SYNTHETIC-PAYLOAD-0001"
 FAKE_PIN = 4242
 FAKE_FABRIC = "00000000000000AA"
+# How UniFi shows the code above in matter/nodes (masked, last four digits),
+# and the in memory tag the integration compares it by.
+OUR_MASKED_CODE = "*******" + FAKE_MANUAL_CODE[-4:]
+OUR_CODE_TAG = manual_code_tag(FAKE_MANUAL_CODE)
+FOREIGN_MASKED_CODE = "*******0000"
 
 
 _SCRUB = (

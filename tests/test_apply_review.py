@@ -53,6 +53,7 @@ from custom_components.unifi_matter_sync.unifi.client import (
 from .conftest import add_ha_nodes
 from .fakes import (
     FAKE_MANUAL_CODE,
+    OUR_CODE_TAG,
     FakeAdd,
     FakeMatterClient,
     FakeUnifiClient,
@@ -240,7 +241,16 @@ async def _timeout_without_id(api_entry: MockConfigEntry, fake: FakeUnifiClient)
 
 
 def _node(node_id: int, status: str, created_ms: int) -> MatterNode:
-    return MatterNode(node_id, str(node_id), status, None, created_ms, None)
+    # Our add: UniFi shows the suffix of the code that was sent (issue 57).
+    return MatterNode(
+        node_id,
+        str(node_id),
+        status,
+        None,
+        created_ms,
+        None,
+        setup_code_tag=OUR_CODE_TAG,
+    )
 
 
 async def test_f2_reconcile_by_created_at_adopts_single_new_node(

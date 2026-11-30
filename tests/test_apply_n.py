@@ -34,6 +34,7 @@ from .conftest import add_ha_nodes
 from .fakes import (
     FAKE_FINGERPRINT,
     FAKE_PASSWORD,
+    OUR_CODE_TAG,
     FakeMatterClient,
     FakeResponse,
     FakeSession,
@@ -271,7 +272,16 @@ async def _timeout_without_id(entry: MockConfigEntry, fake: FakeUnifiClient) -> 
 
 
 def _node(node_id: int, created: int | None) -> MatterNode:
-    return MatterNode(node_id, str(node_id), "COMMISSIONED", None, created, None)
+    # Our add: UniFi shows the suffix of the code that was sent (issue 57).
+    return MatterNode(
+        node_id,
+        str(node_id),
+        "COMMISSIONED",
+        None,
+        created,
+        None,
+        setup_code_tag=OUR_CODE_TAG,
+    )
 
 
 @pytest.mark.parametrize(

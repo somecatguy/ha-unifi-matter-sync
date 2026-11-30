@@ -44,6 +44,7 @@ from .fakes import (
     FAKE_MANUAL_CODE,
     FAKE_PASSWORD,
     FAKE_QR_CODE,
+    OUR_MASKED_CODE,
     FakeResponse,
     FakeSession,
     Hang,
@@ -100,6 +101,8 @@ def login_ok() -> FakeResponse:
 def node(status: str = "QUEUED", **changes: Any) -> dict[str, Any]:
     record = load_fixture("unifi_matter_node_queued.json")
     record["status"] = status
+    # Our add: UniFi masks the code that was sent (issue 57).
+    record["setup_code"] = OUR_MASKED_CODE
     record.update(changes)
     return record
 

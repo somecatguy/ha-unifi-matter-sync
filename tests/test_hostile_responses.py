@@ -214,6 +214,8 @@ def history(*extra: dict[str, Any]) -> FakeResponse:
 def queued(status: str) -> dict[str, Any]:
     record = load_fixture("unifi_matter_node_queued.json")
     record["status"] = status
+    # Our add: UniFi masks the code that was sent (issue 57).
+    record["setup_code"] = "*******" + FAKE_MANUAL_CODE[-4:]
     return record
 
 
