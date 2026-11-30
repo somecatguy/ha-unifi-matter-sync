@@ -239,8 +239,9 @@ async def test_fresh_match_uses_the_strict_node_list(
     fake_matter_client: FabricMatterClient,
     fake_unifi: FakeUnifiClient,
 ) -> None:
-    # Scenario C: the plan's node list read fails, the fresh read succeeds and
-    # shows an orphan of the globe's model: present_offline, no window.
+    # Scenario C: the plan's node list read fails, the fresh strict read
+    # succeeds and shows an orphan of the globe's model. The orphan rule runs
+    # on the fresh list: the absence is not confirmed, so no window.
     fake_unifi.matter_nodes = [_orphan()]
     reads = 0
     original = fake_unifi.async_list_matter_nodes
@@ -254,7 +255,8 @@ async def test_fresh_match_uses_the_strict_node_list(
 
     fake_unifi.async_list_matter_nodes = flaky  # type: ignore[method-assign]
     response = await _write(hass, device_id=ha_nodes[GLOBE])
-    assert _outcomes(response) == [("Globe lamp", "already_present")]
+    assert _outcomes(response) == [("Globe lamp", "missing_unconfirmed")]
+    assert reads >= 2  # the fresh re-match read the list itself
     assert fake_matter_client.open_calls == []
     assert "add" not in fake_unifi.calls
 

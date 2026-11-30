@@ -44,7 +44,13 @@ from custom_components.unifi_matter_sync.sync import SyncManager
 from custom_components.unifi_matter_sync.unifi.api import UnifiWriteUnsupported
 from custom_components.unifi_matter_sync.unifi.client import UnifiClient
 
-from .fakes import FakeMatterClient, FakeUnifiClient, load_fixture
+from .fakes import (
+    FabricMatterClient,
+    FakeMatterClient,
+    FakeUnifiClient,
+    fabric_data,
+    load_fixture,
+)
 from .test_matching import client, node, run
 from .test_present_offline import un
 
@@ -54,6 +60,17 @@ MATCHED = MatchState.MATCHED
 STALE = MatchState.STALE_UNIFI_FABRIC
 EVE_MODEL = "Energy Synthetic"
 PLUG = "PLUG MODEL X"
+
+
+@pytest.fixture
+def fake_matter_client() -> FabricMatterClient:
+    """Override: fabric tables read as unknown unless a test sets one.
+
+    These scenarios are about UniFi's node list, written for an unknown
+    fabric table. A known clean table changes the orphan rule (a device
+    without UniFi's fabric cannot be one of UniFi's orphans).
+    """
+    return FabricMatterClient(yields=0, default_table=None)
 
 
 def a(n: int) -> str:
@@ -535,11 +552,11 @@ async def test_p4_write_run_with_unreadable_node_list_is_never_stale(
     fake_matter_client: FakeMatterClient,
     ha_nodes: dict[int, str],
 ) -> None:
-    raw = next(n for n in fake_matter_client.nodes if n.node_id == 6)
-    raw.node_data.attributes["0/62/1"] = [
-        {1: b"\x00" * 65, 2: 0xFFF1, 3: 1, 4: 1, 5: "", 254: 1},
-        {1: b"\x00" * 65, 2: 5587, 3: 2, 4: 2, 5: "", 254: 2},
-    ]
+    # The device's unfiltered table holds UniFi's fabric.
+    assert isinstance(fake_matter_client, FabricMatterClient)
+    fake_matter_client.fabric_tables = {
+        6: [fabric_data(0xFFF1), fabric_data(5587, index=2)]
+    }
     fake_unifi.nodes_exc = UnifiWriteUnsupported("http_403")
     report = await _manager(api_entry).async_plan()
     by_id = {r.node.node_id: r for r in report.results}
@@ -664,6 +681,9 @@ async def test_p12_genuinely_new_plug_is_added_not_stuck(
     _set_addr(fake_matter_client, 4, "fd00:db8::3:1")
     _set_addr(fake_matter_client, 11, "fd00:db8:b:b:1:2:3:4")
     fake_unifi.matter_nodes = [un(9001, device_name=plugg["model"], client_id="")]
+    # An add needs a known clean table (issue 54/46).
+    assert isinstance(fake_matter_client, FabricMatterClient)
+    fake_matter_client.fabric_tables = {11: [fabric_data()]}
     freezer.tick(timedelta(hours=1))
     report = await _manager(api_entry).async_plan()
     by_id = {r.node.node_id: r for r in report.results}

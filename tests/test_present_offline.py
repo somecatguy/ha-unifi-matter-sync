@@ -56,10 +56,12 @@ from .conftest import add_ha_nodes
 from .fakes import (
     FAKE_FINGERPRINT,
     FAKE_PASSWORD,
+    FabricMatterClient,
     FakeMatterClient,
     FakeResponse,
     FakeSession,
     FakeUnifiClient,
+    fabric_data,
     load_fixture,
 )
 from .test_matching import client, node, run
@@ -67,6 +69,17 @@ from .test_matching import client, node, run
 PLUG = "PLUG MODEL X"
 GLOBE = "LAMPA Globe 1521lm"  # the model of fixture node 6, "Globe lamp"
 NODES_PATH = "/proxy/network/v2/api/site/default/matter/nodes"
+
+
+@pytest.fixture
+def fake_matter_client() -> FabricMatterClient:
+    """Override: fabric tables read as unknown unless a test sets one.
+
+    These scenarios are about UniFi's node list, written for an unknown
+    fabric table. A known clean table changes the orphan rule (a device
+    without UniFi's fabric cannot be one of UniFi's orphans).
+    """
+    return FabricMatterClient(yields=0, default_table=None)
 
 
 def un(
@@ -347,9 +360,11 @@ async def test_b_failed_node_only_is_added(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
-    fake_matter_client: FakeMatterClient,
+    fake_matter_client: FabricMatterClient,
 ) -> None:
     fake_unifi.matter_nodes = [un(1000300, device_name=GLOBE, status="FAILED")]
+    # An add needs a known clean table (issue 54/46).
+    fake_matter_client.fabric_tables = {6: [fabric_data()]}
     response = await _call(hass, dry_run=False, confirm=True)
     assert [(r["name"], r["outcome"]) for r in response["results"]] == [
         ("Globe lamp", "added")

@@ -436,6 +436,8 @@ class FabricMatterClient(FakeMatterClient):
     """
 
     fabric_tables: dict[int, Any] = field(default_factory=dict)
+    # What an unlisted node returns; None reads as an unknown table.
+    default_table: Any = field(default_factory=lambda: [fabric_data()])
     fabric_calls: list[int] = field(default_factory=list)
     fabric_wait: asyncio.Event | None = None
     in_flight: int = 0
@@ -452,7 +454,7 @@ class FabricMatterClient(FakeMatterClient):
                 await asyncio.sleep(0)
             if self.fabric_wait is not None:
                 await self.fabric_wait.wait()
-            table = self.fabric_tables.get(node_id, [fabric_data()])
+            table = self.fabric_tables.get(node_id, self.default_table)
             if isinstance(table, BaseException):
                 raise table
             return table
