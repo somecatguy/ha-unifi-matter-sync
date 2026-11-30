@@ -83,6 +83,26 @@ What is unverified or not supported yet. [Back to the README](../README.md)
 - UniFi has no known rename endpoint, so UniFi picks the name of an added
   device. Rename it in the UniFi UI if you like; matching keeps working
   through the stored mapping.
+- **Console uptime** for the automatic add debounce is the `uptime` field of
+  `stat/sysinfo`. That it exists on Network 11.0.104 and restarts with the
+  Network application (and not only with the console) is not verified live.
+  Without it automatic adds never happen; manual write runs are not
+  affected. The debounce count lives in memory and starts again after a
+  restart or reload.
+- **Matter fabric identification** reads
+  `MatterClient.server_info.compressed_fabric_id` (present in
+  python-matter-server's client, not verified on a live install) and falls
+  back to the device registry identifiers. If the registry still holds
+  another fabric's devices with the same node ids and the server value is
+  missing, the fabric is unknown and write runs are blocked.
+- **Not fabric scoped:** the manual mappings and ignored devices in the
+  options, the per device health entities and the missing device repair
+  issues are still keyed by the Matter node id. After a Matter server reset,
+  review the manual mappings and ignored devices in the options. Records kept
+  for an earlier fabric cannot be cleared from the options; they are never
+  applied and only keep their UniFi nodes from being taken for a lost add.
+  An older version of the integration installed over this one reads only the
+  current fabric's records.
 - **Controller id** comes from `anonymous_controller_id` in sysinfo. If it is
   missing, a hash of host and port is used instead.
 - **Identical devices** (same vendor, model and name) are told apart only by

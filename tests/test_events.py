@@ -821,6 +821,7 @@ async def test_automatic_report_run_emits_the_change_event(
     assert events[0].data["new_missing"] == [GLOBE]
 
 
+@pytest.mark.usefixtures("single_auto_observation")
 async def test_automatic_add_run_emits_the_add_event(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,

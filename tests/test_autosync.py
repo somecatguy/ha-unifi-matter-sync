@@ -61,6 +61,11 @@ from .fakes import (
     code_leaks,
 )
 
+# These tests cover what an automatic run does once an add is allowed; the
+# #62 debounce (two runs, ten minutes) is tested on its own in
+# test_autosync_debounce.py, so here one run settles an absence.
+pytestmark = pytest.mark.usefixtures("single_auto_observation")
+
 FIVE = timedelta(minutes=5)
 HOUR = timedelta(hours=1)
 UNIFI_FACTORY = "custom_components.unifi_matter_sync.async_create_unifi_client"

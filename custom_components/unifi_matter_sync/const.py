@@ -50,6 +50,15 @@ AUTO_SYNC_INTERVAL_DEFAULT: Final = "60"
 # First automatic run after setup or after enabling, so Matter and UniFi
 # are ready. Never applied to manual runs.
 AUTO_SYNC_FIRST_DELAY: Final = timedelta(minutes=5)
+# Debounce of automatic adds (#62). A device is added automatically only
+# after it was confirmed missing in this many consecutive automatic runs,
+# the first and the last at least AUTO_ADD_MIN_SPAN apart, with the same
+# UniFi node count and no console restart in between. No automatic add
+# while the console's Network application uptime (from sysinfo) is below
+# CONSOLE_MIN_UPTIME or unknown. Manual runs are not debounced.
+AUTO_ADD_MIN_RUNS: Final = 2
+AUTO_ADD_MIN_SPAN: Final = timedelta(minutes=10)
+CONSOLE_MIN_UPTIME: Final = timedelta(minutes=15)
 
 # Thread health polling (read only): the client list plus the Thread networks,
 # one request pair per poll. On by default, every 5 minutes.
@@ -125,6 +134,9 @@ ISSUE_MISSING_PREFIX: Final = "missing_device_"
 ISSUE_MISSING_SUMMARY: Final = "missing_summary"
 MAX_MISSING_ISSUES: Final = 20
 LATCH_STORE_RESET: Final = "store_reset"
+# Home Assistant's Matter fabric changed (Matter server reset or reinstall):
+# the stored records belong to the old fabric and are no longer applied.
+LATCH_FABRIC_CHANGED: Final = "matter_fabric_changed"
 
 # Storage
 STORAGE_VERSION: Final = 1

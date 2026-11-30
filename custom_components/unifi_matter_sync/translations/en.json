@@ -306,7 +306,7 @@
     },
     "write_unsupported": {
       "title": "UniFi write mode switched off",
-      "description": "Write mode is switched off for this entry ({reason}, UniFi Network {version}). Reasons: http_403, http_404 or http_405 (UniFi refused the add), unexpected_response or unknown_status followed by the status name (UniFi answered in a way this version does not understand), store_reset (the local add records are gone, so a device could be added twice). The integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After checking the cause, choose write mode api in the options to try again."
+      "description": "Write mode is switched off for this entry ({reason}, UniFi Network {version}). Reasons: http_403, http_404 or http_405 (UniFi refused the add), unexpected_response or unknown_status followed by the status name (UniFi answered in a way this version does not understand), store_reset (the local add records are gone, so a device could be added twice), matter_fabric_changed (Home Assistant's Matter fabric changed, for example after a Matter server reset; the stored mappings and add records belong to the old fabric and are no longer applied, so check in the UniFi Network UI which devices UniFi already has). The integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After checking the cause, choose write mode api in the options to try again."
     },
     "auto_sync_paused": {
       "title": "Automatic adds paused",

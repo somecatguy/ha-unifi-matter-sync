@@ -741,7 +741,7 @@ class UnifiClient:
         return data
 
     async def async_get_controller_info(self) -> UnifiControllerInfo:
-        """Return controller id and Network version from stat/sysinfo."""
+        """Return controller id, Network version and uptime from stat/sysinfo."""
         data = await self._get(endpoints.SYSINFO)
         rows = data.get("data") if isinstance(data, Mapping) else None
         first = rows[0] if isinstance(rows, list) and rows else None
@@ -754,8 +754,14 @@ class UnifiClient:
             "host-"
             + hashlib.sha256(f"{self._host}:{self._port}".encode()).hexdigest()[:16]
         )
+        uptime = first.get("uptime")
         return UnifiControllerInfo(
-            controller_id=controller_id, version=version, site=self._site
+            controller_id=controller_id,
+            version=version,
+            site=self._site,
+            uptime=uptime
+            if isinstance(uptime, int) and not isinstance(uptime, bool) and uptime >= 0
+            else None,
         )
 
     async def async_list_thread_clients(self) -> list[UnifiThreadClient]:

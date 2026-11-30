@@ -32,6 +32,41 @@ used while the toggle is on.
 - The sensor "Last automatic sync" shows when the last automatic run happened
   and its result keyword and counts as attributes.
 
+## Debounce: one report is not enough
+
+A device can be absent from UniFi's lists for a while without UniFi having
+lost it: the Network application restarting or updating (its lists fill up
+again gradually), a Thread re-parent, a border router reboot. So an
+automatic run adds a device only when its absence has settled:
+
+- the device was confirmed missing (`missing`, not `missing_unconfirmed`) in
+  **2 consecutive automatic runs**, the first and the last **at least 10
+  minutes apart**;
+- UniFi's Matter node list had the same number of entries in those runs;
+- the console did not restart in between (its uptime is longer than the
+  time since the first of those runs);
+- in the current run the Network application has been up **at least 15
+  minutes**, its uptime is known, the Matter node list could be read, and
+  that list is not empty while Thread clients are listed.
+
+Any run that does not meet the last point, or does not confirm the device
+missing, starts the count again. A held device ends the run as
+`not_settled` with the reason in the report; nothing is opened or sent and
+automatic adds do not pause. With the 15 minute interval the earliest
+automatic add is on the second run after the device went missing.
+
+The uptime is the `uptime` value of the `stat/sysinfo` response the
+integration already reads for the version check; no extra request is made.
+It is believed to be the Network application's uptime, which has not been
+verified live. If a console does not send it, automatic adds never happen
+(reports keep running); use a manual write run instead.
+
+The count is kept in memory only, so after a restart of Home Assistant or a
+reload of the integration it starts again. Automatic report only runs count
+too (for example while adds are paused or write mode is `report_only`).
+Manual runs (the button, the `sync` service) are not debounced and do not
+count.
+
 ## Standing Site Admin credential
 
 Automatic adds in write mode `api` need the **Site Admin** role, so the
@@ -54,8 +89,10 @@ Devices that are ambiguous, skipped, sleepy (battery and ICD devices are never
 added automatically), unavailable, `present_offline`, missing with the note
 `missing_unconfirmed`, blocked by a pending attempt or an add record, devices
 whose fabric table could not be read right before the window
-(`fabric_unknown`), and anything while write mode is latched off or the UniFi
-version is not cleared for writes. The same checks as for a manual write run
+(`fabric_unknown`), devices whose absence has not settled yet (`not_settled`,
+see the debounce above), and anything while write mode is latched off, the
+UniFi version is not cleared for writes, or Home Assistant's Matter fabric
+cannot be identified. The same checks as for a manual write run
 apply right before the window; see [Write mode](write-mode.md).
 
 ## Pausing

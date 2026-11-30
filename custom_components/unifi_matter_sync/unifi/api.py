@@ -168,6 +168,11 @@ class UnifiControllerInfo:
     controller_id: str
     version: str
     site: str
+    # Seconds since the Network application started, from the sysinfo
+    # response that is already read ("uptime"). None when it is missing or
+    # not a non negative integer. Believed, not verified live, to restart
+    # with the Network application.
+    uptime: int | None = None
 
 
 class ParentKind(StrEnum):

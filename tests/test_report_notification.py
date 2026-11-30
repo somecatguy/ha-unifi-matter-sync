@@ -9,6 +9,7 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components import persistent_notification as pn
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -135,6 +136,7 @@ async def test_blocked_reason_change_updates_it_once(
     assert _note(hass) is not None
 
 
+@pytest.mark.usefixtures("single_auto_observation")
 async def test_automatic_write_run_without_an_attempt_is_quiet(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,

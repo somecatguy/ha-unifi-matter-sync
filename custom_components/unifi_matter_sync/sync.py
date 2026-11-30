@@ -41,11 +41,15 @@ from homeassistant.util import dt as dt_util
 from . import matter_source
 from .const import (
     ADD_PENDING_TTL,
+    AUTO_ADD_MIN_RUNS,
+    AUTO_ADD_MIN_SPAN,
     CONF_WRITE_MODE,
+    CONSOLE_MIN_UPTIME,
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
     ISSUE_UNTESTED_VERSION,
     ISSUE_UNTESTED_VERSION_WRITE,
+    LATCH_FABRIC_CHANGED,
     MAX_DEVICES_DEFAULT,
     MAX_DEVICES_LIMIT,
     OPT_ALLOW_UNTESTED_VERSION,
@@ -209,11 +213,46 @@ def _reauth_reason(err: BaseException) -> str | None:
     return None
 
 
+FABRIC_UNKNOWN_BLOCK = (
+    "Home Assistant's Matter fabric could not be identified, so stored add "
+    "records cannot be tied to it. Nothing is added; reports keep running."
+)
+_NOT_SETTLED_MESSAGE = (
+    "missing in {seen} automatic run(s) so far; an automatic add needs "
+    f"{AUTO_ADD_MIN_RUNS} in a row at least "
+    f"{int(AUTO_ADD_MIN_SPAN.total_seconds() // 60)} minutes apart"
+)
+_HOLD_UPTIME_UNKNOWN = "UniFi did not report its uptime"
+_HOLD_RESTARTED = "the UniFi Network application restarted recently"
+_HOLD_NO_NODE_LIST = "UniFi's Matter node list could not be read"
+_HOLD_EMPTY_NODE_LIST = (
+    "UniFi's Matter node list is empty while Thread clients are listed"
+)
+_HOLD_NO_FABRIC = "Home Assistant's Matter fabric is unknown"
+_HOLD_BLOCKED = "the report was blocked"
+
+
 @dataclass(frozen=True, slots=True)
 class _Plan:
     report: SyncReport
     nodes: tuple[HaMatterNode, ...] = ()
     target_node_ids: frozenset[int] = field(default_factory=frozenset)
+    # Home Assistant's Matter fabric for this plan, None when unknown.
+    fabric: str | None = None
+    # Network application uptime in seconds from sysinfo, None when unknown.
+    uptime: int | None = None
+    # Length of UniFi's Matter node list, None when it was not read.
+    unifi_node_count: int | None = None
+    client_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _Streak:
+    """Consecutive automatic runs that saw one node confirmed missing."""
+
+    first: datetime
+    runs: int
+    unifi_node_count: int | None
 
 
 def _guidance(node: HaMatterNode) -> str:
@@ -283,6 +322,10 @@ class SyncManager:
         # stored, logged or shown; lost on restart, which keeps an unmatched
         # attempt blocked.
         self._code_tags: dict[str, str] = {}
+        # Debounce of automatic adds, per node key of _streak_fabric. Memory
+        # only: a restart starts every streak again (the cautious way).
+        self._streaks: dict[str, _Streak] = {}
+        self._streak_fabric: str | None = None
 
     def clear_fabric_cache(self) -> None:
         """Forget every cached fabric table result."""
@@ -357,7 +400,12 @@ class SyncManager:
             self._hass,
             self._options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS)),
         )
-        return match_nodes(nodes, clients, self._match_config(None, frozenset()))
+        # Records of another fabric never apply; the change itself is
+        # handled (and stored) by the next report.
+        scoped = self._store.scoped_to(matter_source.current_fabric(self._hass))
+        return match_nodes(
+            nodes, clients, self._match_config(None, frozenset(), scoped=scoped)
+        )
 
     @property
     def write_mode(self) -> str:
@@ -428,27 +476,58 @@ class SyncManager:
                 else None
             )
             plan = await self._async_build(target_device_id, target_node_id)
+            if automatic:
+                self._auto_observe(plan, dt_util.utcnow())
             self._publish(plan.report, automatic)
             if self._tracker is not None:
                 await self._tracker.async_report(plan.report)
             return plan.report
 
     def _match_config(
-        self, target_node_id: int | None, target_node_ids: frozenset[int]
+        self,
+        target_node_id: int | None,
+        target_node_ids: frozenset[int],
+        *,
+        scoped: bool = True,
     ) -> MatchConfig:
         options = self._options
         return MatchConfig(
             manual_mappings=dict(options.get(OPT_MANUAL_MAPPINGS, {})),
-            stored_mappings=self._store.mappings,
+            stored_mappings=self._store.mappings if scoped else {},
             ignored=frozenset(options.get(OPT_IGNORED_DEVICES, [])),
             targeted_node_id=target_node_id,
             targeted_node_ids=target_node_ids,
             now=dt_util.utcnow(),
-            added_keys=frozenset(self._store.added),
+            added_keys=frozenset(self._store.added) if scoped else frozenset(),
         )
 
-    async def _async_learn(self, outcome: MatchOutcome) -> None:
-        """Drop stored mappings that address evidence contradicts, then learn."""
+    async def _async_bind_fabric(self, fabric: str | None, version: str) -> None:
+        """Tie the stored records to the current Matter fabric.
+
+        A change of fabric (a Matter server reset or reinstall) keeps the
+        old records but stops applying them, forgets every in memory per
+        node state, and latches write mode when writes are or were in use,
+        so the user reviews mappings before anything is added again.
+        """
+        if not await self._store.async_bind_fabric(fabric):
+            return
+        self._fabrics.clear()
+        self._code_tags.clear()
+        self._streaks.clear()
+        _LOGGER.warning("Home Assistant's Matter fabric changed")
+        if (
+            self.write_mode == WRITE_MODE_API or self._store.has_write_history
+        ) and self._store.write_latch is None:
+            await self.async_latch(LATCH_FABRIC_CHANGED, version)
+
+    async def _async_learn(self, outcome: MatchOutcome, fabric: str | None) -> None:
+        """Drop stored mappings that address evidence contradicts, then learn.
+
+        Nothing is stored while the fabric is unknown: a record could not be
+        tied to the fabric its node id belongs to.
+        """
+        if fabric is None:
+            return
         if outcome.contradicted_mappings:
             removed = await self._store.async_drop_mappings(
                 outcome.contradicted_mappings
@@ -525,6 +604,8 @@ class SyncManager:
         nodes = await matter_source.async_get_nodes(
             self._hass, options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS))
         )
+        fabric = matter_source.current_fabric(self._hass)
+        await self._async_bind_fabric(fabric, info.version)
         targets = target_node_ids | (
             {target_node_id} if target_node_id is not None else set()
         )
@@ -538,7 +619,7 @@ class SyncManager:
             unifi_nodes,
             self._client.non_thread_client_ids(),
         )
-        await self._async_learn(outcome)
+        await self._async_learn(outcome, fabric)
 
         results = outcome.results
         if unifi_nodes is None and not for_write:
@@ -567,6 +648,79 @@ class SyncManager:
             ),
             nodes=tuple(nodes),
             target_node_ids=target_node_ids,
+            fabric=fabric,
+            uptime=info.uptime,
+            unifi_node_count=len(unifi_nodes) if unifi_nodes is not None else None,
+            client_count=len(clients),
+        )
+
+    # --------------------------------------------------------------- debounce
+
+    @staticmethod
+    def _hold_reason(plan: _Plan) -> str | None:
+        """Return why this run cannot count as an automatic observation."""
+        if plan.report.blocked_reason:
+            return _HOLD_BLOCKED
+        if plan.fabric is None:
+            return _HOLD_NO_FABRIC
+        if plan.uptime is None:
+            return _HOLD_UPTIME_UNKNOWN
+        if plan.uptime < CONSOLE_MIN_UPTIME.total_seconds():
+            return _HOLD_RESTARTED
+        if plan.unifi_node_count is None:
+            return _HOLD_NO_NODE_LIST
+        if plan.unifi_node_count == 0 and plan.client_count > 0:
+            return _HOLD_EMPTY_NODE_LIST
+        return None
+
+    def _auto_observe(self, plan: _Plan, now: datetime) -> str | None:
+        """Record one automatic run in the debounce. Returns a hold reason.
+
+        A run that cannot be trusted (see _hold_reason) ends every streak.
+        Otherwise a node confirmed missing (MISSING and not unconfirmed)
+        continues its streak when the UniFi node count is unchanged and the
+        console has not restarted since the streak began; any other node's
+        streak ends.
+        """
+        hold = self._hold_reason(plan)
+        if hold is not None or plan.fabric != self._streak_fabric:
+            self._streaks = {}
+            self._streak_fabric = plan.fabric
+        if hold is not None:
+            return hold
+        streaks: dict[str, _Streak] = {}
+        for result in plan.report.results:
+            if result.state is not MatchState.MISSING or result.unconfirmed:
+                continue
+            key = result.node.key
+            previous = self._streaks.get(key)
+            if (
+                previous is not None
+                and previous.unifi_node_count == plan.unifi_node_count
+                and plan.uptime is not None
+                and plan.uptime >= (now - previous.first).total_seconds()
+            ):
+                streaks[key] = replace(previous, runs=previous.runs + 1)
+            else:
+                streaks[key] = _Streak(now, 1, plan.unifi_node_count)
+        self._streaks = streaks
+        return None
+
+    def _settled(self, node: HaMatterNode, now: datetime) -> DeviceApplyResult | None:
+        """Return NOT_SETTLED unless the node's absence is settled."""
+        streak = self._streaks.get(node.key)
+        if (
+            streak is not None
+            and streak.runs >= AUTO_ADD_MIN_RUNS
+            and now - streak.first >= AUTO_ADD_MIN_SPAN
+        ):
+            return None
+        return DeviceApplyResult(
+            node,
+            ApplyOutcome.NOT_SETTLED,
+            message=_NOT_SETTLED_MESSAGE.format(
+                seen=streak.runs if streak is not None else 0
+            ),
         )
 
     # ------------------------------------------------------------------ apply
@@ -702,13 +856,27 @@ class SyncManager:
             for device_id in device_ids
         )
         plan = await self._async_build(None, target_node_ids=targets, for_write=True)
-        if not plan.report.blocked_reason and await self._async_reconcile(
-            plan.report.controller_version, plan.nodes
+        if (
+            not plan.report.blocked_reason
+            and plan.fabric is not None
+            and await self._async_reconcile(plan.report.controller_version, plan.nodes)
         ):
             plan = await self._async_build(
                 None, target_node_ids=targets, for_write=True
             )
+        now = dt_util.utcnow()
+        # Automatic runs: this run is one observation for the debounce.
+        hold = self._auto_observe(plan, now) if automatic else None
         report = plan.report
+        if not report.blocked_reason and plan.fabric is None:
+            # Records written now could not be tied to a fabric: no write.
+            report = replace(report, blocked_reason=FABRIC_UNKNOWN_BLOCK)
+        if not report.blocked_reason and (latch := self._store.write_latch):
+            # Latched while this run planned (a Matter fabric change).
+            report = replace(
+                report,
+                blocked_reason=f"Write mode was switched off ({latch['reason']}).",
+            )
         if not report.blocked_reason and (
             blocked := self._untested_write_block(report.controller_version)
         ):
@@ -717,7 +885,6 @@ class SyncManager:
             self._publish(report, automatic)
             return ApplyReport(report=report)
 
-        now = dt_util.utcnow()
         devices: list[DeviceApplyResult] = []
         candidates: list[HaMatterNode] = []
         for result in report.results:
@@ -745,6 +912,19 @@ class SyncManager:
             if (skip := self._skip_reason(result, now)) is not None:
                 devices.append(skip)
                 continue
+            if automatic:
+                if hold is not None:
+                    devices.append(
+                        DeviceApplyResult(
+                            node,
+                            ApplyOutcome.NOT_SETTLED,
+                            message=f"no automatic add: {hold}",
+                        )
+                    )
+                    continue
+                if (unsettled := self._settled(node, now)) is not None:
+                    devices.append(unsettled)
+                    continue
             candidates.append(node)
         # Mains powered first, then by node id. Strictly one at a time.
         candidates.sort(key=lambda n: (n.is_sleepy, n.node_id))
@@ -852,15 +1032,8 @@ class SyncManager:
             _LOGGER.debug("Reconcile skipped: %s", type(err).__name__)
             return False
         by_id = {n.node_id: n for n in nodes}
-        claimed = {
-            p.unifi_node_id
-            for p in self._store.pending.values()
-            if p.unifi_node_id is not None
-        } | {
-            r.unifi_node_id
-            for r in self._store.added.values()
-            if r.unifi_node_id is not None
-        }
+        # Claimed by any record, also those kept for an earlier fabric.
+        claimed = set(self._store.claimed_unifi_node_ids)
         changed = released
         fabrics = {n.key: n.unifi_fabric for n in ha_nodes}
         for key, attempt in unresolved.items():
@@ -927,7 +1100,7 @@ class SyncManager:
             unifi_nodes,
             self._client.non_thread_client_ids(),
         )
-        await self._async_learn(outcome)
+        await self._async_learn(outcome, plan.fabric)
         result = next(r for r in outcome.results if r.node.node_id == node.node_id)
         return result, unifi_nodes
 

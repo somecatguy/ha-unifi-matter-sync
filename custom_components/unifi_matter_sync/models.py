@@ -272,6 +272,10 @@ class ApplyOutcome(StrEnum):
     WRITE_UNSUPPORTED = "write_unsupported"
     ERROR = "error"
     NOT_ATTEMPTED = "not_attempted"
+    # Automatic runs only: the absence is not yet settled (seen in too few
+    # automatic runs, too short a span, or the console restarted recently or
+    # its uptime is unknown). Nothing was opened or sent; a later run decides.
+    NOT_SETTLED = "not_settled"
 
 
 @dataclass(frozen=True, slots=True)

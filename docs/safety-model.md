@@ -58,6 +58,26 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
   (deleted or restored from an old backup), write mode latches off with
   reason `store_reset`, because without the add records a device could be
   added twice. Choose write mode `api` in the options to re-arm it.
+- **Records scoped to the Matter fabric.** A Matter node id is only unique
+  within one fabric, and node ids start again after the Matter server is
+  reset or reinstalled. Stored mappings, add records, pending attempts and
+  the missing set therefore belong to Home Assistant's Matter fabric (its
+  compressed fabric id, read from the Matter server, or from the device
+  registry when all current nodes agree on one). When the fabric changes,
+  the old records are kept in the store but never applied to the new
+  fabric's nodes, their UniFi nodes stay claimed so a lost add is never
+  matched to them, and write mode latches off with reason
+  `matter_fabric_changed` when it is `api` or was used before (the run that
+  notices the change adds nothing). A store written by an earlier version is
+  bound to the first fabric that becomes known, without changing or dropping
+  a record. While the fabric cannot be identified, reports work as before,
+  but nothing is stored from them and every write run is blocked.
+- **Debounced automatic adds.** An automatic run adds a device only after
+  two consecutive automatic runs, at least 10 minutes apart, confirmed it
+  missing with an unchanged UniFi node count and no console restart, and
+  only while the Network application uptime (from the sysinfo response that
+  is already read) is at least 15 minutes. Manual runs are not debounced.
+  See [Automatic sync](automatic-sync.md#debounce-one-report-is-not-enough).
 - **Fails closed.** If the Matter integration or its client is not reachable,
   a repair issue is raised and nothing else happens.
 - **Unknown evidence never opens a window.** Right before a commissioning
