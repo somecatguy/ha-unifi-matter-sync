@@ -22,18 +22,25 @@ from .display import (  # noqa: F401
 # Home Assistant warns above 16 kB of state attributes; stay well below.
 MAX_OUTPUT_CHARS = 6000
 DEFAULT_ROOT_NAME = "Thread network"
+UNKNOWN_PARENT_NAME = "Parent unknown"
+UNKNOWN_KEY_PREFIX = "unknown:"
 OFFLINE = "offline"
 
 
 @dataclass(frozen=True, slots=True)
 class TopologyNode:
-    """One Thread device. `parent_key` refers to another node or a router key."""
+    """One Thread device. `parent_key` refers to another node or a router key.
+
+    A `parent_key` that is None or does not resolve means the parent is
+    unknown. `network` is the Thread network name when known.
+    """
 
     key: str
     name: str
     status: str | None = None
     signal_dbm: int | None = None
     parent_key: str | None = None
+    network: str | None = None
 
     @property
     def offline(self) -> bool:
@@ -47,6 +54,7 @@ class BorderRouter:
 
     key: str
     name: str
+    network: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,22 +72,39 @@ def _sort_key(name: str, key: str) -> tuple[str, str]:
     return (name.casefold(), key)
 
 
+def _unknown_key(network: str | None) -> str:
+    return f"{UNKNOWN_KEY_PREFIX}{network or ''}"
+
+
+def _same_network(a: str | None, b: str | None) -> bool:
+    """Return False only when both networks are known and differ."""
+    return a is None or b is None or a == b
+
+
 def _resolve_parents(
     nodes: dict[str, TopologyNode], routers: dict[str, BorderRouter]
 ) -> dict[str, str]:
-    """Return a parent key for every node, guaranteed acyclic."""
-    default_root = min(routers.values(), key=lambda r: _sort_key(r.name, r.key)).key
+    """Return a parent key for every node, guaranteed acyclic.
+
+    A node whose parent is missing, self referencing, not in the data or in
+    another Thread network gets the placeholder root `unknown:<network>` of
+    its own network. It is never attached to a border router by guess.
+    """
     parent: dict[str, str] = {}
     for key, node in nodes.items():
         wanted = node.parent_key
-        if (
-            wanted is not None
-            and wanted != key
-            and (wanted in nodes or wanted in routers)
-        ):
-            parent[key] = wanted
-        else:
-            parent[key] = default_root
+        target_network: str | None = None
+        if wanted is not None and wanted != key:
+            if wanted in nodes:
+                target_network = nodes[wanted].network
+            elif wanted in routers:
+                target_network = routers[wanted].network
+            if (wanted in nodes or wanted in routers) and _same_network(
+                node.network, target_network
+            ):
+                parent[key] = wanted
+                continue
+        parent[key] = _unknown_key(node.network)
     safe: set[str] = set()
     for start in sorted(nodes):
         path: list[str] = []
@@ -88,7 +113,8 @@ def _resolve_parents(
         while cur in nodes and cur not in safe:
             if cur in on_path:
                 cycle = path[path.index(cur) :]
-                parent[min(cycle)] = default_root
+                broken = min(cycle)
+                parent[broken] = _unknown_key(nodes[broken].network)
                 break
             path.append(cur)
             on_path.add(cur)
@@ -102,21 +128,29 @@ def build_forest(
 ) -> tuple[TreeEntry, ...]:
     """Build the forest: one root per border router, children ordered.
 
-    An unknown parent reference makes the node a direct child of the first
-    border router (sorted by name, then key). Cycles are broken at their
-    smallest key. Duplicate keys keep the first entry. With no border router a
-    single synthetic root is used.
+    A node whose parent is unknown is a child of a placeholder root named
+    `Parent unknown`, one per Thread network, so it is never drawn under a
+    border router it may not belong to. Cycles are broken at their smallest
+    key (the node becomes unknown). Duplicate keys keep the first entry. With
+    no border router and no node a single synthetic root is used.
     """
     router_map: dict[str, BorderRouter] = {}
     for router in routers:
         router_map.setdefault(router.key, router)
-    if not router_map:
-        router_map[""] = BorderRouter("", DEFAULT_ROOT_NAME)
     node_map: dict[str, TopologyNode] = {}
     for node in nodes:
         if node.key not in router_map:
             node_map.setdefault(node.key, node)
+    if not router_map and not node_map:
+        router_map[""] = BorderRouter("", DEFAULT_ROOT_NAME)
     parent = _resolve_parents(node_map, router_map)
+    for par in parent.values():
+        if par.startswith(UNKNOWN_KEY_PREFIX) and par not in router_map:
+            network = par[len(UNKNOWN_KEY_PREFIX) :]
+            label = (
+                f"{UNKNOWN_PARENT_NAME} {network}" if network else UNKNOWN_PARENT_NAME
+            )
+            router_map[par] = BorderRouter(par, label.strip())
     kids: dict[str, list[str]] = {}
     for key, par in parent.items():
         kids.setdefault(par, []).append(key)
@@ -145,7 +179,11 @@ def build_forest(
             tuple(built[c] for c in child_keys),
         )
     roots: list[TreeEntry] = []
-    for router in sorted(router_map.values(), key=lambda r: _sort_key(r.name, r.key)):
+    ordered = sorted(
+        router_map.values(),
+        key=lambda r: (r.key.startswith(UNKNOWN_KEY_PREFIX), *_sort_key(r.name, r.key)),
+    )
+    for router in ordered:
         roots.append(
             TreeEntry(
                 router.key,

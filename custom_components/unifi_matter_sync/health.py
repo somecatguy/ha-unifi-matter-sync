@@ -150,29 +150,57 @@ def build_topology(
 ) -> tuple[tuple[TopologyNode, ...], tuple[BorderRouter, ...]]:
     """Build topology inputs from UniFi ids; `names` maps client id to HA name.
 
-    A Thread device parent is linked by client id. A border router parent is
-    linked to a router only when the parent name matches exactly one router
-    name (UniFi gives no router id); otherwise the node falls back to the first
-    border router in the view.
+    Conservative: a parent is linked only when it is certain.
+
+    - A Thread device parent is linked by client id, only when that client
+      exists and is not known to be on another Thread network. UniFi may
+      reference a router by something that is not a client id (unverified);
+      that is left unresolved.
+    - A border router parent is linked when the parent name matches exactly
+      one border router, looking only at the device's own network when it is
+      known. A parent known to be a border router (by MAC) with one border
+      router in the device's network is linked to it.
+    - Anything else stays unresolved (`parent_key` None) and is drawn under a
+      "Parent unknown" root of the device's network, never under a border
+      router of another network. A device without a network name takes the
+      only network when UniFi lists exactly one, else stays without one.
     """
-    routers = tuple(
-        BorderRouter(f"br:{i}", router.name)
-        for i, router in enumerate(r for n in networks or () for r in n.border_routers)
+    names_of_networks = {n.name for n in networks or ()}
+    sole_network = (
+        next(iter(names_of_networks)) if len(names_of_networks) == 1 else None
     )
-    by_name: dict[str, list[str]] = {}
-    for router in routers:
-        by_name.setdefault(router.name, []).append(router.key)
-    ids = {c.thread_client_id for c in clients}
+    routers = tuple(
+        BorderRouter(f"br:{i}", router.name, network.name)
+        for i, (network, router) in enumerate(
+            (n, r) for n in networks or () for r in n.border_routers
+        )
+    )
+    by_id = {c.thread_client_id: c for c in clients}
+
+    def network_of(client: UnifiThreadClient) -> str | None:
+        return client.network_name or sole_network
+
     nodes: list[TopologyNode] = []
     for client in clients:
+        net = network_of(client)
         parent: str | None = None
         if client.parent_kind is ParentKind.THREAD_DEVICE:
-            if client.parent_id in ids:
-                parent = client.parent_id
+            target = by_id.get(client.parent_id or "")
+            if target is not None and target is not client:
+                other = network_of(target)
+                if net is None or other is None or net == other:
+                    parent = target.thread_client_id
         else:
-            same = by_name.get(client.parent_name or "", [])
+            local = [r for r in routers if net is None or r.network == net]
+            same = [r for r in local if r.name == (client.parent_name or "")]
             if len(same) == 1:
-                parent = same[0]
+                parent = same[0].key
+            elif (
+                client.parent_kind is ParentKind.BORDER_ROUTER
+                and net is not None
+                and len(local) == 1
+            ):
+                parent = local[0].key
         nodes.append(
             TopologyNode(
                 key=client.thread_client_id,
@@ -184,6 +212,7 @@ def build_topology(
                 else None,
                 signal_dbm=client.signal_dbm,
                 parent_key=parent,
+                network=net,
             )
         )
     return tuple(nodes), routers

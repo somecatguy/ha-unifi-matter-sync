@@ -47,6 +47,7 @@ from custom_components.unifi_matter_sync.topology import (
 )
 from custom_components.unifi_matter_sync.unifi.api import (
     ParentKind,
+    ThreadBorderRouter,
     ThreadNetwork,
     UnifiAuthError,
     UnifiCertificateChanged,
@@ -945,17 +946,18 @@ async def test_topology_attributes_on_the_network_sensor(
     assert state is not None
     assert state.attributes["topology_tree"].splitlines() == [
         "- Example Attic Router",
-        "  - Example Sensor",
         "- Example Border Router",
         "  - LAMPA G60 470lm (-58 dBm)",
         "  - LAMPA G95 806lm (-62 dBm)",
         "  - PLUGG smart plug",
         "    - LAMPA G95 806lm (-70 dBm)",
         "- Example Hub Router",
+        "- Parent unknown",
+        "  - Example Sensor",
     ]
     mermaid = state.attributes["topology_mermaid"]
     assert mermaid.startswith("graph TD\n")
-    assert "n1 --> n6" in mermaid and "n6 --> n7" in mermaid
+    assert "n1 --> n6" in mermaid and "n6 --> n8" in mermaid
     # Large derived text stays out of the recorder and no id or address shows.
     assert {"topology_mermaid", "topology_tree"} <= state.attributes.keys()
     blob = mermaid + state.attributes["topology_tree"]
@@ -1018,13 +1020,108 @@ def test_build_topology_ambiguous_router_name_and_no_networks() -> None:
     nets = fixture_thread_networks()
     dup = ThreadNetwork(name="Other", border_routers=nets[0].border_routers[:1])
     client = _client(
-        "c", "X", parent_kind=None, parent_chain=("Example Border Router",)
+        "c",
+        "X",
+        parent_kind=None,
+        parent_chain=("Example Border Router",),
+        network_name=None,
     )
     nodes, _ = build_topology({}, [client], (nets[0], dup))
     assert nodes[0].parent_key is None  # two routers share the name
+    own = replace(client, network_name="ExampleThread")
+    nodes, _ = build_topology({}, [own], (nets[0], dup))
+    assert nodes[0].parent_key == "br:0"  # unique within its own network
     nodes, brs = build_topology({}, [client], None)
     assert brs == () and nodes[0].parent_key is None
-    assert render_markdown_tree(build_forest(nodes, brs)).startswith("- Thread network")
+    assert (
+        render_markdown_tree(build_forest(nodes, brs))
+        == "- Parent unknown\n  - X (-62 dBm)"
+    )
+
+
+def _net(name: str, *routers: str) -> ThreadNetwork:
+    return ThreadNetwork(
+        name=name,
+        channel=15,
+        border_routers=tuple(ThreadBorderRouter(name=r) for r in routers),
+    )
+
+
+def test_build_topology_two_networks_never_cross() -> None:
+    nets = (_net("Net A", "Hub A"), _net("Net B", "Hub B", "Hub B2"))
+    clients = [
+        _client("a1", "A one", network_name="Net A", parent_chain=("Hub A",)),
+        _client("b1", "B one", network_name="Net B", parent_chain=("Hub B",)),
+        # name of a router in the other network only: not linked
+        _client("b2", "B two", network_name="Net B", parent_chain=("Hub A",)),
+        # router parent that is not a client id: not linked
+        _client(
+            "b3",
+            "B three",
+            network_name="Net B",
+            parent_kind=ParentKind.THREAD_DEVICE,
+            parent_id="0x1234",
+            parent_chain=("Some router",),
+        ),
+        # thread parent that lives in the other network: not linked
+        _client(
+            "b4",
+            "B four",
+            network_name="Net B",
+            parent_kind=ParentKind.THREAD_DEVICE,
+            parent_id="a1",
+        ),
+        # no network name with two networks: only a unique router name links
+        _client("n1", "No net", network_name=None, parent_chain=("Hub A",)),
+        _client("n2", "No net two", network_name=None, parent_chain=()),
+    ]
+    nodes, brs = build_topology({}, clients, nets)
+    parents = {n.key: n.parent_key for n in nodes}
+    assert parents == {
+        "a1": "br:0",
+        "b1": "br:1",
+        "b2": None,
+        "b3": None,
+        "b4": None,
+        "n1": "br:0",
+        "n2": None,
+    }
+    assert {n.key: n.network for n in nodes}["n2"] is None
+    forest = build_forest(nodes, brs)
+    names = [e.name for e in forest]
+    assert names == [
+        "Hub A",
+        "Hub B",
+        "Hub B2",
+        "Parent unknown",
+        "Parent unknown Net B",
+    ]
+    unknown_b = next(e for e in forest if e.name == "Parent unknown Net B")
+    assert sorted(c.key for c in unknown_b.children) == ["b2", "b3", "b4"]
+    assert [c.key for c in forest[3].children] == ["n2"]
+
+
+def test_build_topology_single_network_infers_membership() -> None:
+    nets = (_net("Only", "Hub", "Other hub"),)
+    clients = [
+        _client("c1", "Known", network_name=None, parent_chain=("Hub",)),
+        # border router by MAC but two routers and no name match: unknown
+        _client(
+            "c2",
+            "Unsure",
+            network_name=None,
+            parent_kind=ParentKind.BORDER_ROUTER,
+            parent_chain=("Gone",),
+        ),
+    ]
+    nodes, _ = build_topology({}, clients, nets)
+    assert [(n.parent_key, n.network) for n in nodes] == [
+        ("br:0", "Only"),
+        (None, "Only"),
+    ]
+    one = (_net("Only", "Hub"),)
+    nodes, _ = build_topology({}, clients[1:], one)
+    assert nodes[0].parent_key == "br:0"  # a known border router, the only one
 
 
 def test_build_topology_status() -> None:

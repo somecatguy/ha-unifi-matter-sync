@@ -70,12 +70,46 @@ def test_identical_names_do_not_merge():
     assert find(forest, "2").children == ()
 
 
-def test_unknown_parent_goes_to_first_router():
+def test_unknown_parent_never_goes_to_a_router():
     routers = [BorderRouter("z", "Zed"), BorderRouter("a", "Alpha")]
     forest = build_forest([node("1", parent="ghost"), node("2", parent=None)], routers)
-    assert [r.name for r in forest] == ["Alpha", "Zed"]
-    assert [c.key for c in forest[0].children] == ["1", "2"]
-    assert forest[1].children == ()
+    assert [r.name for r in forest] == ["Alpha", "Zed", "Parent unknown"]
+    assert forest[0].children == () and forest[1].children == ()
+    assert [c.key for c in forest[2].children] == ["1", "2"]
+
+
+def test_two_networks_give_separate_trees_and_unknown_roots():
+    routers = [BorderRouter("a", "Hub A", "A"), BorderRouter("b", "Hub B", "B")]
+    nodes = [
+        TopologyNode("1", "One", parent_key="a", network="A"),
+        TopologyNode("2", "Two", parent_key="b", network="B"),
+        TopologyNode("3", "Lost A", parent_key="ghost", network="A"),
+        TopologyNode("4", "Lost B", parent_key=None, network="B"),
+        # a parent that is a router of another network is not trusted
+        TopologyNode("5", "Cross router", parent_key="a", network="B"),
+        # a parent that is a node of another network is not trusted
+        TopologyNode("6", "Cross node", parent_key="1", network="B"),
+    ]
+    forest = build_forest(nodes, routers)
+    assert [r.name for r in forest] == [
+        "Hub A",
+        "Hub B",
+        "Parent unknown A",
+        "Parent unknown B",
+    ]
+    assert [c.key for c in forest[0].children] == ["1"]
+    assert [c.key for c in forest[1].children] == ["2"]
+    assert [c.key for c in forest[2].children] == ["3"]
+    assert [c.key for c in forest[3].children] == ["6", "5", "4"]
+    tree = render_markdown_tree(forest).splitlines()
+    assert tree[tree.index("- Parent unknown B") + 1] == "  - Cross node"
+
+
+def test_unknown_network_is_compatible_with_any_router():
+    forest = build_forest(
+        [TopologyNode("1", "One", parent_key="a")], [BorderRouter("a", "Hub", "A")]
+    )
+    assert [c.key for c in forest[0].children] == ["1"]
 
 
 def test_second_router_children_stay_put():
@@ -85,7 +119,9 @@ def test_second_router_children_stay_put():
 
 def test_self_parent_is_unknown():
     forest = build_forest([node("1", parent="1")], [BR])
-    assert forest[0].children[0].key == "1"
+    assert forest[0].children == ()
+    assert forest[1].name == "Parent unknown"
+    assert forest[1].children[0].key == "1"
 
 
 def test_cycle_is_broken_and_all_nodes_appear_once():
@@ -93,8 +129,8 @@ def test_cycle_is_broken_and_all_nodes_appear_once():
     nodes.append(node("d", parent="a"))
     forest = build_forest(nodes, [BR])
     keys = [e.key for e in walk(forest)]
-    assert sorted(keys) == ["a", "b", "br1", "c", "d"]
-    assert find(forest, "a") in forest[0].children
+    assert sorted(keys) == ["a", "b", "br1", "c", "d", "unknown:"]
+    assert find(forest, "a") in forest[1].children
     render_mermaid(forest)
     render_markdown_tree(forest)
 
@@ -108,7 +144,7 @@ def test_two_cycles_and_tail_terminate():
         node("t", parent="x"),
     ]
     forest = build_forest(nodes, [BR])
-    assert len(list(walk(forest))) == 6
+    assert len(list(walk(forest))) == 7
 
 
 def test_duplicate_keys_and_router_key_collision():
