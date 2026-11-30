@@ -52,6 +52,7 @@
       "already_configured": "This UniFi console is already configured",
       "matter_not_loaded": "The Matter integration must be set up and loaded first.",
       "reauth_successful": "Re-authentication was successful",
+      "single_instance_allowed": "UniFi Matter Sync is already set up. Only one UniFi console is supported for now.",
       "wrong_controller": "The credentials belong to a different UniFi console."
     }
   },

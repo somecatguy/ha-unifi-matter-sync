@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from homeassistant import config_entries
@@ -125,23 +127,39 @@ async def test_full_success(
     assert flow_unifi.calls == ["login", "info", "list", "close"]
 
 
-async def test_already_configured(
+@pytest.mark.parametrize(
+    "controller_id", [CONTROLLER_ID, "00000000-0000-4000-8000-0000000000ff"]
+)
+async def test_second_entry_aborts_single_instance(
     hass: HomeAssistant,
     matter_entry: MockConfigEntry,
     config_entry: MockConfigEntry,
     flow_unifi: FakeUnifiClient,
     fetch_fp: AsyncMock,
+    controller_id: str,
 ) -> None:
+    # One config entry only (#35): the services, repair issue ids and
+    # notification ids assume a single entry until multi console support
+    # (#16). A second flow aborts before any connection, for the same console
+    # and for a different one.
     config_entry.add_to_hass(hass)
+    flow_unifi.controller_id = controller_id
     result = await _start(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"confirm_fingerprint": True}
-    )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "single_instance_allowed"
+    assert flow_unifi.calls == []
+    fetch_fp.assert_not_called()
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+async def test_manifest_declares_single_config_entry() -> None:
+    from custom_components.unifi_matter_sync.const import DOMAIN as D
+
+    manifest = json.loads(
+        (Path(__file__).parents[1] / "custom_components" / D / "manifest.json")
+        .read_text()
+    )
+    assert manifest["single_config_entry"] is True
 
 
 @pytest.mark.parametrize(

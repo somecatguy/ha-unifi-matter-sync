@@ -55,7 +55,9 @@ What is unverified or not supported yet. [Back to the README](../README.md)
 - **Identical devices** (same vendor, model and name) are told apart only by
   IPv6 evidence. Without it they are reported as ambiguous and a manual
   mapping is the fallback.
-- Only one UniFi console and the first loaded Matter entry are used by the
-  services.
+- Only one UniFi console is supported: the integration can be set up once
+  (a second setup stops with "already set up"), and the services use the
+  first loaded Matter entry. Multi console support is tracked in
+  [issue 16](https://github.com/somecatguy/ha-unifi-matter-sync/issues/16).
 - Only UniFi Network 11.0.104 (UCG Ultra) has been tested, see the version gate
   in the [Safety model](safety-model.md).
