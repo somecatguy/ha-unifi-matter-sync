@@ -696,7 +696,7 @@ def _build_revoke_command() -> Any:
     (installed with Home Assistant's Matter integration).
     """
     try:
-        from chip.clusters import Objects as Clusters  # type: ignore[import-not-found]  # noqa: PLC0415
+        from chip.clusters import Objects as Clusters  # type: ignore[import-not-found,import-untyped,unused-ignore]  # noqa: PLC0415
     except ImportError:
         return None
     return Clusters.AdministratorCommissioning.Commands.RevokeCommissioning()
