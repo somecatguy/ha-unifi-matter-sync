@@ -14,6 +14,9 @@
         },
         "data_description": {
           "host": "Address of the UniFi console, for example 192.0.2.1.",
+          "port": "HTTPS port of the console, usually 443.",
+          "username": "Name of the dedicated local UniFi account, not your personal login.",
+          "password": "Password of that account. It is stored in the Home Assistant config entry and sent only to the console you entered.",
           "site": "UniFi site name, usually default.",
           "write_mode": "report_only never writes. api allows guarded adds through the sync service."
         }
@@ -242,6 +245,15 @@
     "stale_unifi_fabric": {
       "message": "This device still holds UniFi's fabric although UniFi lists neither a Thread client nor a Matter node for it. First check the UniFi Matter device list. Only if the device is not there, remove the stale Ubiquiti fabric in Home Assistant (device menu, Manage fabrics), then run the report again."
     },
+    "commissioning_window_busy": {
+      "message": "The device is busy: a commissioning window is already open or a commissioning attempt is still running ({error_class}). Wait for it to end and try again. Nothing was sent to UniFi."
+    },
+    "commissioning_window_pake": {
+      "message": "The device rejected the commissioning window parameters ({error_class}). Nothing was sent to UniFi."
+    },
+    "commissioning_window_not_open": {
+      "message": "The device reports that no commissioning window is open ({error_class}). Nothing was sent to UniFi."
+    },
     "commissioning_window_open_failed": {
       "message": "Home Assistant's Matter server could not open a commissioning window ({error_class}). Nothing was sent to UniFi."
     },
@@ -326,6 +338,11 @@
       "options": {
         "report_only": "Report only (never writes)",
         "api": "API (guarded adds through the sync service)"
+      }
+    },
+    "thread_client": {
+      "options": {
+        "unmapped_choice": "(no manual mapping)"
       }
     }
   }

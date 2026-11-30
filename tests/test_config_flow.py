@@ -376,7 +376,7 @@ async def test_options_manual_mapping_then_clear(
         result["flow_id"], {"node": "3"}
     )
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"thread_client": "__unmapped__"}
+        result["flow_id"], {"thread_client": "unmapped_choice"}
     )
     assert setup_integration.options[OPT_MANUAL_MAPPINGS] == {}
 

@@ -37,20 +37,29 @@ event and repair issues for missing devices in
 
 ## Options
 
-- **Settings:** write mode (`report_only` or `api`), ignored devices, sleepy
-  model words (defaults: `BILRESA`, `HEIMAN Smoke`; battery powered and ICD
-  nodes are also treated as sleepy), allow reports on an untested UniFi
-  Network version, allow writes on an untested version, "Clear pending add
-  attempts for these devices" and "Clear add records for these devices"
-  (both per device, see [Write mode](write-mode.md)). After the write latch
-  switched write mode off, the settings show `report_only`; choosing `api`
-  again clears the latch and allows one more try. Also "Automatic sync" and
-  "Automatic sync interval", see [Automatic sync](automatic-sync.md).
-  "Notify service for new missing devices": optional, a notify service such
-  as `notify.mobile_app_phone`, see
-  [Events and notifications](events-and-notifications.md); leave it empty to
-  turn it off. "Thread health polling" (on by default) and "Thread health
-  interval" (1 to 60 minutes, default 5), see [Thread health](thread-health.md).
+- **Settings** fields, in the order of the form:
+  - **Write mode**: `report_only` (the default) or `api`, see
+    [Write mode](write-mode.md). After the write latch switched write mode off,
+    the settings show `report_only`; choosing `api` again clears the latch and
+    allows one more try.
+  - **Ignored devices**: Matter nodes that are never reported.
+  - **Sleepy models**: vendor or model words (defaults: `BILRESA`,
+    `HEIMAN Smoke`) of battery devices that bulk reports skip. Battery powered
+    and ICD nodes are also treated as sleepy.
+  - **Allow reports on an untested UniFi Network version**: off by default.
+  - **Allow writes on an untested UniFi Network version**: a separate toggle,
+    off by default, bound to the first untested version it is used on.
+  - **Clear pending add attempts for these devices** and **Clear add records
+    for these devices**: both per device, see [Write mode](write-mode.md).
+  - **Automatic sync** and **Automatic sync interval**, see
+    [Automatic sync](automatic-sync.md).
+  - **Notify service for new missing devices**: optional, a notify service such
+    as `notify.mobile_app_phone`, see
+    [Events and notifications](events-and-notifications.md). Leave it empty to
+    turn it off.
+  - **Thread health polling** (on by default; turn it off to stop all polling)
+    and **Thread health interval** (1 to 60 minutes, default 5), see
+    [Thread health](thread-health.md).
 - **Settings while Matter is not available:** the step still opens, so you
   can switch write mode or automatic sync off during a Matter outage. Devices
   are then shown by node number only, and a note above the form says so.
@@ -61,6 +70,15 @@ event and repair issues for missing devices in
 - **Map a device manually:** pick a Home Assistant Matter device, then pick
   the matching UniFi Thread client from a live list. Pick "(no manual
   mapping)" to clear a mapping.
+
+## Removing the integration
+
+Delete the entry under **Settings > Devices & services > UniFi Matter Sync >
+three dots menu > Delete**. This removes its entities, devices, storage file,
+repair issues and notifications from Home Assistant. It changes nothing in
+UniFi or Matter: devices it added to UniFi, and the dedicated UniFi account,
+stay until you remove them there. Details are in
+[Troubleshooting](troubleshooting.md#removing-the-integration).
 
 ## Services
 
@@ -106,8 +124,10 @@ Fields: `dry_run` (default true), `confirm` (required true for a write),
   Matter server default of 300 seconds: the window is always opened with the
   Matter server's default arguments, which are believed, but not verified,
   to be the same call Home Assistant's own "Share device" button makes. An
-  explicit timeout failed with `UnknownError` on a real device, so no
-  timeout is passed until a shorter window is verified live. This is
+  explicit timeout is not passed. One early attempt with an explicit timeout
+  ended in `UnknownError` on a real device and a power cycle of that device
+  fixed it; the cause is unexplained and was not shown to be the argument
+  (python-matter-server's default is the same 300 seconds). This is
   live-sensitive and not yet verified live. The integration polls UniFi
   every 5 seconds for the window length plus 30 seconds.
 - The response holds the report plus the per device `results`; see

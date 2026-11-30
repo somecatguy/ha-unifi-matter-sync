@@ -15,7 +15,7 @@ On the existing device page of every **matched** Matter device:
 
 | Entity | Type | Default | Notes |
 |---|---|---|---|
-| Thread signal | sensor, dBm, diagnostic | enabled | From the UniFi client record. Unknown when UniFi sends no signal. |
+| Thread signal | sensor, dBm, diagnostic | enabled | From the UniFi client record (`signal`, `signal_dbm` or `last_rssi`, kept only between -150 and 20). Unknown when UniFi sends no signal. The dBm unit is an assumption: it is not verified that UniFi's Thread signal is RSSI and not a link margin or LQI. |
 | Thread connectivity | binary sensor, connectivity | enabled | On when UniFi says online, off when UniFi says offline. |
 | Thread parent | sensor, text, diagnostic | disabled | Name of the router or border router the device uses. Attribute `parent_type`: `border_router` or `thread_device`. |
 | Thread last seen | sensor, timestamp, diagnostic | disabled | When UniFi last saw the device. |
@@ -24,7 +24,7 @@ One extra device, **Thread network**, owned by this integration:
 
 | Entity | Notes |
 |---|---|
-| Channel | Channel of the network with the most devices. Attributes: `network_name`, `network_count`. |
+| Channel | Channel when UniFi lists one network, or when all listed networks use the same channel; unknown when several networks use different channels. Attributes: `network_name` (only with one network), `network_count`, `networks` (name, channel and device count of each network, at most 10) and the topology. |
 | Devices | Devices on all Thread networks, as UniFi counts them. |
 | Border routers online | Border routers UniFi reports as fresh. Attributes: `border_routers_total` and a `border_routers` list with name, model and online only. |
 
@@ -144,6 +144,12 @@ active client list instead of listing it as offline (not verified live).
   `device_count`, `num_devices` or a `devices` list, `border_routers`,
   `borderRouters` or `tbrs`, `fresh`, `last_seen`). Anything it does not
   understand is skipped, never raised on.
+- That the signal value is RSSI in dBm.
+- The parent reference fields and the field that names a device's Thread
+  network. A Thread router parent that UniFi does not give as a client id is
+  shown as an unknown parent in the topology
+  (see [Thread topology](thread-topology.md)).
+- Behaviour with several Thread networks.
 - Whether UniFi lists offline Thread devices with status offline or drops
   them from the active list.
 - Which UniFi role may read the Thread network list.

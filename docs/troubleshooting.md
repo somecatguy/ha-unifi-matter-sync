@@ -12,9 +12,37 @@ choose **Manage fabrics** and remove only the stale **Ubiquiti** entry. Never
 remove Home Assistant's own fabric or those of other ecosystems. Then run the
 report again. See also [Stale UniFi fabric](stale-fabric.md).
 
+## Network requirements
+
+For UniFi to commission a device that Home Assistant opened a window on, UniFi
+must find the device and reach it over IPv6. The integration cannot check any
+of this, and UniFi shows only a failed add (`FAILED`, `COMMISSIONING_REJECTED`
+or a timeout) when it does not work.
+
+- **mDNS (DNS-SD).** UniFi looks for the device as a `_matterc._udp` service.
+  A Thread device is announced through a Thread border router (its
+  advertising proxy or SRP server), so mDNS must pass between the border
+  router and the UniFi console. Check that multicast DNS is not blocked or
+  filtered between the VLANs involved.
+- **IPv6 routing.** The console must reach the device by IPv6. If the device is
+  on a Thread network whose border router is not the one UniFi is attached to,
+  UniFi needs a route to that network's off-mesh prefix (OMR prefix) through
+  that border router, and the border router must advertise it on the LAN.
+  Without it the add fails although the window is open.
+- **Same or different Thread network.** The device is added to UniFi over IP,
+  not by joining UniFi's Thread network, so it may stay on another Thread
+  network, but only if the two points above hold.
+
+A repeated `FAILED` with a healthy device usually points here. First check the
+window with Home Assistant's own **Share** action and the UniFi Matter device
+list, then the two points above.
+
 ## Opening the commissioning window fails (`window_failed`)
 
-A device can misbehave here; restarting it (power cycling) helped once. The
+A device can misbehave here; restarting it (power cycling) helped once, and
+the cause is unexplained. A device that still has a commissioning window open
+or a commissioning attempt running answers with status Busy, which is shown as
+its own message. The
 failure message names the failing step, so you can tell a window failure apart
 from a UniFi failure. Trying the "Share device" button in Home Assistant on the
 same device shows whether the Matter server can open a window at all. See

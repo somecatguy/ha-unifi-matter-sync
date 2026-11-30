@@ -97,7 +97,9 @@ are. Manual mapping in the options stays available as a fallback.
 ## UniFi nodes without a live client
 
 UniFi keeps a Matter node list (Settings > Matter) besides the list of live
-Thread clients. A device can be listed there as commissioned while it does
+Thread clients. (That a live client is always commissioned in UniFi's Matter
+fabric is itself not verified, and `matter.status` is not used.) A device can
+be listed there as commissioned while it does
 not appear as a live Thread client (for example because it is offline or not
 seen). Before 0.3.1 such a device looked missing, and a write run tried to
 add it a second time, which UniFi rejected (`COMMISSIONING_REJECTED`).
