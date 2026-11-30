@@ -59,6 +59,8 @@ AUTO_SYNC_FIRST_DELAY: Final = timedelta(minutes=5)
 AUTO_ADD_MIN_RUNS: Final = 2
 AUTO_ADD_MIN_SPAN: Final = timedelta(minutes=10)
 CONSOLE_MIN_UPTIME: Final = timedelta(minutes=15)
+# How long a fabric table read is cached in memory (see matter_source).
+FABRIC_CACHE_TTL: Final = timedelta(minutes=30)
 
 # Diagnostics: add sanitised device names to the download. Off by default and
 # not part of the options screen; read from the stored options only.

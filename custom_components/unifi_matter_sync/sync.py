@@ -270,9 +270,31 @@ def _present_offline(node: HaMatterNode) -> DeviceApplyResult:
     )
 
 
-def _stale_fabric(node: HaMatterNode) -> DeviceApplyResult:
+def _stale_fabric(
+    node: HaMatterNode, message: str = STALE_UNIFI_FABRIC_MESSAGE
+) -> DeviceApplyResult:
     return DeviceApplyResult(
-        node, ApplyOutcome.STALE_UNIFI_FABRIC, message=STALE_UNIFI_FABRIC_MESSAGE
+        node,
+        ApplyOutcome.STALE_UNIFI_FABRIC,
+        message=message or STALE_UNIFI_FABRIC_MESSAGE,
+    )
+
+
+# Report states whose advice depends on whether UniFi's fabric is still on the
+# device; a cached True among them is read again by a manual report.
+_REFRESH_STATES = frozenset(
+    {MatchState.MISSING, MatchState.STALE_UNIFI_FABRIC, MatchState.AMBIGUOUS}
+)
+
+
+def _cached_unifi_fabric(outcome: MatchOutcome) -> frozenset[int]:
+    """Return node ids whose cached verdict holds UniFi's fabric, if they matter."""
+    return frozenset(
+        r.node.node_id
+        for r in outcome.results
+        if r.state in _REFRESH_STATES
+        and r.node.unifi_fabric is True
+        and r.node.fabric_cached
     )
 
 
@@ -475,7 +497,11 @@ class SyncManager:
                 if target_device_id
                 else None
             )
-            plan = await self._async_build(target_device_id, target_node_id)
+            # A manual report reads cached UniFi fabric verdicts of missing,
+            # stale and ambiguous devices again; automatic runs use the cache.
+            plan = await self._async_build(
+                target_device_id, target_node_id, refresh=not automatic
+            )
             if automatic:
                 self._auto_observe(plan, dt_util.utcnow())
             self._publish(plan.report, automatic)
@@ -565,7 +591,9 @@ class SyncManager:
         target_node_ids: frozenset[int] = frozenset(),
         *,
         for_write: bool = False,
+        refresh: bool = False,
     ) -> _Plan:
+        """Build a plan. refresh=True only for a manual report (issue 75)."""
         options = self._options
         info = await self._client.async_get_controller_info()
         warnings: list[str] = []
@@ -612,13 +640,23 @@ class SyncManager:
         nodes = await self._fabrics.async_update_nodes(
             self._hass, nodes, self._fabric_wanted(frozenset(targets))
         )
+        config = self._match_config(target_node_id, target_node_ids)
         outcome = match_nodes(
-            nodes,
-            clients,
-            self._match_config(target_node_id, target_node_ids),
-            unifi_nodes,
-            self._client.non_thread_client_ids(),
+            nodes, clients, config, unifi_nodes, self._client.non_thread_client_ids()
         )
+        if refresh and (recheck := _cached_unifi_fabric(outcome)):
+            # Manual report (issue 75): read those devices again so a fabric
+            # the user just removed is not reported from the cache.
+            nodes = await self._fabrics.async_refresh_nodes(
+                self._hass, nodes, lambda n: n.node_id in recheck
+            )
+            outcome = match_nodes(
+                nodes,
+                clients,
+                config,
+                unifi_nodes,
+                self._client.non_thread_client_ids(),
+            )
         await self._async_learn(outcome, fabric)
 
         results = outcome.results
@@ -896,8 +934,9 @@ class SyncManager:
                     devices.append(_present_offline(node))
                 continue
             if result.state is MatchState.STALE_UNIFI_FABRIC:
-                # Reported like a skipped MISSING node, targeted or not.
-                devices.append(_stale_fabric(node))
+                # Reported like a skipped MISSING node, targeted or not. The
+                # plan's message says when the verdict came from the cache.
+                devices.append(_stale_fabric(node, result.message))
                 continue
             if result.state is not MatchState.MISSING:
                 if targets:

@@ -51,6 +51,7 @@ from . import ipv6
 from .const import (
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
+    FABRIC_CACHE_TTL,
     ISSUE_MATTER_UNAVAILABLE,
     MATTER_DOMAIN,
     SHARE_TIMEOUT_DEFAULT,
@@ -109,7 +110,12 @@ _NO_FIELD_ID = -1
 # changes). A read right before a commissioning window is never cached.
 FABRIC_READ_TIMEOUT = 8.0
 FABRIC_READ_CONCURRENCY = 3
-FABRIC_CACHE_TTL = timedelta(minutes=30)
+# A manual report reads again, without the cache, the few devices whose
+# cached verdict holds UniFi's fabric and that are missing, stale or
+# ambiguous (issue 75). Same per read timeout and concurrency, and the whole
+# refresh is capped by this budget; whatever is not read in time keeps its
+# cached verdict.
+FABRIC_REFRESH_BUDGET = 30.0
 
 # A revoke that hangs must not hold the sync lock forever.
 REVOKE_TIMEOUT = 10.0
@@ -552,16 +558,74 @@ class FabricReader:
                     node,
                     unifi_fabric=cached.unifi_fabric,
                     fabric_count=cached.fabric_count,
+                    fabric_cached=True,
                 )
             async with semaphore:
                 read = await _async_read_fabrics(call, node.node_id)
             if read is None:
                 self._cache.pop(node.node_id, None)
-                return replace(node, unifi_fabric=None, fabric_count=None)
+                return replace(
+                    node, unifi_fabric=None, fabric_count=None, fabric_cached=False
+                )
             self._cache[node.node_id] = _FabricRead(dt_util.utcnow(), *read)
-            return replace(node, unifi_fabric=read[0], fabric_count=read[1])
+            return replace(
+                node, unifi_fabric=read[0], fabric_count=read[1], fabric_cached=False
+            )
 
         return list(await asyncio.gather(*(one(node) for node in node_list)))
+
+    async def async_refresh_nodes(
+        self,
+        hass: HomeAssistant,
+        nodes: Iterable[HaMatterNode],
+        wanted: Callable[[HaMatterNode], bool],
+        *,
+        budget: float | None = None,
+    ) -> list[HaMatterNode]:
+        """Read the wanted nodes again without the cache, for a manual report.
+
+        Only available nodes are read, at most FABRIC_READ_CONCURRENCY at a
+        time, each within FABRIC_READ_TIMEOUT and all within budget seconds
+        (FABRIC_REFRESH_BUDGET by default).
+        A read that fails or does not finish in time keeps the node exactly
+        as it was (its cached verdict, still marked cached): a failed refresh
+        never turns a present fabric into unknown or absent. Report only: the
+        read right before a window is async_update_nodes with fresh=True.
+        """
+        node_list = list(nodes)
+        call = _fabrics_call(get_matter_client(hass))
+        picked = [n for n in node_list if n.available and wanted(n)]
+        if call is None or not picked:
+            return node_list
+        semaphore = asyncio.Semaphore(FABRIC_READ_CONCURRENCY)
+        done: dict[int, _FabricRead] = {}
+
+        async def one(node: HaMatterNode) -> None:
+            async with semaphore:
+                read = await _async_read_fabrics(call, node.node_id)
+            if read is not None:
+                entry = _FabricRead(dt_util.utcnow(), *read)
+                self._cache[node.node_id] = entry
+                done[node.node_id] = entry
+
+        try:
+            async with asyncio.timeout(
+                FABRIC_REFRESH_BUDGET if budget is None else budget
+            ):
+                await asyncio.gather(*(one(node) for node in picked))
+        except TimeoutError:
+            _LOGGER.debug("Fabric refresh did not finish in time")
+        return [
+            replace(
+                node,
+                unifi_fabric=entry.unifi_fabric,
+                fabric_count=entry.fabric_count,
+                fabric_cached=False,
+            )
+            if (entry := done.get(node.node_id)) is not None
+            else node
+            for node in node_list
+        ]
 
 
 async def _async_read_fabrics(

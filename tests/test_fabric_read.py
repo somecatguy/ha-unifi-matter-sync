@@ -289,7 +289,10 @@ async def test_cache_second_report_and_expiry(
     fake_matter_client: FabricMatterClient,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    fake_matter_client.fabric_tables = {GLOBE: UNIFI_TABLE}
+    # PLUGG holds UniFi's fabric but is matched: its cached verdict is kept.
+    # (A missing device with UniFi's fabric is read again by a manual report,
+    # issue 75; see test_report_refresh.py.)
+    fake_matter_client.fabric_tables = {PLUGG: UNIFI_TABLE}
     first = await _call(hass)
     calls = len(fake_matter_client.fabric_calls)
     freezer.tick(timedelta(minutes=29))

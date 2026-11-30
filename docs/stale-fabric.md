@@ -55,6 +55,18 @@ every controller's entry.
   bridges, non Thread, test and ignored nodes are skipped. A sleepy device
   is read on demand when you target it. An unavailable device is never read,
   because the Matter server would only return the filtered cache for it;
+- a manual report (the Run report button, or the `sync` service as a
+  report, which is the default) reads again, without the cache, every
+  device whose cached result holds UniFi's fabric and that is missing,
+  `stale_unifi_fabric` or ambiguous. Only those devices are read, with the
+  same timeout and limit of 3 at a time, and the whole refresh stops after
+  30 seconds. A read that fails or does not finish in time keeps the cached
+  result: a failed read never makes UniFi's fabric count as removed.
+  Automatic runs keep using the cache;
+- when the result for a device came from the cache, the
+  `stale_unifi_fabric` and `missing_unconfirmed` messages end with: "This
+  fabric reading came from the cache and can be up to 30 minutes old; run
+  the report by hand (button or sync service) to read it again.";
 - right before a commissioning window would be opened, the target node is
   always read again without the cache;
 - a read that fails, times out or returns something that cannot be parsed
@@ -139,8 +151,10 @@ effect (behaviour is then the same as before).
    **Hantera nätstrukturer**).
 4. Remove only the fabric whose vendor is **Ubiquiti Inc.** (or labelled
    UniFi).
-5. Run the report again. The device should now be reported as missing, and
-   write mode can add it.
+5. Run the report again by hand (button or `sync` service). It reads the
+   device's fabric table again, so the device is reported as missing right
+   away, without a reload, and write mode can add it. An automatic run may
+   still show the old result for up to 30 minutes.
 
 ## What never to remove
 
