@@ -15,6 +15,7 @@ from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from .autosync import AutoSync
+from .card import async_register_card
 from .const import (
     AUTO_NOTIFICATION_ID,
     DOMAIN,
@@ -51,8 +52,9 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register services once."""
+    """Register services and the topology card once."""
     async_setup_services(hass)
+    await async_register_card(hass)
     return True
 
 

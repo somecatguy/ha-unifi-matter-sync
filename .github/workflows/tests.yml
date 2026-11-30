@@ -22,4 +22,7 @@ jobs:
         env:
           # The Matter client contract tests must run here, never skip.
           UNIFI_MATTER_REQUIRE_CLIENT: "1"
+          # The topology card JS tests run with the runner's preinstalled
+          # node and must not skip either.
+          UNIFI_MATTER_REQUIRE_NODE: "1"
         run: pytest --cov --cov-report=term-missing -rs

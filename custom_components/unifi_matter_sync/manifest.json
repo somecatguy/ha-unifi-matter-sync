@@ -1,6 +1,7 @@
 {
   "domain": "unifi_matter_sync",
   "name": "UniFi Matter Sync",
+  "after_dependencies": ["frontend", "http"],
   "codeowners": ["@somecatguy"],
   "config_flow": true,
   "dependencies": ["matter"],
