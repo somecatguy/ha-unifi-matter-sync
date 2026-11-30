@@ -2,20 +2,42 @@
 
 from __future__ import annotations
 
+import re
+import sys
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    __version__ as HA_VERSION,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.loader import async_get_integration
 
 from .const import (
+    AUTO_ADD_MIN_RUNS,
+    AUTO_ADD_MIN_SPAN,
     AUTO_SYNC_INTERVAL_DEFAULT,
     CONF_FINGERPRINT,
+    CONF_WRITE_MODE,
+    CONSOLE_MIN_UPTIME,
+    DOMAIN,
+    HEALTH_INTERVAL_DEFAULT,
+    HEALTH_POLLING_DEFAULT,
+    OPT_ALLOW_UNTESTED_VERSION,
+    OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_AUTO_SYNC,
     OPT_AUTO_SYNC_INTERVAL,
+    OPT_DIAGNOSTICS_NAMES,
+    OPT_HEALTH_INTERVAL,
+    OPT_HEALTH_POLLING,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_NOTIFY_SERVICE,
+    OPT_SLEEPY_MODELS,
+    WRITE_MODE_REPORT_ONLY,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
 from .health import ThreadHealthCoordinator
@@ -53,6 +75,24 @@ TO_REDACT = {
 }
 
 
+_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9 _-]")
+_NAME_DIGITS = re.compile(r"\d{4,}")
+NAME_MAX_LENGTH = 32
+
+
+def sanitize_name(name: str) -> str:
+    """Return a device name reduced to a harmless label.
+
+    Only ASCII letters, digits, space, hyphen and underscore survive, digit
+    runs of four or more (they could be part of a code or a serial) become
+    one hash sign and the result is cut to NAME_MAX_LENGTH. A name can still
+    hold a person's name: names are off in diagnostics unless asked for.
+    """
+    text = _NAME_UNSAFE.sub("?", name)
+    text = _NAME_DIGITS.sub("#", text)
+    return text[:NAME_MAX_LENGTH]
+
+
 def _health_counts(health: ThreadHealthCoordinator) -> dict[str, Any]:
     """Thread health polling state and counts only: no names, ids or addresses."""
     data = health.data
@@ -76,12 +116,46 @@ def _health_counts(health: ThreadHealthCoordinator) -> dict[str, Any]:
     }
 
 
+def _state_counts(report: Any) -> dict[str, int]:
+    """Return how many results are in each state (every state, zeros too)."""
+    return {state.value: report.count(state) for state in MatchState}
+
+
+def _settings(entry: UnifiMatterSyncConfigEntry) -> dict[str, Any]:
+    """Return the options as booleans, counts and keywords. No targets."""
+    options = entry.options
+    return {
+        "write_mode": options.get(
+            CONF_WRITE_MODE, entry.data.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY)
+        ),
+        "auto_sync": bool(options.get(OPT_AUTO_SYNC, False)),
+        "auto_sync_interval_minutes": str(
+            options.get(OPT_AUTO_SYNC_INTERVAL, AUTO_SYNC_INTERVAL_DEFAULT)
+        ),
+        # Whether a target is set, never which service it is.
+        "notify_configured": bool(options.get(OPT_NOTIFY_SERVICE)),
+        "health_polling": bool(options.get(OPT_HEALTH_POLLING, HEALTH_POLLING_DEFAULT)),
+        "health_interval_minutes": options.get(
+            OPT_HEALTH_INTERVAL, HEALTH_INTERVAL_DEFAULT
+        ),
+        "allow_untested_version": bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
+        "allow_untested_version_write": bool(
+            options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
+        ),
+        "ignored_devices_count": len(options.get(OPT_IGNORED_DEVICES) or ()),
+        "manual_mappings_count": len(options.get(OPT_MANUAL_MAPPINGS) or ()),
+        "sleepy_models_count": len(options.get(OPT_SLEEPY_MODELS) or ()),
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry
 ) -> dict[str, Any]:
     """Return redacted diagnostics for a config entry."""
     data = entry.runtime_data
     report = data.coordinator.data
+    include_names = bool(entry.options.get(OPT_DIAGNOSTICS_NAMES, False))
+    integration = await async_get_integration(hass, DOMAIN)
     report_dict: dict[str, Any] | None = None
     if report is not None:
         report_dict = {
@@ -91,6 +165,10 @@ async def async_get_config_entry_diagnostics(
             "present_offline": sum(
                 1 for r in report.results if r.state is MatchState.PRESENT_OFFLINE
             ),
+            "results_total": len(report.results),
+            "state_counts": _state_counts(report),
+            "only_in_unifi_count": len(report.only_in_unifi),
+            "warnings_count": len(report.warnings),
             "orphan_nodes": report.orphan_nodes,
             "node_list_available": report.node_list_available,
             # Counts only: how many node records name a known active client.
@@ -134,8 +212,42 @@ async def async_get_config_entry_diagnostics(
                 for c in report.only_in_unifi
             ],
         }
+    if report_dict is not None and include_names:
+        for item, result in zip(report_dict["results"], report.results, strict=True):
+            item["device_name"] = sanitize_name(result.node.name)
+    store = data.store
     return async_redact_data(
         {
+            "versions": {
+                "integration": str(integration.version),
+                "home_assistant": HA_VERSION,
+                "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+                "unifi_network": report.controller_version
+                if report is not None
+                else None,
+            },
+            "settings": _settings(entry),
+            "debounce": {
+                "min_runs": AUTO_ADD_MIN_RUNS,
+                "min_span_minutes": int(AUTO_ADD_MIN_SPAN.total_seconds() // 60),
+                "console_min_uptime_minutes": int(
+                    CONSOLE_MIN_UPTIME.total_seconds() // 60
+                ),
+            },
+            # Booleans and counts only: never the fabric id.
+            "matter_fabric": {
+                "known": store.fabric is not None,
+                "records_of_other_fabrics": store.other_fabric_count,
+            },
+            "store_sizes": {
+                "mapping_count": len(store.mappings),
+                "pending": store.pending_count,
+                "added_records": len(store.added),
+                "last_missing": len(store.last_missing),
+                "auto_paused": store.auto_pause is not None,
+                "write_latched": store.write_latch is not None,
+            },
+            "names_included": include_names,
             "entry": {
                 "title": "redacted",
                 "data": dict(entry.data),

@@ -60,6 +60,10 @@ AUTO_ADD_MIN_RUNS: Final = 2
 AUTO_ADD_MIN_SPAN: Final = timedelta(minutes=10)
 CONSOLE_MIN_UPTIME: Final = timedelta(minutes=15)
 
+# Diagnostics: add sanitised device names to the download. Off by default and
+# not part of the options screen; read from the stored options only.
+OPT_DIAGNOSTICS_NAMES: Final = "diagnostics_include_names"
+
 # Thread health polling (read only): the client list plus the Thread networks,
 # one request pair per poll. On by default, every 5 minutes.
 OPT_HEALTH_POLLING: Final = "health_polling"
