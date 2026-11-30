@@ -91,6 +91,32 @@ After a Home Assistant restart the first request to UniFi can fail once. Run
 the report again. Logins are throttled to at most one per 60 seconds, see
 [Safety model](safety-model.md).
 
+## The password, address or certificate changed
+
+Do not delete the integration: that also deletes its mappings, add records
+and pending add attempts. Use **Reconfigure** instead, see
+[Changing the connection](configuration.md#changing-the-connection-reconfigure).
+
+- **Rotated password or a new account:** reconfigure with the new username and
+  password. A rejected login shows "Invalid authentication" on the form and
+  changes nothing.
+- **New certificate on the console:** reconfigure (or follow the
+  re-authentication Home Assistant offers) and compare the new fingerprint
+  with your browser before you confirm. If you did not replace the certificate
+  yourself, do not confirm: something else may answer at that address.
+- **New address (DHCP change, new DNS name):** reconfigure with the new
+  address. You are always asked to confirm the fingerprint again. The flow
+  stops with "This is a different UniFi console than the configured one" if
+  the address belongs to another console; nothing is changed then.
+- **"Failed to connect" on the form:** the console was not reachable at that
+  address and port, or its certificate could not be read. Nothing was sent.
+- **"The certificate changed while connecting":** the certificate changed
+  between the fingerprint step and the login. Start the reconfigure again and
+  compare the fingerprint.
+- **Moving to a different console:** not supported by reconfigure, because the
+  stored mappings and add records belong to the old console. Remove the
+  integration and add it again.
+
 ## Other checks
 
 - Invalid authentication or access denied: the account lacks a permission, see
