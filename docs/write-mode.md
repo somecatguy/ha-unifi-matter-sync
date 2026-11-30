@@ -8,10 +8,9 @@ options and at least the **Site Admin** role for the UniFi account (see
 guards (allowlisted client, pinned TLS, write latch, store reset guard) are in
 the [Safety model](safety-model.md).
 
-Write mode has been tested only against fakes and a captured request shape,
-not against a live console, except as described in
-[Known limitations](known-limitations.md). Keep it at one device per run until
-you have seen it work on your own console.
+Write mode has been verified live on one setup (UniFi Network 11.0.104), see
+[Known limitations](known-limitations.md) for what is and is not proven. Keep
+it at one device per run until you have seen it work on your own console.
 
 ## What a write run does
 
