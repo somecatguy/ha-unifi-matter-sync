@@ -20,6 +20,9 @@ from .entity import service_device_info
 from .events import missing_entries
 from .health_sensor import async_setup_health_sensors
 
+# Coordinator based (and the auto sync listener): no parallel update limit.
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,

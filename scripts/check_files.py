@@ -18,6 +18,7 @@ def main() -> int:
     json_files = [
         COMPONENT / "manifest.json",
         COMPONENT / "strings.json",
+        COMPONENT / "icons.json",
         *sorted((COMPONENT / "translations").glob("*.json")),
         ROOT / "hacs.json",
     ]

@@ -11,7 +11,11 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory
+from homeassistant.const import (
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import Entity
@@ -57,7 +61,9 @@ def async_setup_health_sensors(
             ),
         ]
     )
-    async_setup_device_entities(hass, entry, async_add_entities, _device_sensors)
+    async_setup_device_entities(
+        hass, entry, async_add_entities, _device_sensors, Platform.SENSOR
+    )
 
 
 class ThreadSignalSensor(ThreadDeviceEntity, SensorEntity):

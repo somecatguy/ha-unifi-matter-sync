@@ -65,6 +65,11 @@ identifiers, which would create a duplicate.)
 
 A device whose UniFi client is no longer listed, or whose match is lost,
 keeps its entities, and they show **unavailable** until it matches again.
+When it has not matched in any successful poll for 24 hours, its entities
+are removed (failed polls never count). When it matches again later, new
+entities are created without a reload. When the Matter device is removed and
+recommissioned with the same node id, the entities move to the new device.
+Entities left over from before a restart are cleaned up the same way.
 
 ## Polling and load
 

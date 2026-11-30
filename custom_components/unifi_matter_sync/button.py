@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import DOMAIN
 from .coordinator import UnifiMatterSyncConfigEntry, UnifiMatterSyncCoordinator
 from .entity import service_device_info
+
+# A press sends UniFi requests: one press at a time.
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
@@ -40,5 +45,13 @@ class DryRunButton(CoordinatorEntity[UnifiMatterSyncCoordinator], ButtonEntity):
         return True
 
     async def async_press(self) -> None:
-        """Run the read-only report."""
+        """Run the read-only report; raise a translated error when it failed.
+
+        DataUpdateCoordinator.async_refresh only logs a failure, so without
+        this check a press on an unreachable console looks successful.
+        """
         await self.coordinator.async_refresh()
+        if not self.coordinator.last_update_success or self.coordinator.data is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="report_failed"
+            )

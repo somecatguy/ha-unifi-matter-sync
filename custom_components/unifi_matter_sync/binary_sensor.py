@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.binary_sensor.const import BinarySensorDeviceClass
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import Entity
@@ -15,6 +16,9 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import UnifiMatterSyncConfigEntry
 from .health import ThreadHealthCoordinator
 from .health_entity import ThreadDeviceEntity, async_setup_device_entities
+
+# Coordinator based: no parallel update limit.
+PARALLEL_UPDATES = 0
 
 
 def _device_binary_sensors(
@@ -36,7 +40,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up connectivity sensors for matched devices, also added later."""
-    async_setup_device_entities(hass, entry, async_add_entities, _device_binary_sensors)
+    async_setup_device_entities(
+        hass, entry, async_add_entities, _device_binary_sensors, Platform.BINARY_SENSOR
+    )
 
 
 class ThreadConnectivitySensor(ThreadDeviceEntity, BinarySensorEntity):

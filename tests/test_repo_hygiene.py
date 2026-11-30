@@ -148,6 +148,7 @@ def test_no_em_or_en_dashes_in_repo() -> None:
     [
         COMPONENT / "manifest.json",
         COMPONENT / "strings.json",
+        COMPONENT / "icons.json",
         COMPONENT / "translations" / "en.json",
         ROOT / "hacs.json",
     ],
