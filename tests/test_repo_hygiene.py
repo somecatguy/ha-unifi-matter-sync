@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -48,9 +49,38 @@ FORBIDDEN_PATTERNS = {
     "matter qr payload": re.compile(r"MT:[0-9A-Z.\-]{10,}"),
     "jwt": re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+"),
     "11 digit run": re.compile(r"(?<!\d)\d{11}(?!\d)"),
-    "homelab range a": re.compile(r"172\.25\."),
-    "homelab range b": re.compile(r"10\.10\.10\."),
 }
+
+
+# Private (RFC 1918) addresses are never allowed in tracked files, because a real
+# home network prefix would identify its owner. The check is generic so this file
+# names no network. Only these obviously synthetic addresses are tolerated, none
+# of which is currently used; add one here only with a justification: it must be
+# an unmistakable placeholder (all zero host bits or a documentation style value),
+# never an address copied from a real network.
+SYNTHETIC_PRIVATE_ALLOWLIST: frozenset[str] = frozenset()
+
+PRIVATE_NETWORKS = (
+    ipaddress.ip_network((".".join(["10", "0", "0", "0"]), 8)),
+    ipaddress.ip_network((".".join(["172", "16", "0", "0"]), 12)),
+    ipaddress.ip_network((".".join(["192", "168", "0", "0"]), 16)),
+)
+IPV4_ANY = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d])")
+
+
+def private_addresses(text: str) -> list[str]:
+    """Return RFC 1918 IPv4 addresses in text that are not allowlisted."""
+    found = []
+    for match in IPV4_ANY.finditer(text):
+        if any(int(g) > 255 for g in match.groups()):
+            continue
+        addr = ".".join(match.groups())
+        ip = ipaddress.ip_address(addr)
+        if any(ip in net for net in PRIVATE_NETWORKS) and (
+            addr not in SYNTHETIC_PRIVATE_ALLOWLIST
+        ):
+            found.append(addr)
+    return found
 
 
 def _files(base: Path) -> list[Path]:
@@ -74,6 +104,31 @@ def test_fixture_secret_scan(path: Path) -> None:
         assert octets[:3] in ([192, 0, 2], [198, 51, 100], [203, 0, 113]), (
             f"non RFC 5737 IPv4 in {path.name}"
         )
+
+
+def test_private_address_detector() -> None:
+    # Built from pieces so this file itself holds no private address literal.
+    a = ".".join(["10", "1", "2", "3"])
+    b = ".".join(["172", "16", "0", "9"])
+    c = ".".join(["172", "31", "255", "1"])
+    d = ".".join(["192", "168", "0", "1"])
+    assert private_addresses(f"x {a} y {b},{c} ({d})") == [a, b, c, d]
+    for ok in ("172.15.0.1", "172.32.0.1", "192.0.2.1", "8.8.8.8", "1.10.1.1.1"):
+        assert private_addresses(ok) == []
+    assert private_addresses("version 10.300.1.1") == []
+
+
+def test_no_private_addresses_in_tracked_files() -> None:
+    bad = {}
+    for path in _files(ROOT):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        hits = private_addresses(text)
+        if hits:
+            bad[str(path.relative_to(ROOT))] = len(hits)
+    assert bad == {}
 
 
 def test_no_em_or_en_dashes_in_repo() -> None:
