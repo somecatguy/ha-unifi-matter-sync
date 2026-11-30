@@ -27,7 +27,7 @@ from .coordinator import (
 )
 from .events import MissingTracker
 from .health import ThreadHealthCoordinator
-from .issues import async_create_certificate_issue
+from .issues import async_create_certificate_issue, async_sync_state_issues
 from .services import async_setup_services
 from .store import MappingStore
 from .sync import SyncManager
@@ -97,6 +97,9 @@ async def async_setup_entry(
         # An add was sent before, but the records are gone: without them a
         # device could be added twice, so write mode waits for the user.
         await sync_manager.async_latch(LATCH_STORE_RESET, None)
+    # The pause and the latch survive restarts in the store, their repair
+    # issues do not: recreate (or delete) them from the stored state.
+    async_sync_state_issues(hass, store.auto_pause, store.write_latch)
     coordinator = UnifiMatterSyncCoordinator(hass, entry, sync_manager)
     auto_sync = AutoSync(hass, entry)
     health = ThreadHealthCoordinator(hass, entry, client, sync_manager)

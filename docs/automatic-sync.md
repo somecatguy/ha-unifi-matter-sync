@@ -55,7 +55,9 @@ After any failed automatic add (`failed`, `window_failed`, `outcome_unknown`,
 `timeout`, `error` or `write_unsupported`), automatic adds pause themselves.
 The pause is stored and survives restarts. A repair issue "Automatic adds
 paused" names the outcome and the sanitized code, and a notification shows the
-device name and outcome. Automatic reports keep running, and the failed device
+device name and outcome. The repair issue is recreated from the stored pause
+every time the integration starts, so it is still there after a restart (the
+same holds for the "UniFi write mode switched off" issue of the write latch). Automatic reports keep running, and the failed device
 additionally stays blocked by the usual pending rules, so there is no retry
 storm. `in_progress_elsewhere` is not a failure: the next run simply tries
 again.
