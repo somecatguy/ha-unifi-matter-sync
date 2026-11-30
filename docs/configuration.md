@@ -1,0 +1,129 @@
+# Configuration
+
+Setup fields, entities, options and services with their fields. [Back to the README](../README.md)
+
+## Setup fields
+
+1. Enter the console address (for example `192.0.2.1` or
+   `unifi.example.invalid`), port 443, the username (for example
+   `ha-matter-sync`), the password, the site (usually `default`) and the write
+   mode. Keep `report_only` (the default) unless you want the `sync` service
+   to add devices; you can change it later in the options.
+2. The next step shows the console certificate fingerprint. Open the console
+   URL in your browser, open the certificate viewer and compare the SHA-256
+   fingerprint character by character. Only confirm if they match.
+
+For the account and its role see
+[UniFi account and permissions](unifi-account-permissions.md).
+
+## Entities
+
+- **Button** "Run report (dry run)": runs the report.
+- **Sensor** "Missing in UniFi": number of devices reported as missing.
+  Unknown until the first report.
+- **Notification** `unifi_matter_sync_report`: a table with device,
+  vendor/model, state and reason, and one line "IPv6 evidence for N of M
+  Matter nodes and K of L UniFi clients". It contains no codes, addresses or
+  serials.
+- **Sensor** "Last automatic sync": when the last automatic run happened
+  (timestamp), with the result keyword and counts as attributes. Unknown
+  until the first automatic run.
+
+Thread health sensors are described in [Thread health](thread-health.md), the
+event and repair issues for missing devices in
+[Events and notifications](events-and-notifications.md).
+
+## Options
+
+- **Settings:** write mode (`report_only` or `api`), ignored devices, sleepy
+  model words (defaults: `BILRESA`, `HEIMAN Smoke`; battery powered and ICD
+  nodes are also treated as sleepy), allow reports on an untested UniFi
+  Network version, allow writes on an untested version, "Clear pending add
+  attempts for these devices" and "Clear add records for these devices"
+  (both per device, see [Write mode](write-mode.md)). After the write latch
+  switched write mode off, the settings show `report_only`; choosing `api`
+  again clears the latch and allows one more try. Also "Automatic sync" and
+  "Automatic sync interval", see [Automatic sync](automatic-sync.md).
+- **Map a device manually:** pick a Home Assistant Matter device, then pick
+  the matching UniFi Thread client from a live list. Pick "(no manual
+  mapping)" to clear a mapping.
+
+## Services
+
+### `unifi_matter_sync.sync`
+
+Report (dry run, the default):
+
+```yaml
+action: unifi_matter_sync.sync
+data:
+  dry_run: true
+response_variable: report
+```
+
+Report on one device (sleepy devices are included when targeted):
+
+```yaml
+action: unifi_matter_sync.sync
+data:
+  device_id: 0123456789abcdef0123456789abcdef
+response_variable: report
+```
+
+Add missing devices to UniFi (write mode `api` only):
+
+```yaml
+action: unifi_matter_sync.sync
+data:
+  dry_run: false
+  confirm: true
+  max_devices: 1
+response_variable: result
+```
+
+Fields: `dry_run` (default true), `confirm` (required true for a write),
+`max_devices` (default 1, at most 10) and `device_id`.
+
+- Without `confirm: true`, in `report_only`, or after the write latch, the call
+  is refused with a translated error and nothing is sent.
+- `device_id` limits the run to that device (this is also the only way a
+  sleepy device is added).
+- There is no `timeout` field. The commissioning window is fixed at the
+  Matter server default of 300 seconds: the window is always opened with the
+  Matter server's default arguments, which are believed, but not verified,
+  to be the same call Home Assistant's own "Share device" button makes. An
+  explicit timeout failed with `UnknownError` on a real device, so no
+  timeout is passed until a shorter window is verified live. This is
+  live-sensitive and not yet verified live. The integration polls UniFi
+  every 5 seconds for the window length plus 30 seconds.
+- The response holds the report plus the per device `results`; see
+  [States and outcomes](states-and-outcomes.md).
+
+### `unifi_matter_sync.generate_share_code`
+
+Generate a share code for one device:
+
+```yaml
+action: unifi_matter_sync.generate_share_code
+data:
+  device_id: 0123456789abcdef0123456789abcdef
+  confirm: true
+response_variable: share
+```
+
+- `confirm: true` is required.
+- The window is fixed at the Matter server default of 300 seconds (no
+  `timeout` field, see above). The response still reports `timeout: 300`.
+- The code is returned **only** in the service response. It is never put in a
+  notification or a log by this integration. If you call it from an
+  automation or script with `response_variable`, the response (with the code)
+  can end up in the saved automation trace.
+- It is refused while a write run is active, and a write run is refused while
+  a share is being generated.
+- The integration revokes a window only if this call opened it and something
+  failed afterwards. If the call succeeds, the window simply expires after the
+  timeout.
+- For a sleepy device the response contains a warning: wake the device right
+  before using the code.
+- **Generating a code adds nothing to any fabric** unless someone uses the
+  code within the window.

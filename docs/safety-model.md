@@ -1,0 +1,56 @@
+# Safety model
+
+The guards built into the client and the integration, independent of write mode. [Back to the README](../README.md)
+
+Guards that only apply to adding devices are in [Write mode](write-mode.md).
+
+- **Allowlisted client.** The UniFi client can only send GET and POST, and
+  only the (method, path) pairs in an allowlist: GET for sysinfo, the active
+  client list and the Matter node list, POST for login and POST for adding one
+  Matter device. DELETE, PUT and PATCH cannot be sent at all. A contract test
+  enforces this and also forbids any delete, remove, forget, unadopt or rename
+  method.
+- **Pinned TLS.** During setup the integration fetches the console certificate
+  and shows its SHA-256 fingerprint. You compare it out of band with your
+  browser's certificate viewer for the console URL and confirm. Every later
+  connection must match it. There is no option to disable TLS verification. A
+  changed certificate stops all traffic, raises a repair issue and asks you to
+  re-authenticate and confirm the new fingerprint.
+- **Dedicated session.** The integration uses its own HTTP session and cookie
+  jar, never Home Assistant's shared session.
+- **Login throttling.** At most one login per 60 seconds, one re-login after a
+  401, and a 15 minute pause after a 429 from the console. Bad credentials go
+  straight to re-authentication and never loop.
+- **No secrets in logs.** Response bodies are never logged. Share and setup
+  codes, passwords, fingerprints and addresses never appear in logs,
+  notifications, diagnostics, exceptions or the `sync` response. UniFi returns
+  the setup code masked; the client drops that field when parsing. UniFi
+  error codes are reduced to `[A-Z0-9_]` (anything else becomes `OTHER`)
+  before they are logged or shown. Tests check this at DEBUG level and on
+  every error path.
+- **Version gate.** Only UniFi Network 11.0.104 has been tested. Any other
+  version creates a repair issue and pauses reports until you enable "Allow
+  reports on an untested UniFi Network version". Writes on an untested
+  version need a second, separate toggle, "Allow writes on an untested UniFi
+  Network version" (off by default). It is bound to the first untested
+  version it is used on and switches itself off when the detected version
+  changes. Each add record stores the Network version it was made on.
+- **Write latch.** If UniFi refuses an add with 403, 404 or 405, answers in a
+  way this version does not understand (`unexpected_response`), or lists a
+  Matter node with an unknown status (`unknown_status:<STATUS>`), write mode
+  is switched off for the entry (stored, survives restarts), a
+  `write_unsupported` repair issue names the reason and the Network version,
+  and the run returns `generate_share_code` guidance instead. When UniFi
+  accepted the add (any 2xx) but the answer was unusable, the integration
+  first waits for the outcome in the node list and latches afterwards. The
+  write endpoint is never probed with a test request.
+- **Store reset guard.** The first add sets a `write_history` marker in the
+  config entry options. If the local store later loads without its history
+  (deleted or restored from an old backup), write mode latches off with
+  reason `store_reset`, because without the add records a device could be
+  added twice. Choose write mode `api` in the options to re-arm it.
+- **Fails closed.** If the Matter integration or its client is not reachable,
+  a repair issue is raised and nothing else happens.
+- **Admin only.** Both services are registered as admin services. Note that
+  automations and scripts run in the system context, so any automation you
+  write can call them.
