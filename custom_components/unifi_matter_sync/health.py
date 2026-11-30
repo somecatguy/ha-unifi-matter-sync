@@ -40,6 +40,7 @@ from .const import (
     OPT_HEALTH_POLLING,
 )
 from .display import display_name
+from .issues import async_create_certificate_issue
 from .models import MatchOutcome, MatchState
 from .topology import BorderRouter, TopologyNode
 from .unifi.api import (
@@ -345,9 +346,6 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         if self._sync_manager.write_running:
             _LOGGER.debug("Thread health poll skipped: a write run is active")
             return self.data
-        # Late import: coordinator.py imports this module for typing only.
-        from .coordinator import async_create_certificate_issue  # noqa: PLC0415
-
         try:
             clients = await self._client.async_list_thread_clients()
             networks = await self._async_networks()

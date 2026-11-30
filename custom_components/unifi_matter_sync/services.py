@@ -26,7 +26,8 @@ from .const import (
     SERVICE_SYNC,
     SHARE_TIMEOUT_DEFAULT,
 )
-from .coordinator import UnifiMatterSyncConfigEntry, async_create_certificate_issue
+from .coordinator import UnifiMatterSyncConfigEntry
+from .issues import async_create_certificate_issue
 from .models import ApplyReport, MatchState, SyncReport
 from .unifi.api import (
     UnifiAuthError,

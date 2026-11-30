@@ -12,11 +12,11 @@ from typing import TYPE_CHECKING
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .autosync import AutoSync
-from .const import DOMAIN, ISSUE_CERTIFICATE_CHANGED
+from .const import DOMAIN
+from .issues import async_create_certificate_issue
 from .models import SyncReport
 from .store import MappingStore
 from .sync import SyncManager
@@ -46,18 +46,6 @@ class UnifiMatterSyncData:
 
 
 type UnifiMatterSyncConfigEntry = ConfigEntry[UnifiMatterSyncData]
-
-
-def async_create_certificate_issue(hass: HomeAssistant) -> None:
-    """Create the certificate changed repair issue."""
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        ISSUE_CERTIFICATE_CHANGED,
-        is_fixable=False,
-        severity=ir.IssueSeverity.ERROR,
-        translation_key=ISSUE_CERTIFICATE_CHANGED,
-    )
 
 
 class UnifiMatterSyncCoordinator(DataUpdateCoordinator[SyncReport]):

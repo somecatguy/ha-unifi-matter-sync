@@ -24,10 +24,10 @@ from .coordinator import (
     UnifiMatterSyncConfigEntry,
     UnifiMatterSyncCoordinator,
     UnifiMatterSyncData,
-    async_create_certificate_issue,
 )
 from .events import MissingTracker
 from .health import ThreadHealthCoordinator
+from .issues import async_create_certificate_issue
 from .services import async_setup_services
 from .store import MappingStore
 from .sync import SyncManager

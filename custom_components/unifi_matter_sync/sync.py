@@ -43,7 +43,6 @@ from .const import (
     DOMAIN,
     ISSUE_UNTESTED_VERSION,
     ISSUE_UNTESTED_VERSION_WRITE,
-    ISSUE_WRITE_UNSUPPORTED,
     MAX_DEVICES_DEFAULT,
     MAX_DEVICES_LIMIT,
     OPT_ALLOW_UNTESTED_VERSION,
@@ -59,6 +58,7 @@ from .const import (
 )
 from .display import display_name
 from .events import MissingTracker
+from .issues import async_create_write_unsupported_issue
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
     PRESENT_OFFLINE_MESSAGE,
@@ -720,15 +720,7 @@ class SyncManager:
         """Switch write mode off for this entry and raise the repair issue."""
         detected = version or "unknown"
         await self._store.async_latch_write(reason, detected)
-        ir.async_create_issue(
-            self._hass,
-            DOMAIN,
-            ISSUE_WRITE_UNSUPPORTED,
-            is_fixable=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_WRITE_UNSUPPORTED,
-            translation_placeholders={"reason": reason, "version": detected},
-        )
+        async_create_write_unsupported_issue(self._hass, reason, detected)
         _LOGGER.warning("UniFi write mode switched off: %s", reason)
 
     async def _async_reconcile(self, version: str | None) -> bool:

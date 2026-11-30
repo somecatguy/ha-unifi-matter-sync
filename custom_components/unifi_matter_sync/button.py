@@ -4,21 +4,11 @@ from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
 from .coordinator import UnifiMatterSyncConfigEntry, UnifiMatterSyncCoordinator
-
-
-def service_device_info(entry: UnifiMatterSyncConfigEntry) -> DeviceInfo:
-    """Return the service device for this entry."""
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name="UniFi Matter Sync",
-        entry_type=DeviceEntryType.SERVICE,
-    )
+from .entity import service_device_info
 
 
 async def async_setup_entry(

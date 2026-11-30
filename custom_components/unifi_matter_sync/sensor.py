@@ -14,9 +14,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .button import service_device_info
 from .coordinator import UnifiMatterSyncConfigEntry, UnifiMatterSyncCoordinator
 from .display import display_name
+from .entity import service_device_info
 from .events import missing_entries
 from .health_sensor import async_setup_health_sensors
 

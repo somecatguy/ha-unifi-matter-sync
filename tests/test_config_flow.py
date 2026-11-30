@@ -156,8 +156,9 @@ async def test_manifest_declares_single_config_entry() -> None:
     from custom_components.unifi_matter_sync.const import DOMAIN as D
 
     manifest = json.loads(
-        (Path(__file__).parents[1] / "custom_components" / D / "manifest.json")
-        .read_text()
+        (
+            Path(__file__).parents[1] / "custom_components" / D / "manifest.json"
+        ).read_text()
     )
     assert manifest["single_config_entry"] is True
 

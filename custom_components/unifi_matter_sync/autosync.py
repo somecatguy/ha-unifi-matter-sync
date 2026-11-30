@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components import persistent_notification
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
@@ -37,10 +36,10 @@ from .const import (
     AUTO_SYNC_INTERVAL_DEFAULT,
     AUTO_SYNC_INTERVALS,
     DOMAIN,
-    ISSUE_AUTO_SYNC_PAUSED,
     OPT_AUTO_SYNC,
     OPT_AUTO_SYNC_INTERVAL,
 )
+from .issues import async_create_auto_paused_issue, async_create_certificate_issue
 from .models import ApplyOutcome, ApplyReport, MatchState, SyncReport
 from .unifi.api import UnifiAuthError, UnifiCertificateChanged
 
@@ -222,8 +221,6 @@ class AutoSync:
 
     def _reauth(self, reason: str) -> None:
         if reason == "certificate_changed":
-            from .coordinator import async_create_certificate_issue  # noqa: PLC0415
-
             async_create_certificate_issue(self._hass)
         self._entry.async_start_reauth(self._hass)
 
@@ -249,15 +246,7 @@ class AutoSync:
 
     async def _async_pause(self, reason: str, code: str | None) -> None:
         await self._entry.runtime_data.store.async_pause_auto(reason, code)
-        ir.async_create_issue(
-            self._hass,
-            DOMAIN,
-            ISSUE_AUTO_SYNC_PAUSED,
-            is_fixable=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_AUTO_SYNC_PAUSED,
-            translation_placeholders={"reason": reason, "code": code or "none"},
-        )
+        async_create_auto_paused_issue(self._hass, reason, code)
         _LOGGER.warning("Automatic adds paused: %s", reason)
 
     def _notify_add(self, name: str, outcome: ApplyOutcome, code: str | None) -> None:
