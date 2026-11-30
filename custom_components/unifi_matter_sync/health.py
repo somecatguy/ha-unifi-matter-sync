@@ -124,13 +124,6 @@ class HealthData:
     # no successful poll for HEALTH_STALE_AFTER.
     stale_keys: frozenset[str] = frozenset()
 
-    @property
-    def primary_network(self) -> ThreadNetwork | None:
-        """Return the network with the most devices, or None."""
-        if not self.networks:
-            return None
-        return max(self.networks, key=lambda n: n.device_count or 0)
-
 
 def device_entity_node_key(entry_id: str, unique_id: str) -> str | None:
     """Return the node key of a per device entity unique id, else None."""

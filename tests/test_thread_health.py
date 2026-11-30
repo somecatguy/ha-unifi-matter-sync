@@ -11,7 +11,13 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, EntityCategory
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityCategory,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -428,7 +434,7 @@ async def test_option_changes_reschedule(
     await hass.async_block_till_done()
     await _advance(hass, freezer, FIRST)
     assert _polls(fake_unifi) == 3
-    assert _state(hass, channel) == "15"
+    assert _state(hass, channel) == STATE_UNKNOWN
     await _advance(hass, freezer, timedelta(minutes=9))
     assert _polls(fake_unifi) == 3
     await _advance(hass, freezer, timedelta(minutes=1, seconds=1))
@@ -709,9 +715,14 @@ async def test_thread_network_sensors(
     await _advance(hass, freezer, FIRST)
     state = hass.states.get(channel)
     assert state is not None
-    assert state.state == "15"  # the network with the most devices
-    assert state.attributes["network_name"] == "ExampleThread"
+    # Three networks with different channels: no single channel is right.
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["network_name"] is None
     assert state.attributes["network_count"] == 3
+    assert state.attributes["networks"][:2] == [
+        {"name": "ExampleThread", "channel": 15, "device_count": 5},
+        {"name": "ExampleGuestThread", "channel": 20, "device_count": 2},
+    ]
     assert _state(hass, count) == "7"  # 5 + 2, the broken network has none
     router_state = hass.states.get(routers)
     assert router_state is not None
@@ -760,7 +771,7 @@ async def test_availability_transitions(
     await health.async_refresh()
     await hass.async_block_till_done()
     assert _state(hass, signal1) == "-62"
-    assert _state(hass, channel) == "15"
+    assert _state(hass, channel) == STATE_UNKNOWN
 
     # Listed but offline: connectivity off, still available.
     fake_unifi.clients = [
@@ -963,6 +974,29 @@ async def test_topology_attributes_on_the_network_sensor(
     blob = mermaid + state.attributes["topology_tree"]
     assert not [leak for leak in LEAKS if leak in blob]
     assert "<" not in blob
+
+
+async def test_channel_sensor_single_and_agreeing_networks(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    nets = fake_unifi.thread_networks
+    fake_unifi.thread_networks = nets[:1]
+    await _setup(hass, config_entry, fake_unifi)
+    await _advance(hass, freezer, FIRST)
+    channel = _entity_id(hass, config_entry, "sensor", "thread_channel")
+    state = hass.states.get(channel or "")
+    assert state is not None and state.state == "15"
+    assert state.attributes["network_name"] == "ExampleThread"
+    fake_unifi.thread_networks = [nets[0], replace(nets[1], channel=15)]
+    await _advance(hass, freezer, timedelta(minutes=5))
+    state = hass.states.get(channel or "")
+    assert state is not None and state.state == "15"
+    assert state.attributes["network_name"] is None
+    assert state.attributes["network_count"] == 2
 
 
 async def test_topology_attributes_are_capped(

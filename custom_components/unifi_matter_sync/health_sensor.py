@@ -31,6 +31,9 @@ from .health_entity import (
 )
 from .topology import build_forest, render_markdown_tree, render_mermaid
 
+# The networks attribute stays small: one short entry per network.
+MAX_LISTED_NETWORKS = 10
+
 
 def _device_sensors(
     coordinator: ThreadHealthCoordinator,
@@ -116,26 +119,43 @@ class ThreadLastSeenSensor(ThreadDeviceEntity, SensorEntity):
 
 
 class ThreadChannelSensor(ThreadNetworkEntity, SensorEntity):
-    """Channel of the Thread network (the one with the most devices)."""
+    """Channel of the Thread network, when UniFi lists one network or all agree."""
 
     # Large and derived: keep them out of the recorder database.
     _unrecorded_attributes = frozenset({"topology_mermaid", "topology_tree"})
 
     @property
     def native_value(self) -> int | None:
-        """Return the channel."""
-        data = self.coordinator.data
-        primary = data.primary_network if data else None
-        return primary.channel if primary else None
+        """Return the channel; unknown when several networks differ.
+
+        With several networks no single channel is right, so the state is
+        unknown unless every listed network reports the same channel. The
+        `networks` attribute lists the channel of each network.
+        """
+        channels = {n.channel for n in self.networks}
+        if len(channels) == 1:
+            return next(iter(channels))
+        return None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the network name and how many networks UniFi lists."""
+        """Return the networks UniFi lists, with the topology."""
         data = self.coordinator.data
-        primary = data.primary_network if data else None
+        networks = self.networks
         return {
-            "network_name": display_name(primary.name) if primary else None,
-            "network_count": len(self.networks),
+            # Only meaningful with exactly one network.
+            "network_name": (
+                display_name(networks[0].name) if len(networks) == 1 else None
+            ),
+            "network_count": len(networks),
+            "networks": [
+                {
+                    "name": display_name(n.name),
+                    "channel": n.channel,
+                    "device_count": n.device_count,
+                }
+                for n in networks[:MAX_LISTED_NETWORKS]
+            ],
             **self._topology_attributes(data),
         }
 
