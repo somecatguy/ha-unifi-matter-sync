@@ -900,6 +900,13 @@ class UnifiClient:
             # Connect error: the connection was never established.
             attempt.post_sent = False
             raise
+        except UnifiError:
+            raise
+        except Exception as err:  # noqa: BLE001 - unknown outcome, never lost
+            # Not a UniFi error (for example a session closed during unload):
+            # it cannot prove the POST was not processed, so the outcome is
+            # unknown. Only the class name is kept.
+            raise UnifiAddOutcomeUnknown(type(err).__name__) from None
         else:
             _LOGGER.debug("UniFi add status %s", status)
             if status in _WRITE_UNSUPPORTED_STATUSES:
@@ -929,6 +936,12 @@ class UnifiClient:
                 if isinstance(err, UnifiWriteUnsupported)
                 else latch_reason,
                 cause=err,
+            ) from None
+        except Exception as err:  # noqa: BLE001 - unknown outcome, never lost
+            # A non UniFi error while polling (for example RuntimeError from a
+            # closed session): the add may still go on in UniFi.
+            raise UnifiAddOutcomeUnknown(
+                type(err).__name__, attempt.node_id, latch_reason=latch_reason
             ) from None
 
     @staticmethod

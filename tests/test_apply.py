@@ -370,33 +370,38 @@ async def test_abort_on_failure_and_no_further_devices(
     assert response["aborted"] is True
     assert response["results"][0]["error_code"] == "COMMISSIONING_REJECTED"
     assert fake_matter_client.open_calls == [(6, None)]
-    assert fake_matter_client.revoke_calls == [6]
+    # Issue 36/59: UniFi got the code, so the window is left to expire.
+    assert fake_matter_client.revoke_calls == []
     assert fake_unifi.calls.count("add") == 1
-    assert "revoked" in caplog.text
+    assert "window left to expire by itself" in caplog.text
     _assert_full_log(caplog)
     _assert_no_secrets(_our_logs(caplog), repr(response))
 
 
+# Issue 36/59: revoked only when the code provably never reached UniFi.
 @pytest.mark.parametrize(
-    ("outcome", "expected", "pending"),
+    ("outcome", "expected", "pending", "revoked"),
     [
-        (UnifiCommissioningFailed("COMMISSIONING_REJECTED"), "failed", True),
+        # UniFi took the code (FAILED, timeout, unknown): left to expire.
+        (UnifiCommissioningFailed("COMMISSIONING_REJECTED"), "failed", True, False),
         (
             AddResult(success=False, node_id=1000101, status=AddStatus.TIMEOUT),
             "timeout",
             True,
+            False,
         ),
-        # Nothing was sent: the block is lifted again.
-        (RuntimeError("synthetic"), "error", False),
-        (UnifiConnectionError("TimeoutError"), "error", False),
-        (UnifiAddInProgress(), "in_progress_elsewhere", False),
-        (UnifiInvalidSetupCode("bad"), "error", False),
-        (UnifiWriteUnsupported("http_403"), "write_unsupported", False),
-        # Sent, outcome unknown: stays blocked.
-        (UnifiAddOutcomeUnknown("x", 1000101), "outcome_unknown", True),
+        (UnifiAddOutcomeUnknown("x", 1000101), "outcome_unknown", True, False),
+        # Refused before processing: revoked; a 4xx blocks for the TTL.
+        (UnifiCommissioningFailed("HTTP_400"), "failed", True, True),
+        # Nothing was sent: revoked and the block is lifted again.
+        (RuntimeError("synthetic"), "error", False, True),
+        (UnifiConnectionError("TimeoutError"), "error", False, True),
+        (UnifiAddInProgress(), "in_progress_elsewhere", False, True),
+        (UnifiInvalidSetupCode("bad"), "error", False, True),
+        (UnifiWriteUnsupported("http_403"), "write_unsupported", False, True),
     ],
 )
-async def test_every_failure_path_revokes(
+async def test_failure_paths_revoke_only_when_nothing_was_processed(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
@@ -405,14 +410,16 @@ async def test_every_failure_path_revokes(
     outcome: BaseException | AddResult,
     expected: str,
     pending: bool,
+    revoked: bool,
 ) -> None:
     caplog.set_level(logging.DEBUG)
     fake_unifi.add_outcomes = [outcome]
     response = await _apply(hass)
     assert _outcomes(response) == [("Globe lamp", expected)]
     assert response["aborted"] is True
-    assert fake_matter_client.revoke_calls == [6]
-    assert "revoked" in caplog.text
+    assert fake_matter_client.revoke_calls == ([6] if revoked else [])
+    assert ("revoked" in caplog.text) is revoked
+    assert ("window left to expire by itself" in caplog.text) is not revoked
     assert (api_entry.runtime_data.store.pending_count == 1) is pending
     assert "6" not in api_entry.runtime_data.store.mappings
     _assert_full_log(caplog)
@@ -449,12 +456,15 @@ async def test_revoke_unsupported_is_logged_as_such(
         raise RuntimeError("no revoke")
 
     fake_matter_client.revoke_commissioning = broken  # type: ignore[method-assign]
-    fake_unifi.add_outcomes = [UnifiCommissioningFailed("COMMISSIONING_REJECTED")]
+    # Refused before processing, so the revoke is sent (issue 36/59).
+    fake_unifi.add_outcomes = [UnifiCommissioningFailed("HTTP_400")]
     await _apply(hass)
-    assert "revoke unsupported" in caplog.text
+    # Issue 59: a failing revoke is not reported as unsupported.
+    assert "revoke failed: RuntimeError" in caplog.text
+    assert "revoke unsupported" not in caplog.text
 
 
-async def test_cancel_revokes_and_propagates(
+async def test_cancel_after_post_does_not_revoke_and_propagates(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
@@ -466,7 +476,8 @@ async def test_cancel_revokes_and_propagates(
     manager = _manager(api_entry)
     with pytest.raises(asyncio.CancelledError):
         await manager.async_apply(None, confirm=True)
-    assert fake_matter_client.revoke_calls == [6]
+    # Issue 36: UniFi may be commissioning, so the window is left alone.
+    assert fake_matter_client.revoke_calls == []
     # F15: the lock is released and the node stays blocked, with its id.
     assert manager.busy is False
     store = api_entry.runtime_data.store

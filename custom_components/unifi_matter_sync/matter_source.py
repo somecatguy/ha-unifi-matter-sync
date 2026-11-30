@@ -689,7 +689,12 @@ async def async_open_commissioning_window(
 
 
 def _build_revoke_command() -> Any:
-    """Return an AdministratorCommissioning RevokeCommissioning command if possible."""
+    """Return an AdministratorCommissioning RevokeCommissioning command if possible.
+
+    python-matter-server's client has no revoke method; a revoke can only be
+    sent with send_device_command, which needs the chip cluster objects
+    (installed with Home Assistant's Matter integration).
+    """
     try:
         from chip.clusters import Objects as Clusters  # type: ignore[import-not-found]  # noqa: PLC0415
     except ImportError:
@@ -697,8 +702,37 @@ def _build_revoke_command() -> Any:
     return Clusters.AdministratorCommissioning.Commands.RevokeCommissioning()
 
 
+# AdministratorCommissioning StatusCode WindowNotOpen.
+_STATUS_WINDOW_NOT_OPEN = 4
+_WINDOW_NOT_OPEN_WORDS = ("windownotopen", "window_not_open", "window not open")
+
+
+def _window_not_open(err: BaseException) -> bool:
+    """Return True when a revoke failed because no window was open.
+
+    The text is only searched, never logged or kept: it may hold parameters.
+    """
+    for name in ("cluster_status", "clusterStatus"):
+        status = getattr(err, name, None)
+        if status == _STATUS_WINDOW_NOT_OPEN and not isinstance(status, bool):
+            return True
+    try:
+        text = str(err).casefold()
+    except Exception:  # noqa: BLE001 - a hostile str() must not break this
+        return False
+    return any(word in text for word in _WINDOW_NOT_OPEN_WORDS)
+
+
 async def async_revoke_commissioning(hass: HomeAssistant, node_id: int) -> bool:
-    """Best effort revoke of an open commissioning window (10 s at most)."""
+    """Best effort revoke of an open commissioning window (10 s at most).
+
+    Returns True when the revoke was sent and answered. Per the Matter spec a
+    revoke also expires an armed fail-safe, so callers send it only while no
+    other controller can be commissioning with the code. The log line tells
+    apart: no revoke path on this Matter server ("revoke unsupported"), no
+    window open any more ("window already closed") and any other failure
+    ("revoke failed" with the class name only).
+    """
     try:
         client = get_matter_client(hass)
         revoke = getattr(client, "revoke_commissioning", None)
@@ -709,11 +743,14 @@ async def async_revoke_commissioning(hass: HomeAssistant, node_id: int) -> bool:
                 command = _build_revoke_command()
                 send = getattr(client, "send_device_command", None)
                 if command is None or not callable(send):
-                    _LOGGER.info("revoke unsupported")
+                    _LOGGER.info("revoke unsupported: no revoke command available")
                     return False
                 await send(node_id, 0, command, timed_request_timeout_ms=5000)
-    except Exception:  # noqa: BLE001 - best effort only, includes TimeoutError
-        _LOGGER.info("revoke unsupported")
+    except Exception as err:  # noqa: BLE001 - best effort only, includes TimeoutError
+        if _window_not_open(err):
+            _LOGGER.info("revoke not needed: window already closed")
+        else:
+            _LOGGER.info("revoke failed: %s", type(err).__name__)
         return False
     _LOGGER.info("revoked")
     return True

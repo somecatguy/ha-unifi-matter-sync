@@ -168,14 +168,16 @@ async def test_hanging_revoke_times_out(
     fake_matter_client: FakeMatterClient,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # F7: a revoke that never answers is cut off and reported as unsupported.
+    # F7: a revoke that never answers is cut off. Issue 59: it is reported as
+    # a failure with its class name, not as unsupported.
     caplog.set_level("INFO")
     fake_matter_client.revoke_wait = asyncio.Event()  # never set
     with patch.object(matter_source, "REVOKE_TIMEOUT", 0.05):
         assert await matter_source.async_revoke_commissioning(hass, 1) is False
     assert fake_matter_client.revoke_calls == [1]
-    assert "revoke unsupported" in caplog.text
-    assert "revoked" not in caplog.text.replace("revoke unsupported", "")
+    assert "revoke failed: TimeoutError" in caplog.text
+    assert "revoke unsupported" not in caplog.text
+    assert "revoked" not in caplog.text
 
 
 async def test_fabric_and_thread_confirmation_attributes(

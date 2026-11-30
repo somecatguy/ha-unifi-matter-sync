@@ -86,6 +86,7 @@ from .unifi.api import (
     AddAttempt,
     AddStatus,
     MatterNode,
+    MatterShareCode,
     UnifiAddInProgress,
     UnifiAddOutcomeUnknown,
     UnifiAuthError,
@@ -889,14 +890,10 @@ class SyncManager:
         node: HaMatterNode,
         attempt: AddAttempt,
         since: datetime,
-        opened: bool,
+        code: MatterShareCode | None,
         window: int,
     ) -> None:
-        """Record an unclean exit and revoke when that is safe.
-
-        The window is never revoked while UniFi was last seen queued or
-        commissioning, not even after the deadline: it then expires by itself.
-        """
+        """Record an unclean exit and revoke only when that is provably safe."""
         if attempt.post_sent:
             await self._store.async_set_pending(
                 node.key,
@@ -906,11 +903,31 @@ class SyncManager:
             )
         else:
             await self._store.async_clear_pending(node.key)
-        in_progress = attempt.last_status in NODE_STATUSES_IN_PROGRESS
-        if opened and not in_progress:
-            await matter_source.async_revoke_commissioning(self._hass, node.node_id)
-        elif opened:
-            _LOGGER.info("window left open while UniFi is commissioning")
+        await self._async_revoke_if_safe(node, attempt, code)
+
+    async def _async_revoke_if_safe(
+        self,
+        node: HaMatterNode,
+        attempt: AddAttempt,
+        code: MatterShareCode | None,
+    ) -> None:
+        """Revoke a window this run opened, only if UniFi never got the code.
+
+        Per the Matter spec a revoke expires an armed fail-safe, so it would
+        abort a commissioning UniFi may have started. Once the add POST may
+        have reached UniFi (queued, commissioning, timed out, failed or an
+        unknown outcome) the window is left to expire by itself, at most the
+        window length. After expiry a revoke is pointless and is not sent.
+        """
+        if code is None:
+            return  # this run opened no window
+        if attempt.post_sent:
+            _LOGGER.info("window left to expire by itself: the add may be in UniFi")
+            return
+        if dt_util.utcnow() >= code.expires_at:
+            _LOGGER.debug("window already expired, no revoke")
+            return
+        await matter_source.async_revoke_commissioning(self._hass, node.node_id)
 
     async def _async_apply_one(
         self, node: HaMatterNode, plan: _Plan, report: SyncReport, timeout: int
@@ -962,19 +979,18 @@ class SyncManager:
         )
         await self._async_mark_write_history()
         attempt = AddAttempt()
-        opened = False
+        code: MatterShareCode | None = None
         try:
             code = await matter_source.async_open_commissioning_window(
                 self._hass, node.node_id
             )
-            opened = True
             result = await self._client.async_add_matter_device(
                 code, node.name, attempt
             )
         except UnifiCommissioningFailed as err:
             # Terminal: UniFi said FAILED (or rejected the request outright).
-            if opened:
-                await matter_source.async_revoke_commissioning(self._hass, node.node_id)
+            # Revoked only when the request was refused before processing.
+            await self._async_revoke_if_safe(node, attempt, code)
             await self._store.async_set_pending(
                 node.key,
                 PendingAttempt(
@@ -992,7 +1008,7 @@ class SyncManager:
                 message="the failed node stays in UniFi until you remove it there",
             )
         except BaseException as err:
-            await self._async_settle(node, attempt, since, opened, timeout)
+            await self._async_settle(node, attempt, since, code, timeout)
             if not isinstance(err, Exception):
                 raise
             return await self._async_unclean_result(node, err, attempt, version)
@@ -1018,7 +1034,7 @@ class SyncManager:
             )
         attempt.post_sent = True
         attempt.node_id = result.node_id
-        await self._async_settle(node, attempt, since, opened, timeout)
+        await self._async_settle(node, attempt, since, code, timeout)
         if result.latch_reason:
             await self.async_latch(result.latch_reason, version)
         return DeviceApplyResult(

@@ -253,7 +253,9 @@ def _default_fake_add(outcome: AddResult | BaseException) -> FakeAdd:
     if isinstance(outcome, UnifiAddOutcomeUnknown):
         return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
     if isinstance(outcome, UnifiCommissioningFailed):
-        return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
+        # Like the client: an HTTP 4xx answer means not processed.
+        refused = (outcome.error_code or "").startswith("HTTP_")
+        return FakeAdd(outcome, post_sent=not refused, node_id=outcome.node_id)
     if isinstance(outcome, AddResult):
         return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
     return FakeAdd(outcome)

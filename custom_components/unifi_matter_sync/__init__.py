@@ -147,6 +147,10 @@ async def async_unload_entry(
     """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        # Home Assistant cancels background tasks only after this returns, so
+        # a running automatic sync is stopped here first: it must never meet
+        # a detached session halfway through an add.
+        await entry.runtime_data.auto_sync.async_shutdown()
         entry.runtime_data.sync_manager.clear_fabric_cache()
         await entry.runtime_data.client.async_close()
     return unloaded
