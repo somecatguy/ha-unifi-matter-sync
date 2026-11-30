@@ -30,7 +30,52 @@ used while the toggle is on.
 - A run is skipped quietly while a manual report, write run or share code is
   active. Runs never overlap, and a failing run never stops the schedule.
 - The sensor "Last automatic sync" shows when the last automatic run happened
-  and its result keyword and counts as attributes.
+  and its result keyword and counts as attributes, plus why the run added
+  nothing (see [Why a run added nothing](#why-a-run-added-nothing)).
+
+## Why a run added nothing
+
+`nothing_added` alone does not say why. The "Last automatic sync" sensor has
+these attributes for that:
+
+- `adds_off_reason`: why this run was only a report, or empty when adds were
+  allowed. `report_only` (write mode is not `api`), `write_latched` (write
+  mode was switched off, see the repair issue), `adds_paused` (an earlier
+  automatic add failed, see [Pausing](#pausing)) or `auto_sync_off`.
+- `hold_reason`: why this run did not count for the debounce, or empty.
+  `no_fabric` (Home Assistant's Matter fabric is unknown),
+  `console_restarted` (the Network application has been up less than 15
+  minutes), `uptime_unknown` (UniFi did not report its uptime),
+  `node_list_unreadable` (UniFi's Matter node list could not be read),
+  `empty_node_list` (that list is empty while Thread clients are listed) or
+  `blocked` (the report or the write run was blocked, for example an
+  untested UniFi Network version).
+- `devices`: one entry per device that is missing, stale, or skipped as
+  sleepy, unavailable or recently added (`pending`), at most 20; the number
+  left out is in `devices_not_listed`. Each entry has:
+  - `name`: the device name, sanitised like in the report;
+  - `outcome`: `not_settled`, `skipped`, `stale_unifi_fabric`,
+    `fabric_unknown`, `added`, `failed` or another write run outcome (see
+    [States and outcomes](states-and-outcomes.md#write-run-results));
+  - `reason`: for `not_settled` the hold reason or `debounce` (seen in too
+    few runs so far); for `skipped` one of `add_record`, `pending_attempt`,
+    `mapping`, `thread_not_confirmed`, `fabrics_full`,
+    `missing_unconfirmed`, `one_add_per_run`, `sleepy`, `unavailable`,
+    `pending`, or the `adds_off_reason`;
+  - `observations`: in how many automatic runs in a row the device was
+    confirmed missing;
+  - `earliest_add`: for a device the debounce is still holding, the earliest
+    run time at which an automatic add is allowed, assuming every run until
+    then confirms the device missing and nothing holds. Empty otherwise.
+
+`skipped` with `add_record` means the integration added this device before.
+The report says "has an add record, clear it in the integration settings if
+you removed it from UniFi on purpose": clear it under "Clear add records for
+these devices" in the options.
+
+The attributes hold only names, keywords, counts and times, never a node id,
+code or address. `devices` and `devices_not_listed` are not recorded in the
+history database.
 
 ## Debounce: one report is not enough
 

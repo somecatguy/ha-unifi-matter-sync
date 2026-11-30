@@ -58,6 +58,28 @@ mesh (the read times out after 8 seconds), or the Matter server has no
 table readable on N of M Matter nodes" counts the device; open **Manage
 fabrics** in Home Assistant to see whether its table loads at all.
 
+## An automatic run says `nothing_added`
+
+Open the "Last automatic sync" sensor's attributes. `adds_off_reason` says
+whether the run was only a report (write mode `report_only`, latched or
+paused), `hold_reason` says whether the console or the lists were not
+trusted in this run (restarted recently, uptime unknown, node list
+unreadable or empty, Matter fabric unknown, blocked), and `devices` has one
+entry per missing device with its outcome, reason, observation count and
+`earliest_add`. A device with `not_settled` and reason `debounce` is added
+by the first run at or after its `earliest_add`. A device `skipped` with
+`add_record` was added by this integration before; if you removed it from
+UniFi on purpose, clear its add record in the options. See
+[Why a run added nothing](automatic-sync.md#why-a-run-added-nothing).
+
+## The report still says `stale_unifi_fabric` after removing the fabric
+
+Run the report by hand (the button or the `sync` service). A manual report
+reads the fabric table of such a device again, so it shows as missing
+right away. Automatic runs use a cached reading that can be up to 30
+minutes old, and their message says so. See
+[Stale UniFi fabric](stale-fabric.md).
+
 ## A device stays `pending_retry`
 
 An earlier add may have reached UniFi and its outcome is still unknown. A

@@ -51,7 +51,14 @@ address.
   to see whether the Matter server can open a window at all.
 - `mapped_client_absent` and `already_added` mean the device has a mapping or
   an add record but UniFi no longer lists the client; see
-  [Write mode](write-mode.md).
+  [Write mode](write-mode.md). For `already_added` the run line and the
+  report row say "has an add record, clear it in the integration settings
+  if you removed it from UniFi on purpose".
+- `not_settled` (automatic runs only) means the debounce still holds the
+  device. The "Last automatic sync" sensor lists, per device, the outcome,
+  the reason, the observation count and the earliest time an automatic add
+  is allowed; see
+  [Why a run added nothing](automatic-sync.md#why-a-run-added-nothing).
 - `thread_not_confirmed` and `fabrics_full` are described in
   [Write mode](write-mode.md).
 - `fabric_unknown` means the device's fabric table could not be read right

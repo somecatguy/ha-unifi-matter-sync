@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import ipv6
-from .const import PENDING_WINDOW
+from .const import FABRIC_CACHE_TTL, PENDING_WINDOW
 from .models import (
     FabricEvidence,
     HaMatterNode,
@@ -114,6 +114,19 @@ STALE_UNIFI_FABRIC_MESSAGE = (
     "fabric in Home Assistant (device menu, Manage fabrics), then run the "
     "report again."
 )
+# Appended to the two messages above when the fabric verdict came from the
+# in memory cache (issue 75). A manual report reads such devices again.
+FABRIC_CACHED_NOTE = (
+    "This fabric reading came from the cache and can be up to "
+    f"{int(FABRIC_CACHE_TTL.total_seconds() // 60)} minutes old; run the report "
+    "by hand (button or sync service) to read it again."
+)
+
+
+def _fabric_message(message: str, node: HaMatterNode) -> str:
+    """Return message, with the cache note when the verdict was cached."""
+    return f"{message} {FABRIC_CACHED_NOTE}" if node.fabric_cached else message
+
 
 type BucketKey = tuple[str, str]
 type NameKey = tuple[str, str, str]
@@ -804,12 +817,12 @@ def _stale_fabric_rule(result: MatchResult, absence: _AbsenceEvidence) -> MatchR
             result.node,
             MatchState.MISSING,
             strength=result.strength,
-            message=UNIFI_FABRIC_UNCONFIRMED_MESSAGE,
+            message=_fabric_message(UNIFI_FABRIC_UNCONFIRMED_MESSAGE, result.node),
             unconfirmed=True,
         )
     return MatchResult(
         result.node,
         MatchState.STALE_UNIFI_FABRIC,
         strength=result.strength,
-        message=STALE_UNIFI_FABRIC_MESSAGE,
+        message=_fabric_message(STALE_UNIFI_FABRIC_MESSAGE, result.node),
     )

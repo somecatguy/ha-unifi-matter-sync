@@ -43,6 +43,9 @@ class HaMatterNode:
     # are kept, never a fabric id, key, node id or label.
     unifi_fabric: bool | None = None
     fabric_count: int | None = None
+    # True when unifi_fabric came from FabricReader's in memory cache, so the
+    # reading can be up to FABRIC_CACHE_TTL old.
+    fabric_cached: bool = False
 
     @property
     def fabrics_full(self) -> bool:
