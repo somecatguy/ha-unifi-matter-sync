@@ -263,6 +263,16 @@
       "name": "Setup doctor",
       "description": "Read only preflight of the whole chain: Matter, UniFi, the account role, write mode and automatic sync. Returns one status, detail and fix hint per check and posts a summary notification. Changes nothing.",
       "fields": {}
+    },
+    "guide_sleepy_device": {
+      "name": "Guide sleepy device add",
+      "description": "Checks that one sleepy or battery device is confirmed missing in UniFi and returns step by step instructions to add it by hand. Read only: it opens no commissioning window, never handles a pairing code and changes nothing.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The sleepy Matter device to add by hand."
+        }
+      }
     }
   },
   "exceptions": {

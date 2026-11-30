@@ -1,4 +1,4 @@
-"""Admin-only services: sync (report, or guarded write) and generate_share_code."""
+"""Admin-only services: sync, generate_share_code, doctor and guide_sleepy_device."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 import probatio
 
-from . import matter_source
+from . import guide, matter_source
 from .const import (
     ATTR_CONFIRM,
     ATTR_DEVICE_ID,
@@ -58,6 +58,7 @@ SHARE_SCHEMA = probatio.Schema(
 )
 
 DOCTOR_SCHEMA = probatio.Schema({})
+GUIDE_SCHEMA = probatio.Schema({probatio.Required(ATTR_DEVICE_ID): cv.string})
 
 SLEEPY_WARNING = (
     "This device is sleepy. Wake it (for example press its button) right "
@@ -260,6 +261,13 @@ async def _async_doctor(call: ServiceCall) -> dict[str, Any]:
     return summarize(await async_run_doctor(call.hass))
 
 
+async def _async_guide_sleepy_device(call: ServiceCall) -> dict[str, Any]:
+    """Return manual add guidance for one sleepy device. Read only, no code."""
+    entry = _get_entry(call.hass)
+    result = await guide.async_guide(call.hass, entry, call.data[ATTR_DEVICE_ID])
+    return result.as_response()
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the admin services."""
@@ -285,5 +293,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_DOCTOR,
         _async_doctor,
         schema=DOCTOR_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        guide.SERVICE_GUIDE_SLEEPY_DEVICE,
+        _async_guide_sleepy_device,
+        schema=GUIDE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
