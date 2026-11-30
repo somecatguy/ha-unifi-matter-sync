@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -154,7 +155,9 @@ async def test_revoke_paths(
 
 
 def test_build_revoke_command_without_chip() -> None:
-    assert matter_source._build_revoke_command() is None
+    # The real chip package may be installed (contract tests); hide it.
+    with patch.dict(sys.modules, {"chip": None, "chip.clusters": None}):
+        assert matter_source._build_revoke_command() is None
 
 
 async def test_node_id_for_device_unknown(hass: HomeAssistant) -> None:

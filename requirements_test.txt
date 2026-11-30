@@ -6,3 +6,7 @@ ruff==0.17.6
 mypy==2.4.1
 pyyaml
 pillow
+# The real Matter client, for tests/test_matter_client_contract.py. Keep this
+# equal to the version in homeassistant/components/matter/manifest.json of the
+# Home Assistant core pinned above (2026.10.4 requires 1.4.0).
+matter-python-client==1.4.0

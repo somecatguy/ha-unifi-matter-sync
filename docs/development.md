@@ -26,10 +26,46 @@ binds to 127.0.0.1 only.
 
 ## Tests
 
-Tests run against fakes of the Matter client and the UniFi console. Tests for
+Most tests run against fakes of the Matter client and the UniFi console.
+`tests/test_matter_client_contract.py` is the exception: it runs against the
+real `matter-python-client` package and the real Home Assistant matter
+component source (see below). Tests for
 safety rules are written so that removing the rule makes a test fail: a
 mutation style check, where you break the code or a documentation link on
 purpose and confirm that the test goes red before you restore it.
+
+### Matter client contract tests
+
+`matter_source.py` reaches the Matter integration through private internals,
+so the fakes alone cannot notice when they drift. The contract tests import the
+real packages and assert what `matter_source.py` relies on:
+
+- `MatterEntryData` has an `adapter` field, `MatterAdapter` sets
+  `matter_client`, and `get_matter_client` works on real objects.
+- `MatterClient.get_nodes` is a plain method, `get_matter_fabrics(node_id)`,
+  `open_commissioning_window(node_id)` (all other parameters defaulted) and
+  `send_device_command(node_id, endpoint_id, command, timed_request_timeout_ms)`
+  keep the signatures we call, and the test fakes keep the real parameter
+  names.
+- `MatterNode`, `MatterNodeData`, `MatterFabricData`, `CommissioningParameters`
+  and `BasicInformation` have the fields we read.
+- The attribute paths (`0/62/1`, `0/62/2`, `0/62/3`, `0/51/0`, `0/49/65532`),
+  cluster ids, feature bits, struct field ids, the Thread interface type and the
+  WindowNotOpen status code equal the real cluster definitions.
+- The revoke command is the real `AdministratorCommissioning`
+  `RevokeCommissioning`, a timed command.
+
+The package version must equal the one that the pinned Home Assistant core
+requires in `homeassistant/components/matter/manifest.json` (core 2026.10.4
+requires `matter-python-client==1.4.0`), so update both together in
+`requirements_test.txt`. Without the package the tests skip with a clear
+reason. CI sets `UNIFI_MATTER_REQUIRE_CLIENT=1`, which turns a missing package
+into a failure, so the tests always run there.
+
+What cannot be checked statically: the behaviour of a live Matter server, the
+text and attributes of errors raised for a closed window (the client only
+carries `error_code`, so the window-not-open check relies on message text), and
+core versions newer than the pinned one.
 
 ## CI
 
