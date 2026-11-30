@@ -81,7 +81,12 @@ from .models import (
     SyncReport,
 )
 from .notify import async_publish_report
-from .store import MappingStore, PendingAttempt
+from .store import (
+    STAGE_POST_STARTED,
+    STAGE_WINDOW_REQUESTED,
+    MappingStore,
+    PendingAttempt,
+)
 from .unifi.api import (
     AddAttempt,
     AddStatus,
@@ -151,9 +156,22 @@ _SESSION_MESSAGE = (
 RECONCILE_SKEW_BEFORE = timedelta(seconds=120)
 RECONCILE_SLACK_AFTER = timedelta(seconds=60)
 ADD_GRACE = timedelta(seconds=30)
+# An unresolved attempt without a node id is released automatically only
+# this long after its window, grace and slack ended, and only when nothing
+# can have come of it (see SyncManager._release_reason).
+RELEASE_MARGIN = timedelta(hours=1)
 # created_at is only trusted as epoch milliseconds inside this range
 # (2001 to 5138), anything else keeps the attempt blocked.
 _MS_MIN, _MS_MAX = 10**12, 10**14
+
+
+def _window_end(attempt: PendingAttempt) -> datetime:
+    window = timedelta(seconds=attempt.window_seconds or SHARE_TIMEOUT_DEFAULT)
+    return attempt.since + window + ADD_GRACE
+
+
+def _window_over(attempt: PendingAttempt, now: datetime) -> bool:
+    return now >= _window_end(attempt)
 
 
 def _time_candidates(
@@ -685,7 +703,7 @@ class SyncManager:
         )
         plan = await self._async_build(None, target_node_ids=targets, for_write=True)
         if not plan.report.blocked_reason and await self._async_reconcile(
-            plan.report.controller_version
+            plan.report.controller_version, plan.nodes
         ):
             plan = await self._async_build(
                 None, target_node_ids=targets, for_write=True
@@ -801,7 +819,9 @@ class SyncManager:
         async_create_write_unsupported_issue(self._hass, reason, detected)
         _LOGGER.warning("UniFi write mode switched off: %s", reason)
 
-    async def _async_reconcile(self, version: str | None) -> bool:
+    async def _async_reconcile(
+        self, version: str | None, ha_nodes: Sequence[HaMatterNode] = ()
+    ) -> bool:
         """Resolve attempts whose outcome was unknown, using the node list.
 
         Without a node id, a node is adopted only when it was created during
@@ -809,10 +829,23 @@ class SyncManager:
         in the digits of the code this process sent (compared by tag). Any
         other candidate is someone else's add: never adopted. No candidate
         with the suffix, several, or no tag (after a restart) keep it blocked.
+
+        An attempt that provably never reached UniFi is released (see
+        _release_reason); every other one stays blocked.
         """
         unresolved = {k: p for k, p in self._store.pending.items() if p.unresolved}
         if not unresolved:
             return False
+        now = dt_util.utcnow()
+        released = False
+        for key, attempt in list(unresolved.items()):
+            if _window_over(attempt, now) and attempt.stage == STAGE_WINDOW_REQUESTED:
+                # The code never left Home Assistant and the window is over.
+                await self._release(key, "no code was sent")
+                del unresolved[key]
+                released = True
+        if not unresolved:
+            return released
         try:
             nodes = await self._client.async_list_matter_nodes()
         except UnifiError as err:
@@ -828,12 +861,17 @@ class SyncManager:
             for r in self._store.added.values()
             if r.unifi_node_id is not None
         }
-        changed = False
+        changed = released
+        fabrics = {n.key: n.unifi_fabric for n in ha_nodes}
         for key, attempt in unresolved.items():
             node_id = attempt.unifi_node_id
             if node_id is None:
                 found = _time_candidates(attempt, nodes, claimed)
                 if found is None:
+                    continue
+                if not found and self._never_arrived(attempt, now, fabrics.get(key)):
+                    await self._release(key, "nothing arrived in UniFi")
+                    changed = True
                     continue
                 tag = self._code_tags.get(key)
                 ours = [n for n in found if tag is not None and n.setup_code_tag == tag]
@@ -892,6 +930,30 @@ class SyncManager:
         await self._async_learn(outcome)
         result = next(r for r in outcome.results if r.node.node_id == node.node_id)
         return result, unifi_nodes
+
+    @staticmethod
+    def _never_arrived(
+        attempt: PendingAttempt, now: datetime, unifi_fabric: bool | None
+    ) -> bool:
+        """Return True when a sent attempt provably came to nothing.
+
+        Called only after the node list was read and every node in it has a
+        plausible created_at with none inside the attempt. On top, the
+        attempt's window, grace and slack ended RELEASE_MARGIN ago, and the
+        device's fabric table was read without UniFi's fabric. Anything
+        unknown keeps the block. A later add still needs the fresh fabric
+        read and the strict node list right before its window.
+        """
+        return (
+            now >= _window_end(attempt) + RECONCILE_SLACK_AFTER + RELEASE_MARGIN
+            and unifi_fabric is False
+        )
+
+    async def _release(self, key: str, why: str) -> None:
+        await self._store.async_clear_pending(key)
+        self._code_tags.pop(key, None)
+        # Only the reason; no node id, key or code.
+        _LOGGER.info("Pending add attempt released: %s", why)
 
     def _remember_code(self, key: str, code: MatterShareCode) -> None:
         """Keep only the tag of the code's last four digits, in memory."""
@@ -996,7 +1058,8 @@ class SyncManager:
         since = dt_util.utcnow()
         # Blocked before anything is sent, so a crash mid add stays blocked.
         await self._store.async_set_pending(
-            node.key, PendingAttempt(since, window_seconds=timeout)
+            node.key,
+            PendingAttempt(since, window_seconds=timeout, stage=STAGE_WINDOW_REQUESTED),
         )
         await self._async_mark_write_history()
         attempt = AddAttempt()
@@ -1006,6 +1069,12 @@ class SyncManager:
                 self._hass, node.node_id
             )
             self._remember_code(node.key, code)
+            # From here the code may reach UniFi: written before the client
+            # gets it, so a restart after this point stays blocked.
+            await self._store.async_set_pending(
+                node.key,
+                PendingAttempt(since, window_seconds=timeout, stage=STAGE_POST_STARTED),
+            )
             result = await self._client.async_add_matter_device(
                 code, node.name, attempt
             )

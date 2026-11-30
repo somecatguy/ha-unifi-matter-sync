@@ -26,6 +26,7 @@ from custom_components.unifi_matter_sync.unifi.api import (
     UnifiControllerInfo,
     UnifiThreadClient,
     manual_code_tag,
+    masked_code_tag,
 )
 from custom_components.unifi_matter_sync.unifi.client import (
     parse_matter_node,
@@ -50,6 +51,11 @@ FAKE_FABRIC = "00000000000000AA"
 OUR_MASKED_CODE = "*******" + FAKE_MANUAL_CODE[-4:]
 OUR_CODE_TAG = manual_code_tag(FAKE_MANUAL_CODE)
 FOREIGN_MASKED_CODE = "*******0000"
+
+
+def masked_tag_foreign() -> str | None:
+    """Return the tag of a masked code that is not ours."""
+    return masked_code_tag(FOREIGN_MASKED_CODE)
 
 
 _SCRUB = (

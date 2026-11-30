@@ -21,14 +21,24 @@ class WriteLatch(TypedDict):
     version: str
 
 
+# How far an attempt got. Before the code is handed to the UniFi client the
+# stage is window_requested: nothing can have reached UniFi. From then on it
+# is post_started: the POST may have been sent. Unknown or missing values
+# (older stores) read as post_started, the cautious one.
+STAGE_WINDOW_REQUESTED = "window_requested"
+STAGE_POST_STARTED = "post_started"
+_STAGES = frozenset({STAGE_WINDOW_REQUESTED, STAGE_POST_STARTED})
+
+
 @dataclass(frozen=True, slots=True)
 class PendingAttempt:
     """An add attempt for one HA node.
 
     `unresolved` means the POST may have reached UniFi but the outcome is not
-    known. Such an attempt never expires: only reconcile or an explicit clear
-    in the options releases it. A resolved attempt (UniFi said FAILED) blocks
-    for the pending TTL only.
+    known. Such an attempt does not expire by time alone: reconcile, the
+    release rules in SyncManager (an attempt that provably never reached
+    UniFi) or an explicit clear in the options release it. A resolved attempt
+    (UniFi said FAILED) blocks for the pending TTL only.
     """
 
     since: datetime
@@ -36,6 +46,7 @@ class PendingAttempt:
     unresolved: bool = True
     # Commissioning window length of the attempt, bounds reconcile by time.
     window_seconds: int | None = None
+    stage: str = STAGE_POST_STARTED
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +140,9 @@ class MappingStore:
                     unifi_node_id=_opt_int(value.get("unifi_node_id")),
                     unresolved=value.get("unresolved") is not False,
                     window_seconds=_opt_int(value.get("window_seconds")),
+                    stage=stage
+                    if (stage := value.get("stage")) in _STAGES
+                    else STAGE_POST_STARTED,
                 )
         added = data.get("added")
         if isinstance(added, dict):
@@ -167,6 +181,7 @@ class MappingStore:
                         "unifi_node_id": v.unifi_node_id,
                         "unresolved": v.unresolved,
                         "window_seconds": v.window_seconds,
+                        "stage": v.stage,
                     }
                     for k, v in self._pending.items()
                 },
