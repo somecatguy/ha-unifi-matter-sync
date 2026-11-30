@@ -164,7 +164,9 @@ async def test_async_get_nodes_reads_the_fabric_table(
     )
     nodes = {n.node_id: n for n in await matter_source.async_get_nodes(hass)}
     assert (nodes[21].unifi_fabric, nodes[21].fabric_count) == (True, 2)
-    assert (nodes[22].unifi_fabric, nodes[22].fabric_count) == (False, 1)
+    # Issue 54/46: the cached table is fabric filtered, so a table without
+    # UniFi's fabric proves nothing and stays unknown.
+    assert (nodes[22].unifi_fabric, nodes[22].fabric_count) == (None, 1)
     assert (nodes[23].unifi_fabric, nodes[23].fabric_count) == (None, None)
     assert (nodes[24].unifi_fabric, nodes[24].fabric_count) == (None, None)
     text = repr(nodes[21])

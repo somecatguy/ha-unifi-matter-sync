@@ -301,12 +301,14 @@ def _notification(hass: HomeAssistant) -> str:
     return str(pn._async_get_or_create_notifications(hass)[NOTIFICATION_ID]["message"])
 
 
+# The clean plug's cached table (HA's fabric only) is fabric filtered and so
+# does not count as readable (issue 54/46): 3, not 4.
 EXPECTED_EVIDENCE = {
-    "readable": 4,
+    "readable": 3,
     "matter_nodes_total": 13,
     "unifi_fabric_present": 3,
     "stale_unifi_fabric": 2,
-    "summary": "Fabric table readable on 4 of 13 Matter nodes, UniFi fabric "
+    "summary": "Fabric table readable on 3 of 13 Matter nodes, UniFi fabric "
     "present on 3, stale UniFi fabric on 2",
 }
 

@@ -20,7 +20,8 @@ Accessed internals (unverified on the target HA version, see README):
   fabric_id), parsed tolerantly. A failed or timed out call is unknown.
 - OperationalCredentials Fabrics (0/62/1) from the cached node data, only when
   get_matter_fabrics does not exist. The cache comes from a fabric filtered
-  subscription, so it normally shows Home Assistant's own fabric only.
+  subscription, so it normally shows Home Assistant's own fabric only: it
+  counts as evidence only when it shows UniFi's fabric, otherwise unknown.
 - Device registry identifiers ("matter", "deviceid_<fabric>-<node>-MatterNodeDevice")
 """
 
@@ -412,6 +413,17 @@ def parse_fabric_data(value: Any) -> tuple[bool | None, int | None]:
     return _table_verdict(value, _fabric_data_is_unifi)
 
 
+def cached_fabric_verdict(value: Any) -> tuple[bool | None, int | None]:
+    """Return the verdict from the cached, fabric filtered 0/62/1 attribute.
+
+    The cache comes from a fabric filtered subscription: it can show that
+    UniFi's fabric is there, but never that it is absent. So False becomes
+    None (unknown) and is not counted as readable; only True is kept.
+    """
+    verdict, count = parse_fabrics(value)
+    return (True if verdict is True else None), count
+
+
 def _fabrics_call(client: Any) -> Callable[..., Any] | None:
     call = getattr(client, "get_matter_fabrics", None)
     return call if callable(call) else None
@@ -600,7 +612,9 @@ async def async_get_nodes(
         attributes = _node_attributes(raw)
         thread_confirmed = _thread_confirmed(attributes)
         unifi_fabric, fabric_count = (
-            parse_fabrics(attributes.get(_FABRICS)) if use_attribute else (None, None)
+            cached_fabric_verdict(attributes.get(_FABRICS))
+            if use_attribute
+            else (None, None)
         )
         nodes.append(
             HaMatterNode(
