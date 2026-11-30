@@ -13,7 +13,9 @@ there they must run (the CI log shows them as passed, not skipped).
 from __future__ import annotations
 
 import dataclasses
+import importlib
 import inspect
+import os
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -34,18 +36,29 @@ _REASON = (
     "need the real package (pip install -r requirements_test.txt)"
 )
 
-# importorskip returns the module, so no late imports are needed.
-client_module = pytest.importorskip("matter_server.client.client", reason=_REASON)
-node_module = pytest.importorskip("matter_server.client.models.node", reason=_REASON)
-common_models = pytest.importorskip("matter_server.common.models", reason=_REASON)
-chip_objects = pytest.importorskip("chip.clusters.Objects", reason=_REASON)
-ha_helpers = pytest.importorskip(
+
+def _require(name: str, reason: str) -> Any:
+    """Import a module, skip when absent, or fail when CI demands the package.
+
+    CI sets UNIFI_MATTER_REQUIRE_CLIENT=1 so a missing package can never turn
+    these tests into silent skips there.
+    """
+    if os.environ.get("UNIFI_MATTER_REQUIRE_CLIENT") == "1":
+        return importlib.import_module(name)
+    return pytest.importorskip(name, reason=reason)
+
+
+client_module = _require("matter_server.client.client", _REASON)
+node_module = _require("matter_server.client.models.node", _REASON)
+common_models = _require("matter_server.common.models", _REASON)
+chip_objects = _require("chip.clusters.Objects", _REASON)
+ha_helpers = _require(
     "homeassistant.components.matter.helpers",
-    reason="the Home Assistant matter component is not importable",
+    "the Home Assistant matter component is not importable",
 )
-ha_adapter = pytest.importorskip(
+ha_adapter = _require(
     "homeassistant.components.matter.adapter",
-    reason="the Home Assistant matter adapter needs matter-python-client",
+    "the Home Assistant matter adapter needs matter-python-client",
 )
 
 MatterClient: Any = client_module.MatterClient
