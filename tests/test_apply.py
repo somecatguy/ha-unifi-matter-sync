@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
+import re
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -103,15 +104,23 @@ def _assert_no_secrets(*texts: str) -> None:
         assert code_leaks(text) == [], text
 
 
+# Clock times such as 14:43:15.424231 can contain a short secret fragment by
+# chance, so timestamps are removed before the log is searched.
+_TIMESTAMP = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?"
+)
+
+
 def _assert_full_log(caplog: pytest.LogCaptureFixture) -> None:
     """The whole log (all loggers) never holds the code in any common form."""
     code = FAKE_MANUAL_CODE
+    text = _TIMESTAMP.sub("", caplog.text)
     for form in (
         *SECRETS,
         f"{code[:4]}-{code[4:7]}-{code[7:]}",
         f"{code[:4]} {code[4:7]} {code[7:]}",
     ):
-        assert form not in caplog.text
+        assert form not in text
 
 
 def _our_logs(caplog: pytest.LogCaptureFixture) -> str:
