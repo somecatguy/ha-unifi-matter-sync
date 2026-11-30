@@ -139,6 +139,8 @@ class FakeUnifiClient:
         self.list_exc: Exception | None = None
         self.nodes_exc: Exception | None = None
         self.matter_nodes: list[MatterNode] = []
+        # Ids of active clients that are not Thread clients (Wi-Fi Matter).
+        self.non_thread_ids: set[str] = set()
         self.thread_networks: list[ThreadNetwork] = []
         self.networks_exc: Exception | None = None
         # Queue of AddResult or exceptions; empty means "commission it".
@@ -171,6 +173,9 @@ class FakeUnifiClient:
         if self.list_exc:
             raise self.list_exc
         return list(self.clients)
+
+    def non_thread_client_ids(self) -> frozenset[str]:
+        return frozenset(self.non_thread_ids)
 
     async def async_list_matter_nodes(self) -> list[MatterNode]:
         self.calls.append("nodes")

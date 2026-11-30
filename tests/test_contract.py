@@ -36,6 +36,7 @@ def test_protocol_methods_are_exactly_the_contract() -> None:
         "async_login",
         "async_get_controller_info",
         "async_list_thread_clients",
+        "non_thread_client_ids",
         "async_list_matter_nodes",
         "async_list_thread_networks",
         "async_probe_write_support",
