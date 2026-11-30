@@ -222,14 +222,32 @@ _NOT_SETTLED_MESSAGE = (
     f"{AUTO_ADD_MIN_RUNS} in a row at least "
     f"{int(AUTO_ADD_MIN_SPAN.total_seconds() // 60)} minutes apart"
 )
-_HOLD_UPTIME_UNKNOWN = "UniFi did not report its uptime"
-_HOLD_RESTARTED = "the UniFi Network application restarted recently"
-_HOLD_NO_NODE_LIST = "UniFi's Matter node list could not be read"
-_HOLD_EMPTY_NODE_LIST = (
-    "UniFi's Matter node list is empty while Thread clients are listed"
+# Why an automatic run cannot count as a debounce observation: a keyword
+# (shown on the Last automatic sync sensor) and its sentence (shown in the
+# not_settled message).
+HOLD_BLOCKED = "blocked"
+HOLD_NO_FABRIC = "no_fabric"
+HOLD_UPTIME_UNKNOWN = "uptime_unknown"
+HOLD_RESTARTED = "console_restarted"
+HOLD_NO_NODE_LIST = "node_list_unreadable"
+HOLD_EMPTY_NODE_LIST = "empty_node_list"
+HOLD_MESSAGES: dict[str, str] = {
+    HOLD_BLOCKED: "the report was blocked",
+    HOLD_NO_FABRIC: "Home Assistant's Matter fabric is unknown",
+    HOLD_UPTIME_UNKNOWN: "UniFi did not report its uptime",
+    HOLD_RESTARTED: "the UniFi Network application restarted recently",
+    HOLD_NO_NODE_LIST: "UniFi's Matter node list could not be read",
+    HOLD_EMPTY_NODE_LIST: (
+        "UniFi's Matter node list is empty while Thread clients are listed"
+    ),
+}
+# A device with a permanent add record is never added again (issue 78: say
+# so, and how to undo it).
+ADD_RECORD_MESSAGE = (
+    "has an add record, clear it in the integration settings if you removed "
+    "it from UniFi on purpose"
 )
-_HOLD_NO_FABRIC = "Home Assistant's Matter fabric is unknown"
-_HOLD_BLOCKED = "the report was blocked"
+ADD_RECORD_REPORT_MESSAGE = f"This device {ADD_RECORD_MESSAGE}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,7 +326,21 @@ def _apply_line(result: DeviceApplyResult) -> str:
     line = f"{display_name(result.node.name)}: {result.outcome.value}"
     if result.error_code:
         line += f" ({result.error_code})"
+    if result.outcome is ApplyOutcome.ALREADY_ADDED:
+        line += f", {ADD_RECORD_MESSAGE}"
     return line
+
+
+def _add_record_note(result: MatchResult, added: Mapping[str, Any]) -> MatchResult:
+    """Say on a MISSING row that an add record keeps it from being added."""
+    if result.state is not MatchState.MISSING or result.node.key not in added:
+        return result
+    message = (
+        f"{result.message} {ADD_RECORD_REPORT_MESSAGE}"
+        if result.message
+        else ADD_RECORD_REPORT_MESSAGE
+    )
+    return replace(result, message=message)
 
 
 class SyncManager:
@@ -348,6 +380,7 @@ class SyncManager:
         # only: a restart starts every streak again (the cautious way).
         self._streaks: dict[str, _Streak] = {}
         self._streak_fabric: str | None = None
+        self._auto_hold: str | None = None
 
     def clear_fabric_cache(self) -> None:
         """Forget every cached fabric table result."""
@@ -666,6 +699,8 @@ class SyncManager:
             # run instead reads the list strictly before any window (and fails
             # or latches there), so its candidates are kept for that read.
             results = tuple(_unconfirm(r) for r in results)
+        added = self._store.added
+        results = tuple(_add_record_note(r, added) for r in results)
         only_in_unifi = outcome.only_in_unifi
         if target_node_id is not None:
             results = tuple(r for r in results if r.node.node_id == target_node_id)
@@ -698,18 +733,36 @@ class SyncManager:
     def _hold_reason(plan: _Plan) -> str | None:
         """Return why this run cannot count as an automatic observation."""
         if plan.report.blocked_reason:
-            return _HOLD_BLOCKED
+            return HOLD_BLOCKED
         if plan.fabric is None:
-            return _HOLD_NO_FABRIC
+            return HOLD_NO_FABRIC
         if plan.uptime is None:
-            return _HOLD_UPTIME_UNKNOWN
+            return HOLD_UPTIME_UNKNOWN
         if plan.uptime < CONSOLE_MIN_UPTIME.total_seconds():
-            return _HOLD_RESTARTED
+            return HOLD_RESTARTED
         if plan.unifi_node_count is None:
-            return _HOLD_NO_NODE_LIST
+            return HOLD_NO_NODE_LIST
         if plan.unifi_node_count == 0 and plan.client_count > 0:
-            return _HOLD_EMPTY_NODE_LIST
+            return HOLD_EMPTY_NODE_LIST
         return None
+
+    @property
+    def auto_hold(self) -> str | None:
+        """Return the hold keyword of the last automatic observation."""
+        return self._auto_hold
+
+    def auto_observations(self, key: str) -> tuple[int, datetime | None]:
+        """Return a node's consecutive automatic observations and the first."""
+        streak = self._streaks.get(key)
+        if streak is None:
+            return 0, None
+        return streak.runs, streak.first
+
+    def add_skip_reason(
+        self, result: MatchResult, now: datetime
+    ) -> DeviceApplyResult | None:
+        """Return why a MISSING row would not be added, or None (read only)."""
+        return self._skip_reason(result, now)
 
     def _auto_observe(self, plan: _Plan, now: datetime) -> str | None:
         """Record one automatic run in the debounce. Returns a hold reason.
@@ -721,6 +774,7 @@ class SyncManager:
         streak ends.
         """
         hold = self._hold_reason(plan)
+        self._auto_hold = hold
         if hold is not None or plan.fabric != self._streak_fabric:
             self._streaks = {}
             self._streak_fabric = plan.fabric
@@ -848,8 +902,7 @@ class SyncManager:
                 node,
                 ApplyOutcome.ALREADY_ADDED,
                 unifi_node_id=record.unifi_node_id,
-                message="added before by this integration; check the UniFi UI, "
-                "then clear add records in the options to allow a new add",
+                message=ADD_RECORD_MESSAGE,
             )
         if node.key in self._store.mappings:
             return DeviceApplyResult(
@@ -957,7 +1010,7 @@ class SyncManager:
                         DeviceApplyResult(
                             node,
                             ApplyOutcome.NOT_SETTLED,
-                            message=f"no automatic add: {hold}",
+                            message=f"no automatic add: {HOLD_MESSAGES[hold]}",
                         )
                     )
                     continue

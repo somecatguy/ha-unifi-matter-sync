@@ -308,3 +308,16 @@ async def test_write_run_reports_a_cached_stale_with_the_note(
     ]
     assert fake_matter_client.open_calls == []
     assert "add" not in fake_unifi.calls
+
+
+async def test_nothing_wanted_reads_nothing(
+    hass: HomeAssistant,
+    stale_nodes: dict[int, str],
+    setup_integration: MockConfigEntry,
+    fake_matter_client: FabricMatterClient,
+) -> None:
+    reader = setup_integration.runtime_data.sync_manager._fabrics
+    nodes = await matter_source.async_get_nodes(hass)
+    before = len(fake_matter_client.fabric_calls)
+    assert await reader.async_refresh_nodes(hass, nodes, lambda n: False) == nodes
+    assert len(fake_matter_client.fabric_calls) == before

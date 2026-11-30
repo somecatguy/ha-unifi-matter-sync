@@ -77,12 +77,18 @@ class MissingInUnifiSensor(CoordinatorEntity[UnifiMatterSyncCoordinator], Sensor
 
 
 class LastAutoSyncSensor(SensorEntity):
-    """When the last automatic sync ran. Attributes hold counts only."""
+    """When the last automatic sync ran, and why it added nothing.
+
+    Attributes hold keywords, counts, times and sanitised names only, never
+    an id, code or address. The per device list is bounded and kept out of
+    the recorder.
+    """
 
     _attr_has_entity_name = True
     _attr_translation_key = "last_auto_sync"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_should_poll = False
+    _unrecorded_attributes = frozenset({"devices", "devices_not_listed"})
 
     def __init__(self, entry: UnifiMatterSyncConfigEntry) -> None:
         """Initialize the sensor."""
@@ -105,7 +111,7 @@ class LastAutoSyncSensor(SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the result keyword, counts and the pause flag only."""
+        """Return the result, counts, pause flag and why nothing was added."""
         data = self._entry.runtime_data
         state = data.auto_sync.state
         pause = data.store.auto_pause
@@ -114,4 +120,8 @@ class LastAutoSyncSensor(SensorEntity):
             **state.counts,
             "adds_paused": pause is not None,
             "pause_reason": pause["reason"] if pause else None,
+            "hold_reason": state.hold_reason,
+            "adds_off_reason": state.adds_off_reason,
+            "devices": [dict(d) for d in state.devices],
+            "devices_not_listed": state.devices_not_listed,
         }

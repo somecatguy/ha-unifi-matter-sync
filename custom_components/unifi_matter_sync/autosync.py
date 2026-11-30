@@ -31,6 +31,8 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    AUTO_ADD_MIN_RUNS,
+    AUTO_ADD_MIN_SPAN,
     AUTO_NOTIFICATION_ID,
     AUTO_SYNC_FIRST_DELAY,
     AUTO_SYNC_INTERVAL_DEFAULT,
@@ -38,13 +40,25 @@ from .const import (
     DOMAIN,
     OPT_AUTO_SYNC,
     OPT_AUTO_SYNC_INTERVAL,
+    WRITE_MODE_API,
 )
+from .display import display_name
 from .issues import async_create_auto_paused_issue, async_create_certificate_issue
-from .models import ApplyOutcome, ApplyReport, MatchState, SyncReport
+from .models import (
+    ApplyOutcome,
+    ApplyReport,
+    DeviceApplyResult,
+    HaMatterNode,
+    MatchResult,
+    MatchState,
+    SkipReason,
+    SyncReport,
+)
 from .unifi.api import UnifiAuthError, UnifiCertificateChanged
 
 if TYPE_CHECKING:
     from .coordinator import UnifiMatterSyncConfigEntry
+    from .sync import SyncManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,13 +97,163 @@ def auto_interval(options: Mapping[str, Any]) -> timedelta:
     return AUTO_SYNC_INTERVALS.get(key, AUTO_SYNC_INTERVALS[AUTO_SYNC_INTERVAL_DEFAULT])
 
 
+# Why automatic adds are off for a run (the run is then a plain report).
+ADDS_OFF_AUTO_SYNC = "auto_sync_off"
+ADDS_OFF_REPORT_ONLY = "report_only"
+ADDS_OFF_LATCHED = "write_latched"
+ADDS_OFF_PAUSED = "adds_paused"
+# At most this many devices are explained on the sensor; the rest are counted.
+MAX_EXPLAINED_DEVICES = 20
+# Write run outcomes that mean the device was skipped, and the reason keyword.
+_SKIP_REASONS: dict[ApplyOutcome, str] = {
+    ApplyOutcome.ALREADY_ADDED: "add_record",
+    ApplyOutcome.PENDING_RETRY: "pending_attempt",
+    ApplyOutcome.MAPPED_CLIENT_ABSENT: "mapping",
+    ApplyOutcome.THREAD_NOT_CONFIRMED: "thread_not_confirmed",
+    ApplyOutcome.FABRICS_FULL: "fabrics_full",
+    ApplyOutcome.MISSING_UNCONFIRMED: "missing_unconfirmed",
+    ApplyOutcome.NOT_ATTEMPTED: "one_add_per_run",
+}
+# Report rows skipped before matching that an automatic add never touches,
+# listed so a user can see why such a device is not added.
+_SKIPPED_ROWS = frozenset(
+    {SkipReason.SLEEPY, SkipReason.UNAVAILABLE, SkipReason.PENDING}
+)
+
+
 @dataclass
 class AutoRunState:
-    """What the last automatic run did. Counts and keywords only."""
+    """What the last automatic run did. Names, keywords and counts only."""
 
     last_run: datetime | None = None
     result: str | None = None
     counts: dict[str, int] = field(default_factory=dict)
+    # Run level: why no automatic observation counted (sync.HOLD_*), and why
+    # adds were off for this run (ADDS_OFF_*).
+    hold_reason: str | None = None
+    adds_off_reason: str | None = None
+    # Per device: sanitised name, outcome and reason keywords, observation
+    # count and the earliest time the debounce allows an add. Bounded.
+    devices: tuple[dict[str, Any], ...] = ()
+    devices_not_listed: int = 0
+
+
+def earliest_add(
+    runs: int, first: datetime | None, last_run: datetime, interval: timedelta
+) -> datetime:
+    """Return the earliest run time at which the debounce allows an add.
+
+    Assumes every later run, one interval apart, confirms the device missing
+    and nothing holds. Without a streak the next run is observation one.
+    """
+    start = first if runs > 0 and first is not None else last_run + interval
+    step = max(1, AUTO_ADD_MIN_RUNS - runs)
+    while last_run + step * interval - start < AUTO_ADD_MIN_SPAN:
+        step += 1
+    return last_run + step * interval
+
+
+class _Explainer:
+    """Build the per device explanation of one automatic run."""
+
+    def __init__(
+        self,
+        manager: SyncManager,
+        hold: str | None,
+        adds_off: str | None,
+        last_run: datetime,
+        interval: timedelta,
+    ) -> None:
+        self._manager = manager
+        self._hold = hold
+        self._adds_off = adds_off
+        self._last_run = last_run
+        self._interval = interval
+
+    def entry(
+        self,
+        node: HaMatterNode,
+        outcome: str,
+        reason: str | None = None,
+        *,
+        debounced: bool = False,
+    ) -> dict[str, Any]:
+        runs, first = self._manager.auto_observations(node.key)
+        earliest = (
+            earliest_add(runs, first, self._last_run, self._interval).isoformat()
+            if debounced
+            else None
+        )
+        return {
+            "name": display_name(node.name),
+            "outcome": outcome,
+            "reason": reason,
+            "observations": runs,
+            "earliest_add": earliest,
+        }
+
+    def from_device(self, device: DeviceApplyResult) -> dict[str, Any]:
+        outcome = device.outcome
+        if outcome is ApplyOutcome.NOT_SETTLED:
+            return self.entry(
+                device.node, outcome.value, self._hold or "debounce", debounced=True
+            )
+        if (reason := _SKIP_REASONS.get(outcome)) is not None:
+            return self.entry(device.node, "skipped", reason)
+        return self.entry(device.node, outcome.value)
+
+    def from_row(self, result: MatchResult) -> dict[str, Any] | None:
+        node = result.node
+        if result.state is MatchState.STALE_UNIFI_FABRIC:
+            return self.entry(node, ApplyOutcome.STALE_UNIFI_FABRIC.value)
+        if result.state is MatchState.SKIPPED:
+            if result.reason is not None and result.reason in _SKIPPED_ROWS:
+                return self.entry(node, "skipped", result.reason.value)
+            return None
+        if result.state is not MatchState.MISSING:
+            return None
+        if result.unconfirmed:
+            return self.entry(node, "skipped", "missing_unconfirmed")
+        if (skip := self._manager.add_skip_reason(result, self._last_run)) is not None:
+            return self.from_device(skip)
+        if self._hold is not None:
+            return self.entry(
+                node, ApplyOutcome.NOT_SETTLED.value, self._hold, debounced=True
+            )
+        return self.entry(node, "skipped", self._adds_off, debounced=True)
+
+
+def explain_run(
+    manager: SyncManager,
+    report: SyncReport,
+    devices: tuple[DeviceApplyResult, ...] | None,
+    adds_off: str | None,
+    last_run: datetime,
+    interval: timedelta,
+) -> tuple[str | None, tuple[dict[str, Any], ...], int]:
+    """Return the hold reason, the explained devices and how many were cut.
+
+    devices is the write run's per device result, None for a report run.
+    """
+    hold = manager.auto_hold
+    if hold is None and report.blocked_reason:
+        hold = "blocked"
+    explainer = _Explainer(manager, hold, adds_off, last_run, interval)
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for device in devices or ():
+        seen.add(device.node.key)
+        entries.append(explainer.from_device(device))
+    for result in report.results:
+        if result.node.key in seen:
+            continue
+        if devices and result.state is not MatchState.SKIPPED:
+            # A write run already explained every row it considered.
+            continue
+        if (entry := explainer.from_row(result)) is not None:
+            entries.append(entry)
+    listed = tuple(entries[:MAX_EXPLAINED_DEVICES])
+    return hold, listed, len(entries) - len(listed)
 
 
 def _counts(report: SyncReport) -> dict[str, int]:
@@ -195,14 +359,19 @@ class AutoSync:
             self._hass, self.async_run(), f"{DOMAIN} automatic sync"
         )
 
-    def _adds_allowed(self) -> bool:
+    def _adds_off_reason(self) -> str | None:
+        """Return why this run adds nothing, None when adds are allowed."""
         data = self._entry.runtime_data
-        return (
-            bool(self._entry.options.get(OPT_AUTO_SYNC, False))
-            # Write mode api (options win over the setup data) and not latched.
-            and data.sync_manager.write_enabled
-            and data.store.auto_pause is None
-        )
+        if not self._entry.options.get(OPT_AUTO_SYNC, False):
+            return ADDS_OFF_AUTO_SYNC
+        # Write mode api (options win over the setup data) and not latched.
+        if data.sync_manager.write_mode != WRITE_MODE_API:
+            return ADDS_OFF_REPORT_ONLY
+        if not data.sync_manager.write_enabled:
+            return ADDS_OFF_LATCHED
+        if data.store.auto_pause is not None:
+            return ADDS_OFF_PAUSED
+        return None
 
     async def async_run(self) -> None:
         """Run one automatic sync. Never raises (except cancellation)."""
@@ -211,14 +380,17 @@ class AutoSync:
         if manager.busy:
             # A manual run or a share is active: skip quietly.
             return
+        adds_off = self._adds_off_reason()
+        devices: tuple[DeviceApplyResult, ...] | None = None
         try:
-            if self._adds_allowed():
+            if adds_off is None:
                 applied = await manager.async_apply(
                     None, max_devices=1, confirm=True, automatic=True
                 )
                 data.coordinator.async_set_updated_data(applied.report)
                 result = await self._async_after_apply(applied)
                 report = applied.report
+                devices = applied.devices
             else:
                 report = await manager.async_plan(automatic=True)
                 data.coordinator.async_set_updated_data(report)
@@ -238,7 +410,7 @@ class AutoSync:
             _LOGGER.warning("Automatic sync run failed: %s", type(err).__name__)
             self._finish("error", None)
             return
-        self._finish(result, report)
+        self._finish(result, report, devices, adds_off)
 
     def _reauth(self, reason: str) -> None:
         if reason == "certificate_changed":
@@ -283,11 +455,34 @@ class AutoSync:
             self._hass, text, title=AUTO_TITLE, notification_id=AUTO_NOTIFICATION_ID
         )
 
-    def _finish(self, result: str, report: SyncReport | None) -> None:
+    def _finish(
+        self,
+        result: str,
+        report: SyncReport | None,
+        devices: tuple[DeviceApplyResult, ...] | None = None,
+        adds_off: str | None = None,
+    ) -> None:
+        now = dt_util.utcnow()
+        hold: str | None = None
+        explained: tuple[dict[str, Any], ...] = ()
+        cut = 0
+        if report is not None:
+            hold, explained, cut = explain_run(
+                self._entry.runtime_data.sync_manager,
+                report,
+                devices,
+                adds_off,
+                now,
+                auto_interval(self._entry.options),
+            )
         self.state = AutoRunState(
-            last_run=dt_util.utcnow(),
+            last_run=now,
             result=result,
             counts=_counts(report) if report is not None else {},
+            hold_reason=hold,
+            adds_off_reason=adds_off if report is not None else None,
+            devices=explained,
+            devices_not_listed=cut,
         )
         for listener in list(self._listeners):
             listener()
