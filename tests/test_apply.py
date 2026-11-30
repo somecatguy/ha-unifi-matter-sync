@@ -106,7 +106,9 @@ def _assert_no_secrets(*texts: str) -> None:
 
 # Clock times such as 14:43:15.424231 can contain a short secret fragment by
 # chance, so timestamps are removed before the log is searched.
-_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?")
+_TIMESTAMP = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2})?"
+)
 
 
 def _assert_full_log(caplog: pytest.LogCaptureFixture) -> None:
