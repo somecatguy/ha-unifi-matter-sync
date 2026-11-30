@@ -57,15 +57,41 @@ every controller's entry.
 The cached attribute is used only when the Matter client has no
 `get_matter_fabrics` at all.
 
-A device that would otherwise be reported as **missing** (also
-`missing_unconfirmed`) and whose fabric table holds UniFi's fabric is
-reported as **`stale_unifi_fabric`** with this message:
+"Missing" only means the matcher found no UniFi client for the device. It is
+no proof that UniFi lost it: other vendor or model text, a client briefly
+absent from the active list, an unreadable node list or a wrong learned
+mapping all look the same. So a device that would be **missing** and whose
+fabric table holds UniFi's fabric is reported as **`stale_unifi_fabric`**
+only when this run proves the absence:
 
-> This device still holds UniFi's fabric although UniFi does not list it.
-> Remove the stale Ubiquiti fabric in Home Assistant (device menu, Manage
-> fabrics), then run the report again.
+- the UniFi Matter node list was read in this run;
+- every node record in it that is not FAILED belongs to a matched client
+  (a record of a Matter over Wi-Fi client counts only for a device whose
+  Thread transport is confirmed);
+- the device is confirmed missing (not `missing_unconfirmed`) and shares no
+  stable IPv6 address with any UniFi client;
+- no unmatched UniFi client has a vendor or model text that could be this
+  device (no model text at all, or one text containing the other);
+- no device of a related vendor or model text has an unresolved conflict
+  (ambiguous, or a manual mapping that address evidence contradicts).
 
-Such a device is never added. Write mode opens no commissioning window for
+Then the message is:
+
+> This device still holds UniFi's fabric although UniFi lists neither a
+> Thread client nor a Matter node for it. First check the UniFi Matter
+> device list. Only if the device is not there, remove the stale Ubiquiti
+> fabric in Home Assistant (device menu, Manage fabrics), then run the
+> report again.
+
+In every other case the device is `missing_unconfirmed` with this message,
+which never asks you to remove anything before checking UniFi:
+
+> This device holds UniFi's fabric, and UniFi's lists do not prove that
+> UniFi lost it. It is never added automatically. Check the UniFi Matter
+> device list first; remove the Ubiquiti fabric only if UniFi does not list
+> this device.
+
+Neither is ever added. Write mode opens no commissioning window for
 it, also when you target it with `device_id`. Matched and present_offline
 devices are not affected: a device UniFi already lists is expected to hold
 UniFi's fabric. When the fabric table cannot be read, or holds an entry that
@@ -93,13 +119,15 @@ effect (behaviour is then the same as before).
 
 ## The manual fix in Home Assistant
 
-1. Open the device in Home Assistant (**Settings > Devices & services >
+1. Check the UniFi Network UI (Matter device list) first. If UniFi lists the
+   device, do not remove anything: map it manually in the options instead.
+2. Open the device in Home Assistant (**Settings > Devices & services >
    Matter**, then the device).
-2. Open the device menu (three dots) and choose **Manage fabrics** (Swedish:
+3. Open the device menu (three dots) and choose **Manage fabrics** (Swedish:
    **Hantera nätstrukturer**).
-3. Remove only the fabric whose vendor is **Ubiquiti Inc.** (or labelled
+4. Remove only the fabric whose vendor is **Ubiquiti Inc.** (or labelled
    UniFi).
-4. Run the report again. The device should now be reported as missing, and
+5. Run the report again. The device should now be reported as missing, and
    write mode can add it.
 
 ## What never to remove

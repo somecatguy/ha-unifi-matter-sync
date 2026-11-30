@@ -318,6 +318,9 @@ class UnifiClientProtocol(Protocol):
     async def async_list_thread_clients(self) -> list[UnifiThreadClient]:
         """Return all Matter Thread clients known to UniFi."""
 
+    def non_thread_client_ids(self) -> frozenset[str]:
+        """Return ids of non Thread clients in the last active client list."""
+
     async def async_list_matter_nodes(self) -> list[MatterNode]:
         """Return the Matter nodes UniFi is commissioning or has commissioned."""
 

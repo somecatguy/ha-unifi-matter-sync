@@ -195,6 +195,13 @@ class MappingStore:
         await self._async_save()
         return True
 
+    async def async_drop_mappings(self, keys: Iterable[str]) -> int:
+        """Drop the stored mappings of the given nodes. Returns how many."""
+        removed = [k for k in set(keys) if self._mappings.pop(k, None) is not None]
+        if removed:
+            await self._async_save()
+        return len(removed)
+
     # ---------------------------------------------------------- add records
 
     @property

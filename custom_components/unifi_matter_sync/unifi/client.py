@@ -562,6 +562,7 @@ class UnifiClient:
         # True from a failed request until the next response: one warning per
         # failure episode, not one per request or retry.
         self._failing = False
+        self._non_thread_ids: frozenset[str] = frozenset()
 
     def _url(self, template: str) -> str:
         path = template.format(site=quote(self._site, safe=""))
@@ -762,16 +763,28 @@ class UnifiClient:
             raise UnifiConnectionError("unexpected clients payload")
         _check_size(data)
         result: list[UnifiThreadClient] = []
+        others: set[str] = set()
         try:
             for record in data:
-                if isinstance(record, Mapping) and (
-                    client := parse_thread_client(record)
-                ):
+                if not isinstance(record, Mapping):
+                    continue
+                if client := parse_thread_client(record):
                     result.append(client)
+                elif record.get("type") != endpoints.THREAD_CLIENT_TYPE and (
+                    other_id := _as_opt_str(record.get("id"))
+                ):
+                    others.add(other_id)
         except _PARSE_ERRORS:
             raise UnifiConnectionError("unexpected clients payload") from None
+        # Kept in memory only, never logged: lets the orphan rule tell a Matter
+        # over Wi-Fi or Ethernet node from an offline Thread node.
+        self._non_thread_ids = frozenset(others)
         _LOGGER.debug("UniFi returned %s thread clients", len(result))
         return result
+
+    def non_thread_client_ids(self) -> frozenset[str]:
+        """Return ids of non Thread clients in the last active client list."""
+        return self._non_thread_ids
 
     async def async_list_thread_networks(self) -> list[ThreadNetwork]:
         """Return the Thread networks from the V2 thread-networks list (GET).

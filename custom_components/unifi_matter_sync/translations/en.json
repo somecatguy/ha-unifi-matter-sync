@@ -224,8 +224,17 @@
     "missing_unconfirmed": {
       "message": "Missing in UniFi is not confirmed: other devices of this model were matched by IPv6 address, and this device has no own address evidence that rules UniFi out. It is never added automatically. Check the UniFi UI, then map it manually or share it by hand."
     },
+    "evidence_conflict": {
+      "message": "This device shares an IPv6 address with a UniFi client that cannot be paired with it (other vendor or model text, or more than one match), so UniFi probably has it. It is never added automatically. Check the UniFi UI, then map it manually in the options."
+    },
+    "missing_unconfirmed_name": {
+      "message": "Missing in UniFi is not confirmed: another device of this model was matched by name or by a learned mapping, and names can be swapped. It is never added automatically. Check the UniFi UI, then map it manually or share it by hand."
+    },
+    "unifi_fabric_unconfirmed": {
+      "message": "This device holds UniFi's fabric, and UniFi's lists do not prove that UniFi lost it. It is never added automatically. Check the UniFi Matter device list first; remove the Ubiquiti fabric only if UniFi does not list this device."
+    },
     "stale_unifi_fabric": {
-      "message": "This device still holds UniFi's fabric although UniFi does not list it. Remove the stale Ubiquiti fabric in Home Assistant (device menu, Manage fabrics), then run the report again."
+      "message": "This device still holds UniFi's fabric although UniFi lists neither a Thread client nor a Matter node for it. First check the UniFi Matter device list. Only if the device is not there, remove the stale Ubiquiti fabric in Home Assistant (device menu, Manage fabrics), then run the report again."
     },
     "commissioning_window_open_failed": {
       "message": "Home Assistant's Matter server could not open a commissioning window ({error_class}). Nothing was sent to UniFi."

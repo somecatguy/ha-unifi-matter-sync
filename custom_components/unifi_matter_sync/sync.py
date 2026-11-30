@@ -4,8 +4,8 @@ Apply rules, all enforced here:
 - write mode must be api and not latched, and confirm must be True;
 - an untested Network version needs its own write toggle, bound to it;
 - only MISSING nodes with a confirmed Thread transport are candidates (never
-  AMBIGUOUS or SKIPPED), and never a node with any manual or stored mapping
-  or a recorded earlier add;
+  AMBIGUOUS, SKIPPED or missing_unconfirmed), and never a node with any
+  manual or stored mapping or a recorded earlier add;
 - a node whose fabric table still holds UniFi's fabric (STALE_UNIFI_FABRIC)
   is never added and no window is opened for it, also when targeted and in
   the fresh re-match; a fabric is never removed here;
@@ -23,7 +23,7 @@ Apply rules, all enforced here:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -108,11 +108,17 @@ _LOGGER = logging.getLogger(__name__)
 _CONTINUE = frozenset(
     {ApplyOutcome.ADDED, ApplyOutcome.ALREADY_PRESENT, ApplyOutcome.NOT_MISSING}
 )
-# A stale fabric found by the fresh read before the window skips that device
-# without a window and lets the run go on; it does not count as a change.
-_NEXT_DEVICE = _CONTINUE | {ApplyOutcome.STALE_UNIFI_FABRIC}
+# A stale fabric, or an absence that is no longer confirmed (UniFi's fabric
+# on the device without proof that UniFi lost it), found by the fresh re-match
+# before the window skips that device without a window and lets the run go
+# on; it does not count as a change.
+_NEXT_DEVICE = _CONTINUE | {
+    ApplyOutcome.STALE_UNIFI_FABRIC,
+    ApplyOutcome.MISSING_UNCONFIRMED,
+}
 # Only name matches are persisted. IPv6 matches are derived again every run,
-# so a wrong or stale pairing never becomes a permanent mapping.
+# so a wrong or stale pairing never becomes a permanent mapping, and a stored
+# mapping that IPv6 evidence contradicts is removed (see _async_learn).
 _LEARNED = frozenset({MatchStrength.NAME})
 _WINDOW_FAILED_MESSAGE = (
     "Home Assistant's Matter server could not open a commissioning window "
@@ -361,12 +367,23 @@ class SyncManager:
             targeted_node_id=target_node_id,
             targeted_node_ids=target_node_ids,
             now=dt_util.utcnow(),
+            added_keys=frozenset(self._store.added),
         )
 
-    async def _async_learn(self, results: Iterable[MatchResult]) -> None:
+    async def _async_learn(self, outcome: MatchOutcome) -> None:
+        """Drop stored mappings that address evidence contradicts, then learn."""
+        if outcome.contradicted_mappings:
+            removed = await self._store.async_drop_mappings(
+                outcome.contradicted_mappings
+            )
+            if removed:
+                _LOGGER.info(
+                    "Removed %s stored mapping(s) that address evidence contradicts",
+                    removed,
+                )
         learned = {
             r.node.key: r.thread_client_id
-            for r in results
+            for r in outcome.results
             if r.strength in _LEARNED and r.thread_client_id
         }
         await self._store.async_update(learned)
@@ -439,9 +456,10 @@ class SyncManager:
             nodes,
             clients,
             self._match_config(target_node_id, target_node_ids),
-            unifi_nodes or (),
+            unifi_nodes,
+            self._client.non_thread_client_ids(),
         )
-        await self._async_learn(outcome.results)
+        await self._async_learn(outcome)
 
         results = outcome.results
         only_in_unifi = outcome.only_in_unifi
@@ -460,6 +478,7 @@ class SyncManager:
                 orphan_nodes=outcome.orphan_nodes,
                 node_list_available=unifi_nodes is not None,
                 fabric_evidence=outcome.fabric_evidence,
+                node_client_ids=outcome.node_client_ids,
             ),
             nodes=tuple(nodes),
             target_node_ids=target_node_ids,
@@ -679,6 +698,7 @@ class SyncManager:
             orphan_nodes=final.orphan_nodes,
             node_list_available=final.node_list_available,
             fabric_evidence=final.fabric_evidence,
+            node_client_ids=final.node_client_ids,
             apply_lines=tuple(_apply_line(d) for d in devices) or ("Nothing to add.",),
         )
         async_publish_report(self._hass, final)
@@ -787,9 +807,10 @@ class SyncManager:
             nodes,
             clients,
             self._match_config(None, plan.target_node_ids),
-            unifi_nodes or (),
+            unifi_nodes,
+            self._client.non_thread_client_ids(),
         )
-        await self._async_learn(outcome.results)
+        await self._async_learn(outcome)
         return next(r for r in outcome.results if r.node.node_id == node.node_id)
 
     async def _async_mark_write_history(self) -> None:
