@@ -396,17 +396,17 @@ async def test_options_mapping_unifi_error(
     assert result["reason"] == "cannot_connect"
 
 
-@pytest.mark.parametrize("step", ["settings", "map_node"])
-async def test_options_matter_unavailable(
+async def test_options_map_node_matter_unavailable(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     fake_matter_client: FakeMatterClient,
-    step: str,
 ) -> None:
+    # Mapping needs the device list, so it still aborts. The settings step
+    # degrades instead (#40, tests/test_options_settings.py).
     fake_matter_client.get_nodes_exc = RuntimeError("down")
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": step}
+        result["flow_id"], {"next_step_id": "map_node"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "matter_unavailable"

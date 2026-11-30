@@ -65,9 +65,11 @@ again.
 ## Resuming
 
 While adds are paused, the Automatic sync toggle in the settings shows off.
-Switch it on again and save to resume (saving it off turns automatic sync off
-and clears the pause). Choosing write mode `api` again after a latch works the
-same way.
+Switch it on again and save to resume: that clears the pause and its repair
+issue. Saving the settings with the toggle off (for example after changing
+only the health interval) keeps the pause and the repair issue, and switches
+automatic sync off. Choosing write mode `api` again only clears a write latch,
+not the pause.
 
 ## Recommendation
 

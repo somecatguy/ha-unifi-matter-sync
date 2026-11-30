@@ -30,6 +30,7 @@ from custom_components.unifi_matter_sync.const import (
     NOTIFICATION_ID,
     OPT_AUTO_SYNC,
     OPT_AUTO_SYNC_INTERVAL,
+    OPT_HEALTH_INTERVAL,
     OPT_HEALTH_POLLING,
     OPT_IGNORED_DEVICES,
     WRITE_MODE_API,
@@ -460,24 +461,37 @@ async def test_in_progress_elsewhere_does_not_pause(
     assert "6" in api_auto.runtime_data.store.added
 
 
-async def test_saving_off_while_paused_clears_the_pause(
+async def test_saving_off_while_paused_keeps_the_pause(
     hass: HomeAssistant,
     api_auto: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
     freezer: FrozenDateTimeFactory,
 ) -> None:
+    # #40: before, any save cleared the pause and deleted its repair issue,
+    # even when the user only changed another setting. Now only saving
+    # Automatic sync on resumes.
     fake_unifi.add_outcomes = [UnifiCommissioningFailed("COMMISSIONING_REJECTED")]
     await _advance(hass, freezer, FIVE)
+    pause = {"reason": "failed", "code": "COMMISSIONING_REJECTED"}
+    assert api_auto.runtime_data.store.auto_pause == pause
     result = await hass.config_entries.options.async_init(api_auto.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "settings"}
     )
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API}
+        result["flow_id"],
+        {CONF_WRITE_MODE: WRITE_MODE_API, OPT_HEALTH_INTERVAL: 10},
     )
     await hass.async_block_till_done()
-    assert api_auto.runtime_data.store.auto_pause is None
+    assert api_auto.runtime_data.store.auto_pause == pause
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_AUTO_SYNC_PAUSED)
+    assert issue is not None
+    assert issue.translation_placeholders == {
+        "reason": "failed",
+        "code": "COMMISSIONING_REJECTED",
+    }
     assert api_auto.options[OPT_AUTO_SYNC] is False
+    assert api_auto.options[OPT_HEALTH_INTERVAL] == 10
     assert _auto(api_auto).scheduled is False
 
 
