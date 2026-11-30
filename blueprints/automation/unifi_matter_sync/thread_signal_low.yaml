@@ -1,0 +1,96 @@
+blueprint:
+  name: UniFi Matter Sync, notify when a Thread signal stays weak
+  description: >-
+    Sends a notification when the Thread signal sensor of a Matter device
+    stays below the dBm value you choose for the time you choose. A higher
+    number is a stronger signal, so -90 is weaker than -70. It is not
+    verified that UniFi reports RSSI in dBm for Thread devices, so check the
+    values of your own devices before you pick a threshold.
+  domain: automation
+  source_url: https://raw.githubusercontent.com/somecatguy/ha-unifi-matter-sync/main/blueprints/automation/unifi_matter_sync/thread_signal_low.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    signal_sensors:
+      name: Thread signal sensors
+      description: The Thread signal sensors of the devices to watch.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: unifi_matter_sync
+              domain: sensor
+              device_class: signal_strength
+    threshold:
+      name: Weakest acceptable signal
+      description: Alert when the signal is below this value.
+      default: -90
+      selector:
+        number:
+          min: -120
+          max: -30
+          step: 1
+          unit_of_measurement: dBm
+          mode: box
+    weak_for:
+      name: Below the threshold for
+      default:
+        hours: 0
+        minutes: 30
+        seconds: 0
+      selector:
+        duration:
+    notify_service:
+      name: Notify service
+      description: >-
+        The notify action to call, for example notify.notify. Only actions
+        that start with notify. are used. Leave empty to skip it.
+      default: notify.notify
+      selector:
+        text:
+    persistent_notification:
+      name: Also create a persistent notification
+      default: false
+      selector:
+        boolean:
+
+mode: queued
+max: 10
+
+variables:
+  threshold: !input threshold
+  notify_service: !input notify_service
+  persistent_notification: !input persistent_notification
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input signal_sensors
+    below: !input threshold
+    for: !input weak_for
+
+actions:
+  - variables:
+      device_name: >-
+        {{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }}
+      message: >-
+        {{ device_name }} has had a weak Thread signal
+        ({{ trigger.to_state.state }} dBm, limit {{ threshold }} dBm)
+        for {{ trigger.for }}.
+  - if:
+      - condition: template
+        value_template: >-
+          {{ (notify_service | string | trim).startswith('notify.')
+             and (notify_service | string | trim) | length is gt 7 }}
+    then:
+      - action: "{{ notify_service | trim }}"
+        data:
+          title: Weak Thread signal
+          message: "{{ message }}"
+  - if:
+      - condition: template
+        value_template: "{{ persistent_notification }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: Weak Thread signal
+          message: "{{ message }}"

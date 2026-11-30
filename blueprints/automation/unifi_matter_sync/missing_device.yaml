@@ -1,0 +1,77 @@
+blueprint:
+  name: UniFi Matter Sync, notify when a device is missing in UniFi
+  description: >-
+    Sends a notification when UniFi Matter Sync reports that a Matter device
+    is newly missing in UniFi Network. It listens to the integration's
+    unifi_matter_sync_changed event with reason missing_changed and names
+    only the devices that were not missing in the previous report. The
+    integration also has its own optional notify target in its options; use
+    this blueprint instead when you want a different title, a persistent
+    notification or more control.
+  domain: automation
+  source_url: https://raw.githubusercontent.com/somecatguy/ha-unifi-matter-sync/main/blueprints/automation/unifi_matter_sync/missing_device.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    notify_service:
+      name: Notify service
+      description: >-
+        The notify action to call, for example notify.notify or the notify
+        action of a mobile app. Only actions that start with notify. are
+        used. Leave empty to skip it.
+      default: notify.notify
+      selector:
+        text:
+    persistent_notification:
+      name: Also create a persistent notification
+      description: Show the message in the Home Assistant notification list.
+      default: false
+      selector:
+        boolean:
+    title:
+      name: Title
+      default: Missing in UniFi
+      selector:
+        text:
+
+mode: queued
+max: 5
+
+variables:
+  notify_service: !input notify_service
+  persistent_notification: !input persistent_notification
+  title: !input title
+
+triggers:
+  - trigger: event
+    event_type: unifi_matter_sync_changed
+    event_data:
+      reason: missing_changed
+
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.new_missing | default([]) | length is gt 0 }}"
+
+actions:
+  - variables:
+      message: >-
+        Newly missing in UniFi: {{ trigger.event.data.new_missing | join(', ') }}.
+        {{ trigger.event.data.missing | length }} device(s) missing in total.
+  - if:
+      - condition: template
+        value_template: >-
+          {{ (notify_service | string | trim).startswith('notify.')
+             and (notify_service | string | trim) | length is gt 7 }}
+    then:
+      - action: "{{ notify_service | trim }}"
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+  - if:
+      - condition: template
+        value_template: "{{ persistent_notification }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"

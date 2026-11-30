@@ -1,0 +1,75 @@
+blueprint:
+  name: UniFi Matter Sync, notify when automatic sync pauses
+  description: >-
+    Sends a notification when automatic adds pause themselves after a failed
+    automatic add. The pause is shown by the adds_paused attribute of the
+    Last automatic sync sensor, and the reason by its pause_reason attribute
+    (an outcome keyword such as failed or timeout). The integration also
+    raises the Automatic adds paused repair issue. To resume, switch
+    Automatic sync on again in the integration settings and save.
+  domain: automation
+  source_url: https://raw.githubusercontent.com/somecatguy/ha-unifi-matter-sync/main/blueprints/automation/unifi_matter_sync/auto_sync_paused.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    last_sync_sensor:
+      name: Last automatic sync sensor
+      description: The Last automatic sync sensor of UniFi Matter Sync.
+      selector:
+        entity:
+          filter:
+            - integration: unifi_matter_sync
+              domain: sensor
+              device_class: timestamp
+    notify_service:
+      name: Notify service
+      description: >-
+        The notify action to call, for example notify.notify. Only actions
+        that start with notify. are used. Leave empty to skip it.
+      default: notify.notify
+      selector:
+        text:
+    persistent_notification:
+      name: Also create a persistent notification
+      default: false
+      selector:
+        boolean:
+
+mode: single
+
+variables:
+  last_sync_sensor: !input last_sync_sensor
+  notify_service: !input notify_service
+  persistent_notification: !input persistent_notification
+
+triggers:
+  - trigger: state
+    entity_id: !input last_sync_sensor
+    attribute: adds_paused
+    to: true
+
+actions:
+  - variables:
+      reason: >-
+        {{ state_attr(last_sync_sensor, 'pause_reason') or 'unknown' }}
+      message: >-
+        Automatic adds are paused (reason: {{ reason }}). See the Automatic
+        adds paused repair issue. Reports keep running.
+  - if:
+      - condition: template
+        value_template: >-
+          {{ (notify_service | string | trim).startswith('notify.')
+             and (notify_service | string | trim) | length is gt 7 }}
+    then:
+      - action: "{{ notify_service | trim }}"
+        data:
+          title: Automatic sync paused
+          message: "{{ message }}"
+  - if:
+      - condition: template
+        value_template: "{{ persistent_notification }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: Automatic sync paused
+          message: "{{ message }}"
