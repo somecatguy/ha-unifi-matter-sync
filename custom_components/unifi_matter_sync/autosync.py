@@ -194,12 +194,14 @@ class AutoSync:
             return
         try:
             if self._adds_allowed():
-                applied = await manager.async_apply(None, max_devices=1, confirm=True)
+                applied = await manager.async_apply(
+                    None, max_devices=1, confirm=True, automatic=True
+                )
                 data.coordinator.async_set_updated_data(applied.report)
                 result = await self._async_after_apply(applied)
                 report = applied.report
             else:
-                report = await manager.async_plan()
+                report = await manager.async_plan(automatic=True)
                 data.coordinator.async_set_updated_data(report)
                 result = "report"
         except ServiceValidationError:

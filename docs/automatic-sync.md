@@ -13,8 +13,15 @@ used while the toggle is on.
   Home Assistant starts, or after the interval changes, so Matter and UniFi
   are ready. Then it runs every interval. Manual runs never wait.
 - With write mode `report_only`, each run is the normal read-only report
-  (notification and sensors are updated). So you can stay on report only
-  and still get scheduled reports.
+  (the sensors are updated). So you can stay on report only and still get
+  scheduled reports.
+- The report notification `unifi_matter_sync_report` is updated by an
+  automatic run only when something changed: the set of missing devices,
+  the reason a report was blocked (or that it is no longer blocked), or an
+  add was attempted. A notification you dismissed therefore does not come
+  back on every interval. A manual run (the button or the `sync` service)
+  always updates it. For a continuous view use the "Missing in UniFi" sensor
+  or the `unifi_matter_sync_changed` event.
 - With write mode `api` (which needs the **Site Admin** role for adds, see
   [UniFi account and permissions](unifi-account-permissions.md)), each run
   is the normal guarded write run with **at most one device per run**. It

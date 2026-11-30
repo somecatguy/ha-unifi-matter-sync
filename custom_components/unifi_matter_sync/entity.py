@@ -9,9 +9,9 @@ from .coordinator import UnifiMatterSyncConfigEntry
 
 
 def service_device_info(entry: UnifiMatterSyncConfigEntry) -> DeviceInfo:
-    """Return the service device for this entry."""
+    """Return the service device for this entry (name from the translations)."""
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
-        name="UniFi Matter Sync",
+        translation_key="service",
         entry_type=DeviceEntryType.SERVICE,
     )

@@ -24,7 +24,9 @@ For the account and its role see
 - **Notification** `unifi_matter_sync_report`: a table with device,
   vendor/model, state and reason, and one line "IPv6 evidence for N of M
   Matter nodes and K of L UniFi clients". It contains no codes, addresses or
-  serials.
+  serials. Manual runs always update it; automatic runs only when something
+  changed, see [Automatic sync](automatic-sync.md). Home Assistant cannot
+  translate persistent notifications, so their text is English.
 - **Sensor** "Last automatic sync": when the last automatic run happened
   (timestamp), with the result keyword and counts as attributes. Unknown
   until the first automatic run.

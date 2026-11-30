@@ -43,3 +43,17 @@ def test_active_client_ids_is_typed_with_runtime_data() -> None:
         UnifiMatterSyncOptionsFlow._async_active_client_ids, eval_str=True
     )
     assert hints["runtime"].__name__ == "UnifiMatterSyncData"
+
+
+def test_service_device_name_is_translated() -> None:
+    # #41: the service device name comes from the translations.
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.unifi_matter_sync.entity import service_device_info
+
+    info = service_device_info(SimpleNamespace(entry_id="e1"))  # type: ignore[arg-type]
+    assert "name" not in info
+    assert info["translation_key"] == "service"
+    strings = json.loads((COMPONENT / "strings.json").read_text())
+    assert strings["device"]["service"]["name"] == "UniFi Matter Sync"

@@ -122,6 +122,9 @@
     }
   },
   "device": {
+    "service": {
+      "name": "UniFi Matter Sync"
+    },
     "thread_network": {
       "name": "Thread network"
     }
