@@ -114,6 +114,8 @@ SHARE_TIMEOUT_DEFAULT: Final = 300
 # Services
 SERVICE_SYNC: Final = "sync"
 SERVICE_GENERATE_SHARE_CODE: Final = "generate_share_code"
+# Read only setup doctor (issue 7).
+SERVICE_DOCTOR: Final = "doctor"
 ATTR_DRY_RUN: Final = "dry_run"
 ATTR_CONFIRM: Final = "confirm"
 ATTR_DEVICE_ID: Final = "device_id"
@@ -122,6 +124,7 @@ ATTR_MAX_DEVICES: Final = "max_devices"
 # Notification
 NOTIFICATION_ID: Final = "unifi_matter_sync_report"
 AUTO_NOTIFICATION_ID: Final = "unifi_matter_sync_auto_add"
+DOCTOR_NOTIFICATION_ID: Final = "unifi_matter_sync_doctor"
 
 # Event fired when the set of missing devices changes and after every add.
 EVENT_CHANGED: Final = "unifi_matter_sync_changed"

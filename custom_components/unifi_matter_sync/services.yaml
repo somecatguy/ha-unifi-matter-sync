@@ -37,3 +37,6 @@ generate_share_code:
       default: false
       selector:
         boolean:
+
+doctor:
+  fields: {}

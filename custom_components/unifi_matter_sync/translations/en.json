@@ -190,6 +190,9 @@
     "button": {
       "dry_run": {
         "name": "Run report (dry run)"
+      },
+      "doctor": {
+        "name": "Run setup doctor"
       }
     },
     "sensor": {
@@ -255,6 +258,11 @@
           "description": "Must be true to open the commissioning window."
         }
       }
+    },
+    "doctor": {
+      "name": "Setup doctor",
+      "description": "Read only preflight of the whole chain: Matter, UniFi, the account role, write mode and automatic sync. Returns one status, detail and fix hint per check and posts a summary notification. Changes nothing.",
+      "fields": {}
     }
   },
   "exceptions": {
@@ -311,6 +319,9 @@
     },
     "not_loaded": {
       "message": "UniFi Matter Sync is not loaded."
+    },
+    "doctor_running": {
+      "message": "The setup doctor is already running. Wait for its notification."
     },
     "certificate_changed": {
       "message": "The UniFi console certificate does not match the pinned fingerprint."

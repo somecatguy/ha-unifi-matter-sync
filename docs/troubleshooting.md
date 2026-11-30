@@ -2,6 +2,11 @@
 
 Common failures, how to fix them, and how to roll back or remove the integration. [Back to the README](../README.md)
 
+Start with the [setup doctor](doctor.md): the **Run setup doctor** button or
+the `unifi_matter_sync.doctor` action checks Matter, the UniFi connection, the
+account role, write mode and automatic sync read only, and names the page
+below that fixes each finding.
+
 ## COMMISSIONING_REJECTED on a real add
 
 UniFi accepted the add request but the device refused to join. A likely cause
@@ -201,8 +206,8 @@ Deleting the entry removes everything the integration created in Home
 Assistant: its config entry, its entities and devices, its storage file
 (`.storage/unifi_matter_sync.<entry_id>`, with the mappings, add records,
 pending attempts, the write latch and the automatic add pause), all of its
-repair issues and both of its notifications (`unifi_matter_sync_report` and
-`unifi_matter_sync_auto_add`).
+repair issues and its notifications (`unifi_matter_sync_report`,
+`unifi_matter_sync_auto_add` and `unifi_matter_sync_doctor`).
 
 It changes nothing in UniFi or Matter. Devices it added to UniFi stay in
 UniFi, and the dedicated UniFi account stays. Remove them in the UniFi Network
