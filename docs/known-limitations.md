@@ -24,12 +24,12 @@ What is unverified or not supported yet. [Back to the README](../README.md)
   WindowNotOpen gets a distinct message, recognised from the error text
   because the client exposes no status field. There are no retries and no
   other parameters are set.
-- **IPv6 matching** is verified only against fakes. Whether Home Assistant's
-  Matter nodes carry NetworkInterfaces (0/51/0) with Thread addresses, and in
-  which encoding, has not been checked on a live install. If they do not,
-  the report shows "IPv6 evidence for 0 of M Matter nodes" and matching
-  falls back to the mapping and name rules, which are less reliable for
-  identical devices.
+- **IPv6 matching** was verified on one live install (UniFi Network 11.0.104,
+  Home Assistant 2026.10): 10 of 11 Matter nodes carried Thread addresses and
+  identical bulbs were told apart by them. Other setups may differ. If Matter
+  nodes carry no addresses, the report shows "IPv6 evidence for 0 of M Matter
+  nodes" and matching falls back to the mapping and name rules, which are less
+  reliable for identical devices.
 - **Revoking a window** has no client method in python-matter-server. The
   integration sends an AdministratorCommissioning RevokeCommissioning command
   through `send_device_command` when the CHIP cluster objects are importable
@@ -69,17 +69,18 @@ What is unverified or not supported yet. [Back to the README](../README.md)
   other Network versions.
 - The Matter server add-on may log commissioning parameters at debug level.
   Keep its log level at info or higher while generating codes.
-- **Write mode is verified only against fakes** and a request shape captured
+- **Write mode is verified on one setup.** It uses a request shape captured
   from the UniFi Network 11.0.104 web UI (`POST .../v2/api/site/<site>/matter/nodes`
   with the 11 digit manual code, then polling the node list). The **Site
-  Admin** role was verified to be able to send the add request (with a fake
-  code). Unverified: that a real device commissions end to end, whether UniFi
-  would accept the `MT:` QR payload (only the 11 digit manual code is ever
-  sent), the behaviour when a device has no free fabric slot, and whether
+  Admin** role can send the add request. Real devices have been added end to
+  end on UniFi Network 11.0.104 (a UCG Ultra): a plug by a manual run, and a
+  bulb and the plug again by the scheduled sync, one per run. Stale Ubiquiti
+  fabrics had to be removed by hand first. Unverified: other UniFi versions,
+  whether UniFi would accept the `MT:` QR payload (only the 11 digit manual
+  code is ever sent), the behaviour when a device has no free fabric slot,
+  the lost response and reconcile paths on a real console, and whether
   revoking the commissioning window works on your Matter server version.
-  The integration has been used once to add a real device (a plug) to UniFi
-  after a stale Ubiquiti fabric had been removed by hand; other device types
-  are untested.
+  Other device types than a plug and an IKEA bulb are untested.
 - UniFi has no known rename endpoint, so UniFi picks the name of an added
   device. Rename it in the UniFi UI if you like; matching keeps working
   through the stored mapping.

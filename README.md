@@ -61,9 +61,11 @@ write mode and confirm a run.
 - **Pinned TLS, no secrets in logs.** The console certificate is pinned after
   you confirm its fingerprint. Pairing codes, passwords and addresses are never
   logged or shown.
-- **Write mode is new.** View Only works for the report. Site Admin is the
-  lowest role verified to send the add request. Most of write mode is tested
-  only against fakes, see [Known limitations](docs/known-limitations.md).
+- **Write mode is proven on one setup.** View Only works for the report. Site
+  Admin is the lowest role verified to send the add request. Adds have been
+  verified live on UniFi Network 11.0.104 (a plug and a bulb, including by the
+  scheduled sync). Other UniFi versions and some failure paths are untested,
+  see [Known limitations](docs/known-limitations.md).
 
 ## Learn more
 
