@@ -76,6 +76,7 @@ write mode and confirm a run.
 - [Stale UniFi fabric](docs/stale-fabric.md): devices that still hold UniFi's fabric
 - [Thread health sensors](docs/thread-health.md) and [Thread topology](docs/thread-topology.md)
 - [Troubleshooting](docs/troubleshooting.md): COMMISSIONING_REJECTED, window failures, rollback
+- [Connection handling](docs/connection-handling.md): retries, backoff, what is logged
 - [Known limitations](docs/known-limitations.md) and [Roadmap](docs/roadmap.md)
 - [Development](docs/development.md) and [Publishing checklist](docs/PUBLISHING.md)
 
