@@ -16,6 +16,41 @@ Setup fields, entities, options and services with their fields. [Back to the REA
 For the account and its role see
 [UniFi account and permissions](unifi-account-permissions.md).
 
+## Changing the connection (reconfigure)
+
+To change the console address, port, username, password or site without
+removing the integration, open **Settings > Devices & services > UniFi Matter
+Sync > three dots menu > Reconfigure**. Write mode stays in the options.
+
+1. The form is filled in with the current values, except the password: enter
+   it again, also when it did not change.
+2. The integration first reads only the console certificate. No username or
+   password is sent yet.
+3. What happens next depends on the certificate and the address:
+   - **Same address, pinned certificate:** it logs in right away.
+   - **Same address, different certificate:** a step shows the pinned and the
+     new SHA-256 fingerprint. Compare the new one with your browser's
+     certificate viewer for the console URL and only confirm if you replaced
+     the certificate yourself. Pinning is never switched off.
+   - **New address:** a step shows the pinned fingerprint and the one the new
+     address presents, and always asks for a confirmation, even when they are
+     equal. Until the login proves otherwise, a new address is treated as a
+     possibly different console. The stored mappings, add records and pending
+     add attempts belong to the old console.
+4. After the confirmation it logs in, reads the console identity and the
+   Thread client list. If the console is a different one than the configured
+   console, the flow stops with "This is a different UniFi console than the
+   configured one" and nothing changes. To switch to another console, remove
+   the integration and add it again.
+5. On success the entry is saved and reloaded. Options, manual mappings, add
+   records, pending add attempts, the write latch and the automatic add pause
+   are kept.
+
+Errors (invalid authentication, failed to connect) are shown on the form and
+leave the current configuration unchanged. Re-authentication, which Home
+Assistant starts by itself after a rejected login or a certificate change,
+only asks for the username and password and keeps the address.
+
 ## Entities
 
 - **Button** "Run report (dry run)": runs the report.
