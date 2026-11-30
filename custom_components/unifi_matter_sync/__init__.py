@@ -18,6 +18,7 @@ from .autosync import AutoSync
 from .card import async_register_card
 from .const import (
     AUTO_NOTIFICATION_ID,
+    DOCTOR_NOTIFICATION_ID,
     DOMAIN,
     ISSUE_CERTIFICATE_CHANGED,
     LATCH_STORE_RESET,
@@ -167,5 +168,9 @@ async def async_remove_entry(
     """
     await MappingStore(hass, entry.entry_id).async_remove()
     async_delete_all_issues(hass)
-    for notification_id in (NOTIFICATION_ID, AUTO_NOTIFICATION_ID):
+    for notification_id in (
+        NOTIFICATION_ID,
+        AUTO_NOTIFICATION_ID,
+        DOCTOR_NOTIFICATION_ID,
+    ):
         persistent_notification.async_dismiss(hass, notification_id)

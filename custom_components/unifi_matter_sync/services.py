@@ -22,11 +22,13 @@ from .const import (
     MAX_DEVICES_DEFAULT,
     MAX_DEVICES_LIMIT,
     OPT_SLEEPY_MODELS,
+    SERVICE_DOCTOR,
     SERVICE_GENERATE_SHARE_CODE,
     SERVICE_SYNC,
     SHARE_TIMEOUT_DEFAULT,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
+from .doctor import async_run_doctor, summarize
 from .issues import async_create_certificate_issue
 from .models import ApplyReport, MatchState, SyncReport
 from .unifi.api import (
@@ -54,6 +56,8 @@ SHARE_SCHEMA = probatio.Schema(
         probatio.Required(ATTR_CONFIRM): cv.boolean,
     }
 )
+
+DOCTOR_SCHEMA = probatio.Schema({})
 
 SLEEPY_WARNING = (
     "This device is sleepy. Wake it (for example press its button) right "
@@ -251,6 +255,11 @@ async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
             ) from err
 
 
+async def _async_doctor(call: ServiceCall) -> dict[str, Any]:
+    """Run the read only setup doctor; also posts its notification."""
+    return summarize(await async_run_doctor(call.hass))
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the admin services."""
@@ -268,5 +277,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_GENERATE_SHARE_CODE,
         _async_generate_share_code,
         schema=SHARE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_DOCTOR,
+        _async_doctor,
+        schema=DOCTOR_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )

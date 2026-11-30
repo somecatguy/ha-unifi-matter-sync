@@ -3,6 +3,9 @@
     "button": {
       "dry_run": {
         "default": "mdi:text-box-search-outline"
+      },
+      "doctor": {
+        "default": "mdi:stethoscope"
       }
     },
     "sensor": {
@@ -32,6 +35,9 @@
     },
     "generate_share_code": {
       "service": "mdi:qrcode"
+    },
+    "doctor": {
+      "service": "mdi:stethoscope"
     }
   }
 }
