@@ -20,6 +20,38 @@ from a UniFi failure. Trying the "Share device" button in Home Assistant on the
 same device shows whether the Matter server can open a window at all. See
 [States and outcomes](states-and-outcomes.md).
 
+## A write run says `fabric_unknown`
+
+The device's fabric table could not be read right before the window, so it
+is unknown whether UniFi's fabric is still on it, and nothing was opened or
+sent. Common causes: the device is busy, sleepy or re-parenting in the Thread
+mesh (the read times out after 8 seconds), or the Matter server has no
+`get_matter_fabrics`. Try again later. Check that the report line "Fabric
+table readable on N of M Matter nodes" counts the device; open **Manage
+fabrics** in Home Assistant to see whether its table loads at all.
+
+## A device stays `pending_retry`
+
+An earlier add may have reached UniFi and its outcome is still unknown. A
+later run resolves it from the UniFi node list when it can tell which node
+is this device's (see [Write mode](write-mode.md)). The block is released
+automatically only when the attempt provably never reached UniFi, and the
+log then says "Pending add attempt released". Otherwise, after a Home
+Assistant restart for example, it stays blocked: check the UniFi Network UI
+for the device. If UniFi does not have it, pick the device under "Clear
+pending add attempts for these devices" in the options. If UniFi has it,
+map it manually instead.
+
+## Revoke lines in the log
+
+- "window left to expire by itself": the add request may have reached
+  UniFi, so the window was not revoked on purpose (a revoke could abort
+  UniFi's commissioning). It closes after at most 300 seconds.
+- "revoke unsupported: no revoke command available": the Matter server
+  offers no way to send RevokeCommissioning; the window expires by itself.
+- "revoke not needed: window already closed" and "revoke failed" with an
+  error class: the revoke was sent but not applied.
+
 ## The device must be online
 
 A device that Home Assistant shows as unavailable is skipped and is never

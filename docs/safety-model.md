@@ -30,7 +30,10 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
 - **No secrets in logs.** Response bodies are never logged. Share and setup
   codes, passwords, fingerprints and addresses never appear in logs,
   notifications, diagnostics, exceptions or the `sync` response. UniFi returns
-  the setup code masked; the client drops that field when parsing. UniFi
+  the setup code masked (seven asterisks and the last four digits); the
+  client keeps only a keyed hash of those four digits, with a key that lives
+  in memory for the running process, to recognise its own add after a lost
+  response. No digit is stored, logged or shown. UniFi
   error codes are reduced to `[A-Z0-9_]` (anything else becomes `OTHER`)
   before they are logged or shown. Tests check this at DEBUG level and on
   every error path.
@@ -57,6 +60,20 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
   added twice. Choose write mode `api` in the options to re-arm it.
 - **Fails closed.** If the Matter integration or its client is not reachable,
   a repair issue is raised and nothing else happens.
+- **Unknown evidence never opens a window.** Right before a commissioning
+  window the device's fabric table must have been read from the device
+  successfully and must not hold UniFi's fabric, and the UniFi Matter node
+  list must have been read strictly; otherwise no window is opened
+  (`fabric_unknown`, or `error`). The fabric filtered cache only counts when
+  it shows UniFi's fabric. A report without the node list marks missing
+  devices as not confirmed.
+- **Revoke only when safe.** A window is revoked only when UniFi provably
+  did not take the add; after that it is left to expire, because a revoke
+  can abort a commissioning UniFi has started. See
+  [Write mode](write-mode.md).
+- **Unload order.** Unloading the entry stops a running automatic sync
+  before the UniFi session is released; an add cut off this way stays
+  blocked as an unknown outcome.
 - **Admin only.** Both services are registered as admin services. Note that
   automations and scripts run in the system context, so any automation you
   write can call them.
