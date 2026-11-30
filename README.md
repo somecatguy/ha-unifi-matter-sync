@@ -3,7 +3,9 @@
 A Home Assistant custom integration that compares the Matter devices in Home
 Assistant with the Thread client list of a UniFi Network console and
 **reports** which Matter over Thread devices UniFi does not know about yet.
-In an opt in write mode it can also **add** them to UniFi, one device per run.
+In an opt in write mode it can also **add** them to UniFi, one device per run,
+on demand or on an optional schedule. It also provides Thread health sensors
+and a mesh card that draws which device routes through which.
 
 It is **report only by default**. It **never deletes** anything, in UniFi, in
 Matter or in Home Assistant, and it never writes to UniFi unless you switch on
@@ -14,6 +16,7 @@ write mode and confirm a run.
 - Home Assistant 2026.10.0 or newer with the Matter integration set up.
 - A UniFi console running UniFi Network 11 (tested: 11.0.104, on a UCG Ultra).
 - A dedicated local UniFi account.
+- One UniFi console per Home Assistant (a second one is not supported yet).
 
 ## Install with HACS (custom repository)
 
@@ -74,8 +77,8 @@ write mode and confirm a run.
 - [Configuration](docs/configuration.md): setup fields, entities, options and services
 - [Events and notifications](docs/events-and-notifications.md): event, repair issues, notify service
 - [Stale UniFi fabric](docs/stale-fabric.md): devices that still hold UniFi's fabric
-- [Thread health sensors](docs/thread-health.md) and [Thread topology](docs/thread-topology.md)
-- [Troubleshooting](docs/troubleshooting.md): COMMISSIONING_REJECTED, window failures, rollback
+- [Thread health sensors](docs/thread-health.md) and [Thread topology](docs/thread-topology.md): signal and connectivity sensors, the mesh card
+- [Troubleshooting](docs/troubleshooting.md): COMMISSIONING_REJECTED, window failures, rollback, removing the integration
 - [Connection handling](docs/connection-handling.md): retries, backoff, what is logged
 - [Known limitations](docs/known-limitations.md) and [Roadmap](docs/roadmap.md)
 - [Development](docs/development.md) and [Publishing checklist](docs/PUBLISHING.md)
