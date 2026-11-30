@@ -46,6 +46,23 @@ the report again. Logins are throttled to at most one per 60 seconds, see
   remove the device in the UniFi Network UI. The integration never removes
   anything itself.
 - To stop all writes, set write mode to `report_only` in the options.
-- To remove this integration: delete it under **Settings > Devices &
-  services**, then uninstall it in HACS. It stores only its config entry and a
-  small mapping file (`.storage/unifi_matter_sync.<entry_id>`).
+- To remove the integration, see below.
+
+## Removing the integration
+
+1. Delete it under **Settings > Devices & services > UniFi Matter Sync >
+   three dots menu > Delete**.
+2. Uninstall it in HACS and restart Home Assistant.
+
+Deleting the entry removes everything the integration created in Home
+Assistant: its config entry, its entities and devices, its storage file
+(`.storage/unifi_matter_sync.<entry_id>`, with the mappings, add records,
+pending attempts, the write latch and the automatic add pause), all of its
+repair issues and both of its notifications (`unifi_matter_sync_report` and
+`unifi_matter_sync_auto_add`).
+
+It changes nothing in UniFi or Matter. Devices it added to UniFi stay in
+UniFi, and the dedicated UniFi account stays. Remove them in the UniFi Network
+UI if you no longer want them. Automations that listen for the
+`unifi_matter_sync_changed` event or call its services are not changed;
+remove or edit them yourself.
