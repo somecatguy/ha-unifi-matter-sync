@@ -380,7 +380,13 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         await self.async_set_unique_id(info.controller_id)
         self._abort_if_unique_id_mismatch(reason="wrong_controller")
-        return self.async_update_reload_and_abort(entry, data=data)
+        # The entry has an update listener (options), so Home Assistant 2026.10
+        # deprecates async_update_reload_and_abort here (an error from
+        # 2026.12). Update, schedule the reload and abort, as reconfigure does.
+        # The options and the store (keyed by entry id) are kept as they are.
+        self.hass.config_entries.async_update_entry(entry, data=data)
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason="reauth_successful")
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
