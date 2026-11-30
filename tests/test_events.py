@@ -725,6 +725,48 @@ async def test_options_flow_rejects_malformed_notify_service(
     assert OPT_NOTIFY_SERVICE not in setup_integration.options
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "script.x",
+        "shell_command.x",
+        "homeassistant.restart",
+        "notifyx.y",
+        "notify.a.b",
+        "Notify.x",
+        "notify.",
+    ],
+)
+async def test_options_flow_rejects_non_notify_services(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, value: str
+) -> None:
+    result = await _save_settings(
+        hass, setup_integration, **{OPT_NOTIFY_SERVICE: value}
+    )
+    assert result["type"] == "form"
+    assert result["errors"] == {OPT_NOTIFY_SERVICE: "invalid_notify_service"}
+    assert OPT_NOTIFY_SERVICE not in setup_integration.options
+
+
+@pytest.mark.parametrize(
+    "value", ["script.x", "shell_command.x", "homeassistant.restart"]
+)
+async def test_stored_non_notify_target_calls_nothing(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    events: list[Event],
+    value: str,
+) -> None:
+    domain, service = value.split(".")
+    calls = async_mock_service(hass, domain, service)
+    _set_options(hass, setup_integration, **{OPT_NOTIFY_SERVICE: value})
+    await hass.async_block_till_done()
+    report = await _report(hass, setup_integration)
+    assert report.missing_count == 1
+    assert len(events) == 1
+    assert calls == []
+
+
 async def test_repair_failure_does_not_block_the_event(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,

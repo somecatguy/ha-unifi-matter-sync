@@ -105,3 +105,16 @@ def test_diagnostics_redacts_new_fields() -> None:
         "pending_unifi_nodes",
     ):
         assert key in TO_REDACT
+
+
+async def test_diagnostics_redacts_notify_target(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={"notify_service": "notify.mobile_app_example_person_phone"},
+    )
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    text = json.dumps(diag, default=str)
+    assert "example_person" not in text
+    assert diag["entry"]["options"]["notify_service"] == "**REDACTED**"

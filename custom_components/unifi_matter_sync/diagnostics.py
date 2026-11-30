@@ -15,6 +15,7 @@ from .const import (
     OPT_AUTO_SYNC_INTERVAL,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
+    OPT_NOTIFY_SERVICE,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
 from .health import ThreadHealthCoordinator
@@ -27,6 +28,7 @@ TO_REDACT = {
     CONF_FINGERPRINT,
     OPT_MANUAL_MAPPINGS,
     OPT_IGNORED_DEVICES,
+    OPT_NOTIFY_SERVICE,
     "manual_code",
     "qr_code",
     "setup_pin_code",

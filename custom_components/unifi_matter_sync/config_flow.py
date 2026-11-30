@@ -49,6 +49,7 @@ from .const import (
     ISSUE_AUTO_SYNC_PAUSED,
     ISSUE_WRITE_UNSUPPORTED,
     MATTER_DOMAIN,
+    NOTIFY_DOMAIN,
     OPT_ALLOW_UNTESTED_VERSION,
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_AUTO_SYNC,
@@ -89,7 +90,7 @@ CONF_CONFIRM_FINGERPRINT = "confirm_fingerprint"
 CONF_NODE = "node"
 CONF_THREAD_CLIENT = "thread_client"
 UNMAPPED = "__unmapped__"
-NOTIFY_SERVICE_RE = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+NOTIFY_SERVICE_RE = re.compile(rf"{NOTIFY_DOMAIN}\.[a-z0-9_]+")
 
 HEALTH_INTERVAL_SELECTOR = NumberSelector(
     NumberSelectorConfig(

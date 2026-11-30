@@ -23,6 +23,7 @@ from .const import (
     ISSUE_MISSING_PREFIX,
     ISSUE_MISSING_SUMMARY,
     MAX_MISSING_ISSUES,
+    NOTIFY_DOMAIN,
     OPT_NOTIFY_SERVICE,
 )
 from .display import display_name
@@ -173,6 +174,11 @@ class MissingTracker:
         if not target:
             return
         domain, _, service = target.partition(".")
+        if domain != NOTIFY_DOMAIN:
+            # An older stored value or a hand edited entry must never turn the
+            # option into a general action hook.
+            _LOGGER.debug("Notify target ignored: not a notify service")
+            return
         message = "Missing in UniFi: " + ", ".join(names)
         try:
             if not service or not self._hass.services.has_service(domain, service):
