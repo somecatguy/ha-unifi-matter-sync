@@ -1,0 +1,68 @@
+name: Bug report
+description: Something does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please remove device names, addresses, pairing
+        codes, passwords and fingerprints from everything you paste. Never
+        paste a Matter setup code or QR payload.
+  - type: input
+    id: integration_version
+    attributes:
+      label: Integration version
+      description: Shown in HACS and in the diagnostics download.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.10.4"
+    validations:
+      required: true
+  - type: input
+    id: unifi_version
+    attributes:
+      label: UniFi Network version
+      placeholder: "11.0.104"
+    validations:
+      required: true
+  - type: input
+    id: console_model
+    attributes:
+      label: UniFi console model
+      placeholder: "UCG Ultra"
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened and what did you expect
+      description: Include the write mode (report only or api) and whether automatic sync is on.
+    validations:
+      required: true
+  - type: textarea
+    id: report_text
+    attributes:
+      label: Report text with names removed
+      description: The text of the report or the sync response. Replace device names with Device 1, Device 2 and so on.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: What the redacted diagnostics download shows
+      description: Download diagnostics from the integration page and describe or paste the relevant parts, for example the state counts, the last automatic run result and the write section. It is redacted, but look it over before you attach it.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines (optional)
+      description: Only lines from unifi_matter_sync. Remove addresses and names.
+      render: text

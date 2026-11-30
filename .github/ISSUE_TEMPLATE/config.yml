@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/somecatguy/ha-unifi-matter-sync/blob/main/docs/troubleshooting.md
+    about: Common failures and how to fix them. Please read this before opening a bug report.
+  - name: Known limitations
+    url: https://github.com/somecatguy/ha-unifi-matter-sync/blob/main/docs/known-limitations.md
+    about: What is unverified or not supported yet.
