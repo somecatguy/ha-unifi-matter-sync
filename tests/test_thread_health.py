@@ -38,6 +38,7 @@ from custom_components.unifi_matter_sync.health import (
     HealthData,
     ThreadHealthCoordinator,
     build_topology,
+    health_backoff,
     health_settings,
 )
 from custom_components.unifi_matter_sync.topology import (
@@ -277,24 +278,96 @@ async def test_backoff_doubles_caps_at_four_and_resets(
     fake_unifi.list_exc = UnifiConnectionError("HTTP 502")
     await _advance(hass, freezer, FIRST)
     assert _polls(fake_unifi) == 1
-    assert health.update_interval == INTERVAL * 2
-    # Not polled again at the normal interval, only after the backoff.
-    await _advance(hass, freezer, INTERVAL)
-    assert _polls(fake_unifi) == 1
-    await _advance(hass, freezer, INTERVAL)
-    assert _polls(fake_unifi) == 2
-    assert health.update_interval == INTERVAL * 4
-    await _advance(hass, freezer, INTERVAL * 4)
-    assert _polls(fake_unifi) == 3
+    # About one minute after the first failure, then doubling: 60, 120, 240,
+    # 480, 960 s, capped at four times the 5 minute interval (1200 s).
+    expected = [60, 120, 240, 480, 960, 1200, 1200]
+    for polls, seconds in enumerate(expected, start=1):
+        assert health.update_interval == timedelta(seconds=seconds)
+        assert health.failures == polls
+        # Never polled before the backoff has passed.
+        await _advance(hass, freezer, timedelta(seconds=seconds - 2))
+        assert _polls(fake_unifi) == polls
+        await _advance(hass, freezer, timedelta(seconds=3))
+        assert _polls(fake_unifi) == polls + 1
     assert health.update_interval == INTERVAL * 4  # capped
-    assert health.failures == 3
     fake_unifi.list_exc = None
     await _advance(hass, freezer, INTERVAL * 4)
-    assert _polls(fake_unifi) == 4
+    polls = _polls(fake_unifi)
     assert health.update_interval == INTERVAL
     assert health.failures == 0
-    await _advance(hass, freezer, INTERVAL)
-    assert _polls(fake_unifi) == 5
+    assert health.last_update_success
+    # Back on the normal interval: not sooner, not later.
+    await _advance(hass, freezer, INTERVAL - timedelta(seconds=2))
+    assert _polls(fake_unifi) == polls
+    await _advance(hass, freezer, timedelta(seconds=3))
+    assert _polls(fake_unifi) == polls + 1
+
+
+@pytest.mark.parametrize(
+    ("minutes", "expected"),
+    [
+        (1, [60, 120, 240, 240]),
+        (5, [60, 120, 240, 480, 960, 1200, 1200]),
+        (60, [60, 120, 240, 480, 960, 1920, 3840, 7680, 14400, 14400]),
+    ],
+)
+def test_health_backoff_schedule(minutes: int, expected: list[int]) -> None:
+    interval = timedelta(minutes=minutes)
+    assert health_backoff(interval, 0) == interval
+    got = [health_backoff(interval, n).total_seconds() for n in range(1, 11)]
+    assert got[: len(expected)] == expected
+    assert max(got) == (interval * 4).total_seconds()
+    # A very long outage stays capped and never overflows.
+    assert health_backoff(interval, 10_000) == interval * 4
+
+
+async def test_first_failure_after_restart_recovers_within_two_minutes(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await _setup(hass, config_entry, fake_unifi, {OPT_MANUAL_MAPPINGS: MAPPED})
+    health = _health(config_entry)
+    fake_unifi.list_exc = UnifiConnectionError("ClientConnectorError")
+    await _advance(hass, freezer, FIRST)
+    assert _polls(fake_unifi) == 1
+    assert not health.last_update_success
+    channel = _entity_id(hass, config_entry, "sensor", "thread_channel")
+    assert _state(hass, channel) == STATE_UNAVAILABLE
+    fake_unifi.list_exc = None
+    await _advance(hass, freezer, timedelta(seconds=61))
+    # Recovered about two minutes after setup, not after ten.
+    assert _polls(fake_unifi) == 2
+    assert health.last_update_success
+    assert health.failures == 0
+    assert health.update_interval == INTERVAL
+    assert _state(hass, channel) != STATE_UNAVAILABLE
+    signal = _device_entity(hass, config_entry, 1, "thread_signal")
+    assert _state(hass, signal) == "-62"
+
+
+async def test_backoff_never_polls_during_a_write_run(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await _setup(hass, config_entry, fake_unifi)
+    health = _health(config_entry)
+    fake_unifi.list_exc = UnifiConnectionError("HTTP 502")
+    await _advance(hass, freezer, FIRST)
+    assert _polls(fake_unifi) == 1
+    sync_manager = config_entry.runtime_data.sync_manager
+    async with sync_manager.async_exclusive():
+        await _advance(hass, freezer, timedelta(seconds=61))
+        await _advance(hass, freezer, timedelta(seconds=61))
+    # Skipped polls send nothing and do not change the backoff.
+    assert _polls(fake_unifi) == 1
+    assert health.failures == 1
+    assert health.update_interval == timedelta(seconds=60)
 
 
 async def test_throttled_login_backs_off(
@@ -308,7 +381,7 @@ async def test_throttled_login_backs_off(
     fake_unifi.list_exc = UnifiRateLimited("login circuit open")
     await health.async_refresh()
     assert not health.last_update_success
-    assert health.update_interval == INTERVAL * 2
+    assert health.update_interval == timedelta(seconds=60)
 
 
 async def test_option_changes_reschedule(
