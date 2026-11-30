@@ -50,12 +50,16 @@ every controller's entry.
 - right before a commissioning window would be opened, the target node is
   always read again without the cache;
 - a read that fails, times out or returns something that cannot be parsed
-  is unknown: it is not cached and changes nothing, the device is treated as
-  before. There is no fallback to the cached attribute in that case, because
-  the filtered cache would wrongly say that UniFi's fabric is absent.
+  is unknown: it is not cached, the report treats the device as before, and
+  a write run opens no window for it (`fabric_unknown`). There is no
+  fallback to the cached attribute in that case, because the filtered cache
+  would wrongly say that UniFi's fabric is absent.
 
 The cached attribute is used only when the Matter client has no
-`get_matter_fabrics` at all.
+`get_matter_fabrics` at all, and then only when it shows UniFi's fabric. A
+cached table without UniFi's fabric proves nothing (the cache is fabric
+filtered), so it counts as unknown and not as readable, and no device is
+added on it.
 
 "Missing" only means the matcher found no UniFi client for the device. It is
 no proof that UniFi lost it: other vendor or model text, a client briefly

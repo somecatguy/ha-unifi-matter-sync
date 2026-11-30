@@ -247,7 +247,13 @@ async def test_runs_never_overlap(
     fake_unifi.on_add = release.wait
     freezer.tick(FIVE)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    # The fabric reads run in gathered tasks that block_till_done does not
+    # track, so wait (bounded) until the run holds at the add.
+    for _ in range(100):
+        await hass.async_block_till_done()
+        if fake_unifi.calls.count("add"):
+            break
+        await asyncio.sleep(0)
     assert fake_unifi.calls.count("add") == 1
     task = _auto(api_auto)._task
     freezer.tick(HOUR)

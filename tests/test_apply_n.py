@@ -34,6 +34,7 @@ from .conftest import add_ha_nodes
 from .fakes import (
     FAKE_FINGERPRINT,
     FAKE_PASSWORD,
+    OUR_CODE_TAG,
     FakeMatterClient,
     FakeResponse,
     FakeSession,
@@ -74,8 +75,8 @@ async def test_n1_cancel_during_real_post_keeps_device_blocked(
             FakeResponse(200, clients),
             FakeResponse(200, history),  # plan: node list (presence evidence)
             FakeResponse(200, clients),  # fresh re-match
-            FakeResponse(200, history),  # fresh re-match: node list
-            FakeResponse(200, history),  # in progress pre-check
+            # Fresh re-match: the strict node list, also the in progress check.
+            FakeResponse(200, history),
             FakeResponse(200, history),  # client snapshot
             Hang(),  # the add POST never answers
         ]
@@ -271,7 +272,16 @@ async def _timeout_without_id(entry: MockConfigEntry, fake: FakeUnifiClient) -> 
 
 
 def _node(node_id: int, created: int | None) -> MatterNode:
-    return MatterNode(node_id, str(node_id), "COMMISSIONED", None, created, None)
+    # Our add: UniFi shows the suffix of the code that was sent (issue 57).
+    return MatterNode(
+        node_id,
+        str(node_id),
+        "COMMISSIONED",
+        None,
+        created,
+        None,
+        setup_code_tag=OUR_CODE_TAG,
+    )
 
 
 @pytest.mark.parametrize(

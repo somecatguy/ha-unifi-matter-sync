@@ -20,11 +20,14 @@ What is unverified or not supported yet. [Back to the README](../README.md)
   which encoding, has not been checked on a live install. If they do not,
   the report shows "IPv6 evidence for 0 of M Matter nodes" and matching
   works as in 0.2.
-- **Revoking a window** has no direct client method. The integration tries a
-  `revoke_commissioning` method, then an AdministratorCommissioning
-  RevokeCommissioning command through `send_device_command` when the CHIP
-  cluster objects are importable, and otherwise logs "revoke unsupported" and
-  lets the window expire.
+- **Revoking a window** has no direct client method in python-matter-server.
+  The integration tries a `revoke_commissioning` method, then an
+  AdministratorCommissioning RevokeCommissioning command through
+  `send_device_command` when the CHIP cluster objects are importable, and
+  otherwise logs "revoke unsupported" and lets the window expire. A revoke is
+  only sent when UniFi provably did not take the code. Whether
+  `send_device_command` with this command works on the installed Matter
+  server has not been verified live.
 - **Thread detection** uses the NetworkCommissioning feature map on endpoint 0
   when available, otherwise a node is assumed to be Thread. Ignore it in the
   options if that is wrong.
@@ -32,8 +35,12 @@ What is unverified or not supported yet. [Back to the README](../README.md)
   documented field names and has only been tested against synthetic data.
   Missing keys are tolerated.
 - UniFi keeps the **last 4 digits** of every setup code it was given (the
-  node list shows it masked as `*******1234`). The integration never stores
-  or logs it.
+  node list shows it masked as `*******1234`). The integration compares them
+  with the code it sent, only through a keyed hash held in memory, to
+  recognise its own node after a lost add response; it never stores, logs or
+  shows them. Other masking shapes are not trusted and keep the device
+  blocked. The exact mask shape was observed once and is not verified on
+  other Network versions.
 - The Matter server add-on may log commissioning parameters at debug level.
   Keep its log level at info or higher while generating codes.
 - **Write mode is verified only against fakes** and a request shape captured

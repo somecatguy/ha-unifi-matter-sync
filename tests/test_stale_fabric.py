@@ -83,6 +83,12 @@ SECRETS = (
 )
 
 
+@pytest.fixture
+def fake_matter_client() -> FakeMatterClient:
+    """Override: a Matter client without get_matter_fabrics (cache fallback)."""
+    return FakeMatterClient()
+
+
 def _leaks(text: str) -> list[str]:
     return [secret for secret in SECRETS if secret in text]
 
@@ -301,12 +307,14 @@ def _notification(hass: HomeAssistant) -> str:
     return str(pn._async_get_or_create_notifications(hass)[NOTIFICATION_ID]["message"])
 
 
+# The clean plug's cached table (HA's fabric only) is fabric filtered and so
+# does not count as readable (issue 54/46): 3, not 4.
 EXPECTED_EVIDENCE = {
-    "readable": 4,
+    "readable": 3,
     "matter_nodes_total": 13,
     "unifi_fabric_present": 3,
     "stale_unifi_fabric": 2,
-    "summary": "Fabric table readable on 4 of 13 Matter nodes, UniFi fabric "
+    "summary": "Fabric table readable on 3 of 13 Matter nodes, UniFi fabric "
     "present on 3, stale UniFi fabric on 2",
 }
 
@@ -356,11 +364,11 @@ async def test_write_run_never_adds_or_opens_a_window_for_stale(
     outcomes = {r["name"]: (r["outcome"], r["message"]) for r in response["results"]}
     assert outcomes["Stale plug"] == ("stale_unifi_fabric", STALE_UNIFI_FABRIC_MESSAGE)
     assert outcomes["Label plug"] == ("stale_unifi_fabric", STALE_UNIFI_FABRIC_MESSAGE)
-    assert outcomes["Clean plug"][0] == "added"
+    # Issue 54/46: this client has no get_matter_fabrics, so the clean plug's
+    # table comes from the fabric filtered cache: unknown, never a window.
+    assert outcomes["Clean plug"][0] == "fabric_unknown"
     opened = {node_id for node_id, _ in fake_matter_client.open_calls}
-    assert STALE_NODE not in opened
-    assert LABEL_NODE not in opened
-    assert CLEAN_NODE in opened
+    assert opened == set()
     store = api_entry.runtime_data.store
     assert str(STALE_NODE) not in store.added
     assert str(STALE_NODE) not in store.pending
@@ -479,7 +487,7 @@ async def test_fresh_rematch_stops_a_stale_node_before_the_window(
     assert manager._store.pending_count == 0
 
 
-async def test_unreadable_fabric_table_still_adds(
+async def test_unreadable_fabric_table_never_adds(
     hass: HomeAssistant,
     matter_entry: MockConfigEntry,
     api_entry: MockConfigEntry,
@@ -504,8 +512,11 @@ async def test_unreadable_fabric_table_still_adds(
     freezer.tick(timedelta(hours=1))
     response = await _call(hass, dry_run=False, confirm=True, max_devices=10)
     outcomes = {r["name"]: r["outcome"] for r in response["results"]}
-    assert outcomes["Garbled plug"] == "added"
+    # Issue 46: unknown is never proof that UniFi's fabric is absent.
+    assert outcomes["Garbled plug"] == "fabric_unknown"
     assert response["fabric_evidence"]["readable"] == 0
+    assert fake_matter_client.open_calls == []
+    assert "add" not in fake_unifi.calls
 
 
 def test_render_without_fabric_evidence_has_no_fabric_line() -> None:

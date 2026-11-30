@@ -61,6 +61,9 @@ PAUSE_OUTCOMES = frozenset(
     }
 )
 AUTO_TITLE = "UniFi Matter Sync automatic add"
+# How long unload waits for a cancelled run to settle (store writes, and a
+# revoke of at most REVOKE_TIMEOUT when nothing was sent).
+SHUTDOWN_TIMEOUT = 15.0
 # UniFi error codes and latch reasons (http_403, unknown_status:X) only.
 _CODE = re.compile(r"[A-Za-z0-9_:]{1,64}")
 
@@ -152,6 +155,22 @@ class AutoSync:
             self._unsub_interval()
             self._unsub_interval = None
         self._config = None
+
+    async def async_shutdown(self) -> None:
+        """Cancel the schedule and a running run, and wait for it to end.
+
+        Called on unload before the UniFi session is detached. A cancelled
+        add settles itself: an attempt whose POST may have been sent stays
+        blocked, and its window is left to expire.
+        """
+        self.async_cancel()
+        task, self._task = self._task, None
+        if task is None or task.done():
+            return
+        task.cancel()
+        _, pending = await asyncio.wait({task}, timeout=SHUTDOWN_TIMEOUT)
+        if pending:
+            _LOGGER.warning("Automatic sync run did not stop in time")
 
     @callback
     def _on_first(self, _now: datetime) -> None:

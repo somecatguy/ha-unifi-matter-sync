@@ -29,6 +29,12 @@ from .fakes import (
 )
 
 
+@pytest.fixture
+def fake_matter_client() -> FakeMatterClient:
+    """Override: a Matter client without get_matter_fabrics (cache fallback)."""
+    return FakeMatterClient()
+
+
 def test_unifi_vendor_id_is_ubiquiti() -> None:
     assert UNIFI_VENDOR_ID == UNIFI_VENDOR == 5587
 
@@ -164,7 +170,9 @@ async def test_async_get_nodes_reads_the_fabric_table(
     )
     nodes = {n.node_id: n for n in await matter_source.async_get_nodes(hass)}
     assert (nodes[21].unifi_fabric, nodes[21].fabric_count) == (True, 2)
-    assert (nodes[22].unifi_fabric, nodes[22].fabric_count) == (False, 1)
+    # Issue 54/46: the cached table is fabric filtered, so a table without
+    # UniFi's fabric proves nothing and stays unknown.
+    assert (nodes[22].unifi_fabric, nodes[22].fabric_count) == (None, 1)
     assert (nodes[23].unifi_fabric, nodes[23].fabric_count) == (None, None)
     assert (nodes[24].unifi_fabric, nodes[24].fabric_count) == (None, None)
     text = repr(nodes[21])

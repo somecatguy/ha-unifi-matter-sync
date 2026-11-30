@@ -52,9 +52,11 @@ host therefore also holds that power on your network.
 
 Devices that are ambiguous, skipped, sleepy (battery and ICD devices are never
 added automatically), unavailable, `present_offline`, missing with the note
-`missing_unconfirmed`, blocked by a pending attempt or an add record, and
-anything while write mode is latched off or the UniFi version is not cleared
-for writes.
+`missing_unconfirmed`, blocked by a pending attempt or an add record, devices
+whose fabric table could not be read right before the window
+(`fabric_unknown`), and anything while write mode is latched off or the UniFi
+version is not cleared for writes. The same checks as for a manual write run
+apply right before the window; see [Write mode](write-mode.md).
 
 ## Pausing
 
@@ -67,7 +69,15 @@ every time the integration starts, so it is still there after a restart (the
 same holds for the "UniFi write mode switched off" issue of the write latch). Automatic reports keep running, and the failed device
 additionally stays blocked by the usual pending rules, so there is no retry
 storm. `in_progress_elsewhere` is not a failure: the next run simply tries
-again.
+again. `fabric_unknown` does not pause either: no window was opened and
+nothing was sent, and the next run reads the fabric table again. A device
+that stays `fabric_unknown` keeps others behind it waiting, because a run
+attempts one device at most; check its fabrics in Home Assistant.
+
+Unloading or reloading the integration (for example after re-authentication)
+stops a running automatic sync before the UniFi session is released. If that
+cuts off an add after its request may have reached UniFi, the device stays
+blocked as an unknown outcome and the window is left to expire.
 
 ## Resuming
 

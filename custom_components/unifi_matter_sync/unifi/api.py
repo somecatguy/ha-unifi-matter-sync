@@ -12,7 +12,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+import hashlib
+import hmac
 import re
+import secrets
 from typing import Any, Protocol, runtime_checkable
 
 _ERROR_CODE = re.compile(r"[A-Z0-9_]{1,64}")
@@ -28,6 +31,35 @@ def sanitize_error_code(value: object) -> str | None:
     if isinstance(value, str) and _ERROR_CODE.fullmatch(value):
         return value
     return "OTHER"
+
+
+# UniFi returns the setup code of a node masked: seven asterisks and the last
+# four digits. Those four digits are compared only through a keyed hash whose
+# key lives in memory for this process, so no digit is ever kept, logged or
+# stored, and a tag means nothing outside this process.
+_MASKED_CODE = re.compile(r"\*{7}([0-9]{4})")
+_MANUAL_CODE = re.compile(r"[0-9]{11}")
+_TAG_KEY = secrets.token_bytes(32)
+
+
+def _suffix_tag(suffix: str) -> str:
+    return hmac.new(_TAG_KEY, suffix.encode(), hashlib.sha256).hexdigest()
+
+
+def masked_code_tag(value: object) -> str | None:
+    """Return the tag of a masked UniFi setup code, None for any other shape."""
+    if isinstance(value, str) and (match := _MASKED_CODE.fullmatch(value)):
+        return _suffix_tag(match.group(1))
+    return None
+
+
+def manual_code_tag(code: object) -> str | None:
+    """Return the tag of the last four digits of an 11 digit manual code."""
+    if isinstance(code, str):
+        cleaned = code.replace("-", "").replace(" ", "")
+        if _MANUAL_CODE.fullmatch(cleaned):
+            return _suffix_tag(cleaned[-4:])
+    return None
 
 
 def sanitize_status(value: object) -> str:
@@ -228,8 +260,11 @@ class ThreadNetwork:
 class MatterNode:
     """A Matter node as listed by UniFi Network (matter/nodes).
 
-    The setup_code field of the UniFi record is dropped at parse time and is
-    never stored here.
+    The setup_code field of the UniFi record (masked by UniFi) is reduced at
+    parse time to `setup_code_tag`, a keyed in memory hash of its last four
+    digits (see masked_code_tag). No digit is kept; the tag is out of repr and
+    comparisons and is used only to recognise the node of an add whose
+    response was lost.
     """
 
     node_id: int
@@ -241,6 +276,7 @@ class MatterNode:
     # The Matter product name UniFi shows for the node (no vendor). Used only
     # to count commissioned nodes without a live Thread client per model.
     device_name: str | None = None
+    setup_code_tag: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

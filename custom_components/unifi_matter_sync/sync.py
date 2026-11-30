@@ -9,11 +9,14 @@ Apply rules, all enforced here:
 - a node whose fabric table still holds UniFi's fabric (STALE_UNIFI_FABRIC)
   is never added and no window is opened for it, also when targeted and in
   the fresh re-match; a fabric is never removed here;
+- right before a window the node's fabric table must have been read fresh
+  and successfully without UniFi's fabric; unknown is FABRIC_UNKNOWN, never
+  a window; the fresh re-match uses the strict UniFi node list;
 - sleepy nodes only when explicitly targeted, mains powered nodes first;
 - devices strictly one at a time, at most max_devices (default 1);
 - a node that matches a fresh UniFi list costs no window;
-- the window is revoked only when this run opened it and UniFi is not
-  queued or commissioning it;
+- the window is revoked only when this run opened it and the add POST was
+  provably not processed; after a POST it is left to expire by itself;
 - a failure, timeout, commissioning window error or unexpected error aborts
   the run;
 - an attempt whose POST may have reached UniFi stays blocked until reconcile
@@ -78,11 +81,17 @@ from .models import (
     SyncReport,
 )
 from .notify import async_publish_report
-from .store import MappingStore, PendingAttempt
+from .store import (
+    STAGE_POST_STARTED,
+    STAGE_WINDOW_REQUESTED,
+    MappingStore,
+    PendingAttempt,
+)
 from .unifi.api import (
     AddAttempt,
     AddStatus,
     MatterNode,
+    MatterShareCode,
     UnifiAddInProgress,
     UnifiAddOutcomeUnknown,
     UnifiAuthError,
@@ -94,6 +103,7 @@ from .unifi.api import (
     UnifiSessionExpired,
     UnifiThreadClient,
     UnifiWriteUnsupported,
+    manual_code_tag,
 )
 from .unifi.endpoints import (
     NODE_STATUS_COMMISSIONED,
@@ -108,13 +118,15 @@ _LOGGER = logging.getLogger(__name__)
 _CONTINUE = frozenset(
     {ApplyOutcome.ADDED, ApplyOutcome.ALREADY_PRESENT, ApplyOutcome.NOT_MISSING}
 )
-# A stale fabric, or an absence that is no longer confirmed (UniFi's fabric
-# on the device without proof that UniFi lost it), found by the fresh re-match
-# before the window skips that device without a window and lets the run go
-# on; it does not count as a change.
+# A stale fabric, an absence that is no longer confirmed (UniFi's fabric on
+# the device without proof that UniFi lost it) or a fabric table that could
+# not be read, found by the fresh re-match before the window, skips that
+# device without a window and lets the run go on; it does not count as a
+# change.
 _NEXT_DEVICE = _CONTINUE | {
     ApplyOutcome.STALE_UNIFI_FABRIC,
     ApplyOutcome.MISSING_UNCONFIRMED,
+    ApplyOutcome.FABRIC_UNKNOWN,
 }
 # Only name matches are persisted. IPv6 matches are derived again every run,
 # so a wrong or stale pairing never becomes a permanent mapping, and a stored
@@ -123,6 +135,15 @@ _LEARNED = frozenset({MatchStrength.NAME})
 _WINDOW_FAILED_MESSAGE = (
     "Home Assistant's Matter server could not open a commissioning window "
     "({error_class}). Nothing was sent to UniFi."
+)
+FABRIC_UNKNOWN_MESSAGE = (
+    "the device's fabric table could not be read right before the window, "
+    "so it is unknown whether UniFi's fabric is still on it; nothing was "
+    "opened or sent. Try again later, or check the device's fabrics in Home "
+    "Assistant"
+)
+NODE_LIST_UNAVAILABLE_MESSAGE = (
+    "UniFi's Matter node list could not be read, so the absence is not confirmed"
 )
 _SESSION_MESSAGE = (
     "the UniFi session expired and a new login is throttled; try again in "
@@ -135,9 +156,22 @@ _SESSION_MESSAGE = (
 RECONCILE_SKEW_BEFORE = timedelta(seconds=120)
 RECONCILE_SLACK_AFTER = timedelta(seconds=60)
 ADD_GRACE = timedelta(seconds=30)
+# An unresolved attempt without a node id is released automatically only
+# this long after its window, grace and slack ended, and only when nothing
+# can have come of it (see SyncManager._release_reason).
+RELEASE_MARGIN = timedelta(hours=1)
 # created_at is only trusted as epoch milliseconds inside this range
 # (2001 to 5138), anything else keeps the attempt blocked.
 _MS_MIN, _MS_MAX = 10**12, 10**14
+
+
+def _window_end(attempt: PendingAttempt) -> datetime:
+    window = timedelta(seconds=attempt.window_seconds or SHARE_TIMEOUT_DEFAULT)
+    return attempt.since + window + ADD_GRACE
+
+
+def _window_over(attempt: PendingAttempt, now: datetime) -> bool:
+    return now >= _window_end(attempt)
 
 
 def _time_candidates(
@@ -203,6 +237,12 @@ def _stale_fabric(node: HaMatterNode) -> DeviceApplyResult:
     )
 
 
+def _unconfirm(result: MatchResult) -> MatchResult:
+    if result.state is not MatchState.MISSING or result.unconfirmed:
+        return result
+    return replace(result, unconfirmed=True, message=NODE_LIST_UNAVAILABLE_MESSAGE)
+
+
 def _apply_line(result: DeviceApplyResult) -> str:
     line = f"{display_name(result.node.name)}: {result.outcome.value}"
     if result.error_code:
@@ -238,6 +278,11 @@ class SyncManager:
         # Blocked reason of the last published report notification. In memory
         # only: the missing set it is compared with is in the store.
         self._published_blocked: str | None = None
+        # Per node key, the keyed tag of the last four digits of the code sent
+        # in this process (see unifi.api.manual_code_tag). Memory only: never
+        # stored, logged or shown; lost on restart, which keeps an unmatched
+        # attempt blocked.
+        self._code_tags: dict[str, str] = {}
 
     def clear_fabric_cache(self) -> None:
         """Forget every cached fabric table result."""
@@ -439,6 +484,8 @@ class SyncManager:
         target_device_id: str | None,
         target_node_id: int | None = None,
         target_node_ids: frozenset[int] = frozenset(),
+        *,
+        for_write: bool = False,
     ) -> _Plan:
         options = self._options
         info = await self._client.async_get_controller_info()
@@ -494,6 +541,12 @@ class SyncManager:
         await self._async_learn(outcome)
 
         results = outcome.results
+        if unifi_nodes is None and not for_write:
+            # Without the node list the orphan rule could not run: a missing
+            # row is not confirmed, so it is reported but never added. A write
+            # run instead reads the list strictly before any window (and fails
+            # or latches there), so its candidates are kept for that read.
+            results = tuple(_unconfirm(r) for r in results)
         only_in_unifi = outcome.only_in_unifi
         if target_node_id is not None:
             results = tuple(r for r in results if r.node.node_id == target_node_id)
@@ -648,11 +701,13 @@ class SyncManager:
             matter_source.node_id_for_device(self._hass, device_id)
             for device_id in device_ids
         )
-        plan = await self._async_build(None, target_node_ids=targets)
+        plan = await self._async_build(None, target_node_ids=targets, for_write=True)
         if not plan.report.blocked_reason and await self._async_reconcile(
-            plan.report.controller_version
+            plan.report.controller_version, plan.nodes
         ):
-            plan = await self._async_build(None, target_node_ids=targets)
+            plan = await self._async_build(
+                None, target_node_ids=targets, for_write=True
+            )
         report = plan.report
         if not report.blocked_reason and (
             blocked := self._untested_write_block(report.controller_version)
@@ -730,7 +785,9 @@ class SyncManager:
             created_at=final.created_at,
             controller_version=final.controller_version,
             blocked_reason=final.blocked_reason,
-            results=final.results,
+            results=final.results
+            if final.node_list_available
+            else tuple(_unconfirm(r) for r in final.results),
             only_in_unifi=final.only_in_unifi,
             warnings=final.warnings,
             ipv6_evidence=final.ipv6_evidence,
@@ -762,15 +819,33 @@ class SyncManager:
         async_create_write_unsupported_issue(self._hass, reason, detected)
         _LOGGER.warning("UniFi write mode switched off: %s", reason)
 
-    async def _async_reconcile(self, version: str | None) -> bool:
+    async def _async_reconcile(
+        self, version: str | None, ha_nodes: Sequence[HaMatterNode] = ()
+    ) -> bool:
         """Resolve attempts whose outcome was unknown, using the node list.
 
-        Without a node id, the one node created at or after the attempt that
-        no other record claims is adopted; zero or several keep it blocked.
+        Without a node id, a node is adopted only when it was created during
+        the attempt, no other record claims it and its masked setup code ends
+        in the digits of the code this process sent (compared by tag). Any
+        other candidate is someone else's add: never adopted. No candidate
+        with the suffix, several, or no tag (after a restart) keep it blocked.
+
+        An attempt that provably never reached UniFi is released (see
+        _release_reason); every other one stays blocked.
         """
         unresolved = {k: p for k, p in self._store.pending.items() if p.unresolved}
         if not unresolved:
             return False
+        now = dt_util.utcnow()
+        released = False
+        for key, attempt in list(unresolved.items()):
+            if _window_over(attempt, now) and attempt.stage == STAGE_WINDOW_REQUESTED:
+                # The code never left Home Assistant and the window is over.
+                await self._release(key, "no code was sent")
+                del unresolved[key]
+                released = True
+        if not unresolved:
+            return released
         try:
             nodes = await self._client.async_list_matter_nodes()
         except UnifiError as err:
@@ -786,14 +861,23 @@ class SyncManager:
             for r in self._store.added.values()
             if r.unifi_node_id is not None
         }
-        changed = False
+        changed = released
+        fabrics = {n.key: n.unifi_fabric for n in ha_nodes}
         for key, attempt in unresolved.items():
             node_id = attempt.unifi_node_id
             if node_id is None:
                 found = _time_candidates(attempt, nodes, claimed)
-                if found is None or len(found) != 1:
+                if found is None:
                     continue
-                node_id = found[0].node_id
+                if not found and self._never_arrived(attempt, now, fabrics.get(key)):
+                    await self._release(key, "nothing arrived in UniFi")
+                    changed = True
+                    continue
+                tag = self._code_tags.get(key)
+                ours = [n for n in found if tag is not None and n.setup_code_tag == tag]
+                if len(ours) != 1:
+                    continue
+                node_id = ours[0].node_id
                 claimed.add(node_id)
                 await self._store.async_set_pending(
                     key, replace(attempt, unifi_node_id=node_id)
@@ -820,14 +904,16 @@ class SyncManager:
 
     async def _async_current_result(
         self, node: HaMatterNode, plan: _Plan
-    ) -> MatchResult:
+    ) -> tuple[MatchResult, list[MatterNode]]:
         """Re-match against fresh UniFi lists with the current store.
 
-        The node's fabric table is read again without the cache, right before
-        a commissioning window could be opened.
+        The node list is read strictly (an error raises, so the orphan rule
+        always runs here) and returned for the in-progress check. The node's
+        fabric table is read again without the cache, right before a
+        commissioning window could be opened.
         """
         clients = await self._client.async_list_thread_clients()
-        unifi_nodes = await self._async_plan_nodes()
+        unifi_nodes = await self._client.async_list_matter_nodes()
         nodes = await self._fabrics.async_update_nodes(
             self._hass,
             plan.nodes,
@@ -842,7 +928,40 @@ class SyncManager:
             self._client.non_thread_client_ids(),
         )
         await self._async_learn(outcome)
-        return next(r for r in outcome.results if r.node.node_id == node.node_id)
+        result = next(r for r in outcome.results if r.node.node_id == node.node_id)
+        return result, unifi_nodes
+
+    @staticmethod
+    def _never_arrived(
+        attempt: PendingAttempt, now: datetime, unifi_fabric: bool | None
+    ) -> bool:
+        """Return True when a sent attempt provably came to nothing.
+
+        Called only after the node list was read and every node in it has a
+        plausible created_at with none inside the attempt. On top, the
+        attempt's window, grace and slack ended RELEASE_MARGIN ago, and the
+        device's fabric table was read without UniFi's fabric. Anything
+        unknown keeps the block. A later add still needs the fresh fabric
+        read and the strict node list right before its window.
+        """
+        return (
+            now >= _window_end(attempt) + RECONCILE_SLACK_AFTER + RELEASE_MARGIN
+            and unifi_fabric is False
+        )
+
+    async def _release(self, key: str, why: str) -> None:
+        await self._store.async_clear_pending(key)
+        self._code_tags.pop(key, None)
+        # Only the reason; no node id, key or code.
+        _LOGGER.info("Pending add attempt released: %s", why)
+
+    def _remember_code(self, key: str, code: MatterShareCode) -> None:
+        """Keep only the tag of the code's last four digits, in memory."""
+        tag = manual_code_tag(code.manual_code)
+        if tag is None:
+            self._code_tags.pop(key, None)
+        else:
+            self._code_tags[key] = tag
 
     async def _async_mark_write_history(self) -> None:
         await self._store.async_mark_write_history()
@@ -854,14 +973,10 @@ class SyncManager:
         node: HaMatterNode,
         attempt: AddAttempt,
         since: datetime,
-        opened: bool,
+        code: MatterShareCode | None,
         window: int,
     ) -> None:
-        """Record an unclean exit and revoke when that is safe.
-
-        The window is never revoked while UniFi was last seen queued or
-        commissioning, not even after the deadline: it then expires by itself.
-        """
+        """Record an unclean exit and revoke only when that is provably safe."""
         if attempt.post_sent:
             await self._store.async_set_pending(
                 node.key,
@@ -871,18 +986,38 @@ class SyncManager:
             )
         else:
             await self._store.async_clear_pending(node.key)
-        in_progress = attempt.last_status in NODE_STATUSES_IN_PROGRESS
-        if opened and not in_progress:
-            await matter_source.async_revoke_commissioning(self._hass, node.node_id)
-        elif opened:
-            _LOGGER.info("window left open while UniFi is commissioning")
+        await self._async_revoke_if_safe(node, attempt, code)
+
+    async def _async_revoke_if_safe(
+        self,
+        node: HaMatterNode,
+        attempt: AddAttempt,
+        code: MatterShareCode | None,
+    ) -> None:
+        """Revoke a window this run opened, only if UniFi never got the code.
+
+        Per the Matter spec a revoke expires an armed fail-safe, so it would
+        abort a commissioning UniFi may have started. Once the add POST may
+        have reached UniFi (queued, commissioning, timed out, failed or an
+        unknown outcome) the window is left to expire by itself, at most the
+        window length. After expiry a revoke is pointless and is not sent.
+        """
+        if code is None:
+            return  # this run opened no window
+        if attempt.post_sent:
+            _LOGGER.info("window left to expire by itself: the add may be in UniFi")
+            return
+        if dt_util.utcnow() >= code.expires_at:
+            _LOGGER.debug("window already expired, no revoke")
+            return
+        await matter_source.async_revoke_commissioning(self._hass, node.node_id)
 
     async def _async_apply_one(
         self, node: HaMatterNode, plan: _Plan, report: SyncReport, timeout: int
     ) -> DeviceApplyResult:
         version = report.controller_version
         try:
-            current = await self._async_current_result(node, plan)
+            current, unifi_nodes = await self._async_current_result(node, plan)
             if current.state is MatchState.MATCHED:
                 # Matches a fresh UniFi list: no window is opened.
                 return DeviceApplyResult(node, ApplyOutcome.ALREADY_PRESENT)
@@ -900,7 +1035,6 @@ class SyncManager:
                 )
             if (skip := self._skip_reason(current, dt_util.utcnow())) is not None:
                 return skip
-            unifi_nodes = await self._client.async_list_matter_nodes()
         except UnifiWriteUnsupported as err:
             await self.async_latch(err.reason, version)
             return DeviceApplyResult(
@@ -908,6 +1042,12 @@ class SyncManager:
             )
         except UnifiError as err:
             return self._error_result(node, err)
+        if current.node.unifi_fabric is not False:
+            # Unknown is never proof that UniFi's fabric is absent: no window.
+            _LOGGER.info("No window: fabric table unknown right before the window")
+            return DeviceApplyResult(
+                node, ApplyOutcome.FABRIC_UNKNOWN, message=FABRIC_UNKNOWN_MESSAGE
+            )
         if any(n.status in NODE_STATUSES_IN_PROGRESS for n in unifi_nodes):
             return DeviceApplyResult(
                 node,
@@ -918,23 +1058,30 @@ class SyncManager:
         since = dt_util.utcnow()
         # Blocked before anything is sent, so a crash mid add stays blocked.
         await self._store.async_set_pending(
-            node.key, PendingAttempt(since, window_seconds=timeout)
+            node.key,
+            PendingAttempt(since, window_seconds=timeout, stage=STAGE_WINDOW_REQUESTED),
         )
         await self._async_mark_write_history()
         attempt = AddAttempt()
-        opened = False
+        code: MatterShareCode | None = None
         try:
             code = await matter_source.async_open_commissioning_window(
                 self._hass, node.node_id
             )
-            opened = True
+            self._remember_code(node.key, code)
+            # From here the code may reach UniFi: written before the client
+            # gets it, so a restart after this point stays blocked.
+            await self._store.async_set_pending(
+                node.key,
+                PendingAttempt(since, window_seconds=timeout, stage=STAGE_POST_STARTED),
+            )
             result = await self._client.async_add_matter_device(
                 code, node.name, attempt
             )
         except UnifiCommissioningFailed as err:
             # Terminal: UniFi said FAILED (or rejected the request outright).
-            if opened:
-                await matter_source.async_revoke_commissioning(self._hass, node.node_id)
+            # Revoked only when the request was refused before processing.
+            await self._async_revoke_if_safe(node, attempt, code)
             await self._store.async_set_pending(
                 node.key,
                 PendingAttempt(
@@ -952,7 +1099,7 @@ class SyncManager:
                 message="the failed node stays in UniFi until you remove it there",
             )
         except BaseException as err:
-            await self._async_settle(node, attempt, since, opened, timeout)
+            await self._async_settle(node, attempt, since, code, timeout)
             if not isinstance(err, Exception):
                 raise
             return await self._async_unclean_result(node, err, attempt, version)
@@ -978,7 +1125,7 @@ class SyncManager:
             )
         attempt.post_sent = True
         attempt.node_id = result.node_id
-        await self._async_settle(node, attempt, since, opened, timeout)
+        await self._async_settle(node, attempt, since, code, timeout)
         if result.latch_reason:
             await self.async_latch(result.latch_reason, version)
         return DeviceApplyResult(

@@ -53,6 +53,7 @@ from custom_components.unifi_matter_sync.unifi.client import (
 from .conftest import add_ha_nodes
 from .fakes import (
     FAKE_MANUAL_CODE,
+    OUR_CODE_TAG,
     FakeAdd,
     FakeMatterClient,
     FakeUnifiClient,
@@ -240,7 +241,16 @@ async def _timeout_without_id(api_entry: MockConfigEntry, fake: FakeUnifiClient)
 
 
 def _node(node_id: int, status: str, created_ms: int) -> MatterNode:
-    return MatterNode(node_id, str(node_id), status, None, created_ms, None)
+    # Our add: UniFi shows the suffix of the code that was sent (issue 57).
+    return MatterNode(
+        node_id,
+        str(node_id),
+        status,
+        None,
+        created_ms,
+        None,
+        setup_code_tag=OUR_CODE_TAG,
+    )
 
 
 async def test_f2_reconcile_by_created_at_adopts_single_new_node(
@@ -324,7 +334,7 @@ async def test_f3_no_revoke_while_unifi_is_commissioning(
     response = await _apply(hass)
     assert _outcomes(response) == [("Globe lamp", "outcome_unknown")]
     assert fake_matter_client.revoke_calls == []
-    assert "window left open while UniFi is commissioning" in caplog.text
+    assert "window left to expire by itself" in caplog.text
 
 
 async def test_n4_no_revoke_at_deadline_while_commissioning(
@@ -347,25 +357,29 @@ async def test_n4_no_revoke_at_deadline_while_commissioning(
     assert fake_matter_client.revoke_calls == []
 
 
-async def test_n4_revoke_at_deadline_when_no_progress_seen(
+async def test_n4_no_revoke_at_deadline_when_no_progress_seen(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
     fake_matter_client: FakeMatterClient,
 ) -> None:
+    # Issue 59: at the deadline the window has expired; a revoke is pointless
+    # and, with an unknown status, could abort UniFi mid commissioning.
     fake_unifi.add_outcomes = [
         AddResult(success=False, node_id=None, status=AddStatus.TIMEOUT)
     ]
     await _apply(hass)
-    assert fake_matter_client.revoke_calls == [6]
+    assert fake_matter_client.revoke_calls == []
 
 
-async def test_f3_revoke_after_terminal_failed(
+async def test_f3_no_revoke_after_terminal_failed(
     hass: HomeAssistant,
     api_entry: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
     fake_matter_client: FakeMatterClient,
 ) -> None:
+    # Issue 36/59: UniFi had the code, so the window is left to expire (at
+    # most its length) instead of revoked.
     fake_unifi.add_outcomes = [
         FakeAdd(
             UnifiCommissioningFailed("COMMISSIONING_REJECTED", 1000101),
@@ -375,7 +389,7 @@ async def test_f3_revoke_after_terminal_failed(
         )
     ]
     await _apply(hass)
-    assert fake_matter_client.revoke_calls == [6]
+    assert fake_matter_client.revoke_calls == []
 
 
 async def test_f3_empty_202_then_commissioned_records_add_then_latches(
@@ -574,11 +588,12 @@ async def test_f7_revoke_timeout_releases_the_lock(
         raise TimeoutError
 
     fake_matter_client.revoke_commissioning = hang_then_timeout  # type: ignore[method-assign]
-    fake_unifi.add_outcomes = [UnifiCommissioningFailed("COMMISSIONING_REJECTED")]
+    # Refused before processing, so a revoke is sent (issue 36/59).
+    fake_unifi.add_outcomes = [UnifiCommissioningFailed("HTTP_400")]
     response = await _apply(hass)
     assert _outcomes(response) == [("Globe lamp", "failed")]
     assert fake_matter_client.revoke_calls == [6]
-    assert "revoke unsupported" in caplog.text
+    assert "revoke failed: TimeoutError" in caplog.text
     assert _manager(api_entry).busy is False
 
 

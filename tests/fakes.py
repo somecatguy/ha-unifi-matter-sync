@@ -25,6 +25,8 @@ from custom_components.unifi_matter_sync.unifi.api import (
     UnifiCommissioningFailed,
     UnifiControllerInfo,
     UnifiThreadClient,
+    manual_code_tag,
+    masked_code_tag,
 )
 from custom_components.unifi_matter_sync.unifi.client import (
     parse_matter_node,
@@ -44,6 +46,16 @@ FAKE_MANUAL_CODE = "73915826041"
 FAKE_QR_CODE = "FAKEQR-SYNTHETIC-PAYLOAD-0001"
 FAKE_PIN = 4242
 FAKE_FABRIC = "00000000000000AA"
+# How UniFi shows the code above in matter/nodes (masked, last four digits),
+# and the in memory tag the integration compares it by.
+OUR_MASKED_CODE = "*******" + FAKE_MANUAL_CODE[-4:]
+OUR_CODE_TAG = manual_code_tag(FAKE_MANUAL_CODE)
+FOREIGN_MASKED_CODE = "*******0000"
+
+
+def masked_tag_foreign() -> str | None:
+    """Return the tag of a masked code that is not ours."""
+    return masked_code_tag(FOREIGN_MASKED_CODE)
 
 
 _SCRUB = (
@@ -253,7 +265,9 @@ def _default_fake_add(outcome: AddResult | BaseException) -> FakeAdd:
     if isinstance(outcome, UnifiAddOutcomeUnknown):
         return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
     if isinstance(outcome, UnifiCommissioningFailed):
-        return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
+        # Like the client: an HTTP 4xx answer means not processed.
+        refused = (outcome.error_code or "").startswith("HTTP_")
+        return FakeAdd(outcome, post_sent=not refused, node_id=outcome.node_id)
     if isinstance(outcome, AddResult):
         return FakeAdd(outcome, post_sent=True, node_id=outcome.node_id)
     return FakeAdd(outcome)
@@ -434,21 +448,25 @@ class FabricMatterClient(FakeMatterClient):
     """
 
     fabric_tables: dict[int, Any] = field(default_factory=dict)
+    # What an unlisted node returns; None reads as an unknown table.
+    default_table: Any = field(default_factory=lambda: [fabric_data()])
     fabric_calls: list[int] = field(default_factory=list)
     fabric_wait: asyncio.Event | None = None
     in_flight: int = 0
     max_in_flight: int = 0
+    # How often a call yields to the loop (concurrency tests need some).
+    yields: int = 5
 
     async def get_matter_fabrics(self, node_id: int) -> Any:
         self.fabric_calls.append(node_id)
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
         try:
-            for _ in range(5):
+            for _ in range(self.yields):
                 await asyncio.sleep(0)
             if self.fabric_wait is not None:
                 await self.fabric_wait.wait()
-            table = self.fabric_tables.get(node_id, [fabric_data()])
+            table = self.fabric_tables.get(node_id, self.default_table)
             if isinstance(table, BaseException):
                 raise table
             return table

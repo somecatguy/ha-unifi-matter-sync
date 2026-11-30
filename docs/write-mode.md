@@ -42,13 +42,25 @@ you have seen it work on your own console.
   nothing is checked.
 - A device that UniFi no longer lists but that still holds UniFi's fabric
   (`stale_unifi_fabric`); see [Stale UniFi fabric](stale-fabric.md).
+- A device whose fabric table could not be read right before the window
+  (`fabric_unknown`): the read failed or timed out, the device was
+  unavailable, the answer could not be parsed, or the Matter server has no
+  `get_matter_fabrics` and only the fabric filtered cache is there. Unknown
+  is never taken as proof that UniFi's fabric is absent. Nothing is opened
+  or sent, nothing stays pending and the run goes on with the next device.
 - Devices that are ambiguous, skipped, `present_offline` or missing with the
   note `missing_unconfirmed`.
 
 ## Checks right before the add
 
 Right before opening a window the device is matched again against a fresh
-UniFi list. This only catches a device UniFi lists under a mapping or a unique
+UniFi client list and a fresh UniFi Matter node list. The node list is read
+strictly: if it cannot be read the run stops with `error` (or latches write
+mode), so the orphan rule always runs on this last match, and the same list
+is used for the check that no other add is queued or commissioning. The
+device's fabric table is read again from the device, without the cache, and
+the window opens only when that read succeeded and shows no UniFi fabric.
+The fresh match only catches a device UniFi lists under a mapping or a unique
 name, vendor and model. A device someone added in the UniFi UI that UniFi
 lists as "Node <id>" without vendor or model is **not** recognised, so it
 would cost a window and UniFi decides what happens.
@@ -67,21 +79,50 @@ would cost a window and UniFi decides what happens.
 ## Failures and pending blocks
 
 - A failure, timeout, unknown outcome, commissioning window error
-  (`window_failed`) or cancellation aborts the rest of the run. The
-  commissioning window is revoked (best effort, at most 10 seconds; the log
-  only says "revoked" or "revoke unsupported") only when this run opened it,
-  and never while UniFi was last seen queueing or commissioning the device,
-  not even after the wait timed out; then the window is left to expire by
-  itself.
+  (`window_failed`) or cancellation aborts the rest of the run.
+- The commissioning window is revoked only when UniFi provably did not take
+  the add: this run opened the window, the add request was not processed
+  (nothing was sent, the connection was never established, a 401 whose
+  re-login was throttled, 403, 404, 405, 429 or another 4xx) and the window
+  has not expired yet. Once the request may have reached UniFi (queued,
+  commissioning, FAILED, a timeout, a lost response or any unknown outcome),
+  the window is left to expire by itself (at most 300 seconds). Per the
+  Matter specification a revoke also ends an armed fail safe, so it could
+  abort a commissioning UniFi has started. The revoke is best effort and
+  takes at most 10 seconds. python-matter-server has no revoke method of its
+  own, so it is sent as an AdministratorCommissioning RevokeCommissioning
+  command through `send_device_command`, which needs the CHIP cluster
+  objects that Home Assistant's Matter integration installs. The log says
+  "revoked", "revoke unsupported: no revoke command available" (no way to
+  send it), "revoke not needed: window already closed" or "revoke failed"
+  with the error class; when the window is left alone it says "window left
+  to expire by itself".
 - After UniFi reports FAILED, the device is not tried again for 30 minutes.
   When the add may have reached UniFi but the outcome is unknown (timeout,
   lost response, auth error while waiting, cancellation), the device stays
-  blocked with no time limit. A later run resolves it from the UniFi node
-  list, by the node id, or by the single new node whose `created_at` lies
-  between 2 minutes before the attempt and the window plus 90 seconds after
-  it. Several candidates, or any node without a plausible millisecond
-  `created_at`, keep it blocked. "Clear pending add attempts for these
-  devices" in the options lifts the block for the devices you pick only.
+  blocked. A later run resolves it from the UniFi node list, by the node id
+  UniFi returned, or else by a node whose `created_at` lies between 2
+  minutes before the attempt and the window plus 90 seconds after it **and**
+  whose masked setup code (UniFi shows `*******` and the last four digits)
+  ends in the digits of the code that was sent. The comparison uses a keyed
+  hash held in memory only: the digits are never stored, logged or shown.
+  So a device someone adds by hand meanwhile is not taken for this one.
+  Several matching nodes, a node without a plausible millisecond
+  `created_at`, or a restart of Home Assistant before the outcome was found
+  (the comparison value is gone then) keep it blocked.
+- An unresolved attempt without a UniFi node id is released automatically
+  only when it provably never reached UniFi: either Home Assistant stopped
+  before the code was handed to the UniFi client (released once the window
+  and 30 seconds are over), or the add request may have been sent but, one
+  hour after the window, grace and slack ended, the UniFi node list is
+  readable, every node in it has a plausible `created_at`, none was created
+  during the attempt, and the device's fabric table was read without UniFi's
+  fabric. The log then says "Pending add attempt released" with the reason.
+  A released device is checked like any other before a new window (fresh
+  fabric read, strict node list), so a release alone never adds anything.
+- "Clear pending add attempts for these devices" in the options lifts the
+  block for the devices you pick only. Use it after checking the UniFi UI
+  when an attempt stays blocked, for example after a restart.
 
 ## After a successful add
 

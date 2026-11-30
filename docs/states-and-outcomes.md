@@ -23,7 +23,8 @@ The `sync` service response holds the report plus `results`, one entry per
 device. The values are:
 
 `added`, `already_present`, `already_added`, `mapped_client_absent`,
-`thread_not_confirmed`, `fabrics_full`, `not_missing`, `pending_retry`,
+`thread_not_confirmed`, `fabrics_full`, `fabric_unknown`, `not_missing`,
+`pending_retry`,
 `timeout`, `outcome_unknown`, `failed` (with the UniFi `error_code`),
 `window_failed`, `missing_unconfirmed`, `in_progress_elsewhere`,
 `write_unsupported`, `error` and `not_attempted`.
@@ -53,6 +54,11 @@ address.
   [Write mode](write-mode.md).
 - `thread_not_confirmed` and `fabrics_full` are described in
   [Write mode](write-mode.md).
+- `fabric_unknown` means the device's fabric table could not be read right
+  before the window. No window is opened, nothing is sent or kept pending,
+  and the run goes on with the next device; see [Write mode](write-mode.md).
+- A missing device is also `missing_unconfirmed` in a report whose UniFi
+  Matter node list could not be read (`node_list_available` false).
 - A device reported as stale (`stale_unifi_fabric`) is never added; see
   [Stale UniFi fabric](stale-fabric.md).
 - An auth or certificate error during a write run starts re-authentication

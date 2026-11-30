@@ -815,7 +815,8 @@ async def test_automatic_report_run_emits_the_change_event(
     await hass.async_block_till_done()
     freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    # The run is a background task; its fabric reads run in gathered tasks.
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert [e.data["reason"] for e in events] == ["missing_changed"]
     assert events[0].data["new_missing"] == [GLOBE]
 
@@ -834,6 +835,7 @@ async def test_automatic_add_run_emits_the_add_event(
     await hass.async_block_till_done()
     freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    # The run is a background task; its fabric reads run in gathered tasks.
+    await hass.async_block_till_done(wait_background_tasks=True)
     adds = [e for e in events if e.data["reason"] == "add"]
     assert [(e.data["device"], e.data["outcome"]) for e in adds] == [(GLOBE, "added")]
