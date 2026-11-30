@@ -151,6 +151,10 @@ class MappingStore:
                 str(k) for k in last_missing if isinstance(k, str)
             )
 
+    async def async_remove(self) -> None:
+        """Delete the storage file (the config entry is being removed)."""
+        await self._store.async_remove()
+
     async def _async_save(self) -> None:
         await self._store.async_save(
             {

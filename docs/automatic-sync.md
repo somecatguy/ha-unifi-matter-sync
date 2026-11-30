@@ -13,8 +13,15 @@ used while the toggle is on.
   Home Assistant starts, or after the interval changes, so Matter and UniFi
   are ready. Then it runs every interval. Manual runs never wait.
 - With write mode `report_only`, each run is the normal read-only report
-  (notification and sensors are updated). So you can stay on report only
-  and still get scheduled reports.
+  (the sensors are updated). So you can stay on report only and still get
+  scheduled reports.
+- The report notification `unifi_matter_sync_report` is updated by an
+  automatic run only when something changed: the set of missing devices,
+  the reason a report was blocked (or that it is no longer blocked), or an
+  add was attempted. A notification you dismissed therefore does not come
+  back on every interval. A manual run (the button or the `sync` service)
+  always updates it. For a continuous view use the "Missing in UniFi" sensor
+  or the `unifi_matter_sync_changed` event.
 - With write mode `api` (which needs the **Site Admin** role for adds, see
   [UniFi account and permissions](unifi-account-permissions.md)), each run
   is the normal guarded write run with **at most one device per run**. It
@@ -55,7 +62,9 @@ After any failed automatic add (`failed`, `window_failed`, `outcome_unknown`,
 `timeout`, `error` or `write_unsupported`), automatic adds pause themselves.
 The pause is stored and survives restarts. A repair issue "Automatic adds
 paused" names the outcome and the sanitized code, and a notification shows the
-device name and outcome. Automatic reports keep running, and the failed device
+device name and outcome. The repair issue is recreated from the stored pause
+every time the integration starts, so it is still there after a restart (the
+same holds for the "UniFi write mode switched off" issue of the write latch). Automatic reports keep running, and the failed device
 additionally stays blocked by the usual pending rules, so there is no retry
 storm. `in_progress_elsewhere` is not a failure: the next run simply tries
 again.
@@ -63,9 +72,11 @@ again.
 ## Resuming
 
 While adds are paused, the Automatic sync toggle in the settings shows off.
-Switch it on again and save to resume (saving it off turns automatic sync off
-and clears the pause). Choosing write mode `api` again after a latch works the
-same way.
+Switch it on again and save to resume: that clears the pause and its repair
+issue. Saving the settings with the toggle off (for example after changing
+only the health interval) keeps the pause and the repair issue, and switches
+automatic sync off. Choosing write mode `api` again only clears a write latch,
+not the pause.
 
 ## Recommendation
 

@@ -68,6 +68,7 @@ from .const import (
     WRITE_MODE_REPORT_ONLY,
     WRITE_MODES,
 )
+from .coordinator import UnifiMatterSyncData
 from .health import health_settings
 from .models import HaMatterNode
 from .unifi import async_create_unifi_client
@@ -155,13 +156,26 @@ async def _async_validate(
 
 
 def _error_key(err: BaseException) -> str:
+    """Map an error to a form error key; log unexpected ones at error level.
+
+    Only the class name is logged: a message or traceback can carry the host
+    or response text, and the flow input holds the password.
+    """
     if isinstance(err, UnifiAuthError):
         return "invalid_auth"
     if isinstance(err, UnifiCertificateChanged):
         return "certificate_mismatch"
     if isinstance(err, UnifiError):
         return "cannot_connect"
+    _LOGGER.error("Unexpected error in the config flow: %s", type(err).__name__)
     return "unknown"
+
+
+def _fingerprint_error_key(err: BaseException) -> str:
+    """Map an error while reading the certificate to a form error key."""
+    if isinstance(err, UnifiConnectionError):
+        return "cannot_connect"
+    return _error_key(err)
 
 
 class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -199,11 +213,8 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 fingerprint = await async_fetch_fingerprint(
                     data[CONF_HOST], data[CONF_PORT]
                 )
-            except UnifiConnectionError:
-                errors["base"] = "cannot_connect"
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Unexpected error: %s", type(err).__name__)
-                errors["base"] = "unknown"
+            except Exception as err:  # noqa: BLE001 - shown as a form error
+                errors["base"] = _fingerprint_error_key(err)
             else:
                 self._pending = data
                 self._fingerprint = fingerprint
@@ -228,10 +239,8 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
                 try:
                     info = await _async_validate(self.hass, data)
-                except Exception as err:  # noqa: BLE001
+                except Exception as err:  # noqa: BLE001 - shown as a form error
                     key = _error_key(err)
-                    if key == "unknown":
-                        _LOGGER.debug("Unexpected error: %s", type(err).__name__)
                     return self.async_show_form(
                         step_id="user",
                         data_schema=self.add_suggested_values_to_schema(
@@ -281,8 +290,8 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 fingerprint = await async_fetch_fingerprint(
                     entry.data[CONF_HOST], int(entry.data[CONF_PORT])
                 )
-            except UnifiConnectionError:
-                errors["base"] = "cannot_connect"
+            except Exception as err:  # noqa: BLE001 - shown as a form error
+                errors["base"] = _fingerprint_error_key(err)
             else:
                 self._pending = {
                     **entry.data,
@@ -338,7 +347,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
         try:
             info = await _async_validate(self.hass, data)
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001 - shown as a form error
             return self.async_show_form(
                 step_id="reauth_confirm",
                 data_schema=probatio.Schema(
@@ -427,9 +436,11 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                         # Re-armed after a store reset: history starts again.
                         await runtime.store.async_mark_write_history()
                     ir.async_delete_issue(self.hass, DOMAIN, ISSUE_WRITE_UNSUPPORTED)
-                if paused:
+                if paused and user_input.get(OPT_AUTO_SYNC):
                     # The form showed auto sync off while adds were paused, so
                     # saving it on again is the explicit request to resume.
+                    # Saving it off (or any other change) keeps the pause and
+                    # its repair issue.
                     await runtime.store.async_clear_auto_pause()
                     ir.async_delete_issue(self.hass, DOMAIN, ISSUE_AUTO_SYNC_PAUSED)
                 # Both clears are per device: other devices stay blocked.
@@ -471,8 +482,15 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 data.pop(OPT_UNTESTED_WRITE_VERSION, None)
             return self.async_create_entry(data=data)
         nodes = await self._async_nodes()
-        if nodes is None:
-            return self.async_abort(reason="matter_unavailable")
+        if runtime is None:
+            # The clears change the store of a loaded entry only, so they
+            # are not offered instead of being dropped silently.
+            errors["base"] = "clears_need_loaded_entry"
+        elif nodes is None:
+            # Still editable without Matter (for example to switch writes or
+            # automatic sync off); devices are listed by node id only.
+            errors["base"] = "matter_devices_unavailable"
+        nodes = nodes or []
         ignored = list(options.get(OPT_IGNORED_DEVICES, []))
         sleepy = list(options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS))
         node_options = [
@@ -538,34 +556,38 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 probatio.Optional(
                     OPT_HEALTH_INTERVAL, default=health_interval
                 ): HEALTH_INTERVAL_SELECTOR,
-                probatio.Optional(OPT_CLEAR_PENDING, default=[]): SelectSelector(
-                    SelectSelectorConfig(
-                        options=_store_key_options(
-                            runtime.store.pending if runtime else {}, nodes
-                        ),
-                        multiple=True,
-                    )
-                ),
-                probatio.Optional(OPT_CLEAR_ADD_RECORDS, default=[]): SelectSelector(
-                    SelectSelectorConfig(
-                        options=_store_key_options(
-                            {
-                                **(runtime.store.mappings if runtime else {}),
-                                **(runtime.store.added if runtime else {}),
-                            },
-                            nodes,
-                        ),
-                        multiple=True,
-                    )
-                ),
             }
         )
+        if runtime is not None:
+            schema = schema.extend(
+                {
+                    probatio.Optional(OPT_CLEAR_PENDING, default=[]): SelectSelector(
+                        SelectSelectorConfig(
+                            options=_store_key_options(runtime.store.pending, nodes),
+                            multiple=True,
+                        )
+                    ),
+                    probatio.Optional(
+                        OPT_CLEAR_ADD_RECORDS, default=[]
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=_store_key_options(
+                                {**runtime.store.mappings, **runtime.store.added},
+                                nodes,
+                            ),
+                            multiple=True,
+                        )
+                    ),
+                }
+            )
         return self.async_show_form(
             step_id="settings", data_schema=schema, errors=errors
         )
 
     @staticmethod
-    async def _async_active_client_ids(runtime: Any) -> list[str] | None:
+    async def _async_active_client_ids(
+        runtime: UnifiMatterSyncData,
+    ) -> list[str] | None:
         """Return active UniFi client ids, or None (keep mappings) on error."""
         try:
             clients = await runtime.client.async_list_thread_clients()

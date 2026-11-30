@@ -43,7 +43,6 @@ from .const import (
     DOMAIN,
     ISSUE_UNTESTED_VERSION,
     ISSUE_UNTESTED_VERSION_WRITE,
-    ISSUE_WRITE_UNSUPPORTED,
     MAX_DEVICES_DEFAULT,
     MAX_DEVICES_LIMIT,
     OPT_ALLOW_UNTESTED_VERSION,
@@ -59,6 +58,7 @@ from .const import (
 )
 from .display import display_name
 from .events import MissingTracker
+from .issues import async_create_write_unsupported_issue
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
     PRESENT_OFFLINE_MESSAGE,
@@ -235,6 +235,9 @@ class SyncManager:
         # In memory only; dropped with the manager and cleared on unload.
         self._fabrics = matter_source.FabricReader()
         self._exclusive = False
+        # Blocked reason of the last published report notification. In memory
+        # only: the missing set it is compared with is in the store.
+        self._published_blocked: str | None = None
 
     def clear_fabric_cache(self) -> None:
         """Forget every cached fabric table result."""
@@ -342,7 +345,36 @@ class SyncManager:
                 },
             )
 
-    async def async_plan(self, target_device_id: str | None = None) -> SyncReport:
+    def _publish(
+        self, report: SyncReport, automatic: bool, attempted: bool = False
+    ) -> None:
+        """Publish the report notification, for automatic runs only on change.
+
+        Manual runs (button, sync service) always update it. An automatic run
+        updates it only when an add was attempted, the blocked reason changed
+        or the missing set changed (compared with the stored set before the
+        tracker updates it), so a dismissed notification does not come back
+        on every interval. Call before MissingTracker.async_report.
+        """
+        if automatic and not attempted and not self._report_changed(report):
+            return
+        self._published_blocked = report.blocked_reason
+        async_publish_report(self._hass, report)
+
+    def _report_changed(self, report: SyncReport) -> bool:
+        """Return True when the report differs from the published one."""
+        if report.blocked_reason != self._published_blocked:
+            return True
+        if report.blocked_reason:
+            return False
+        missing = frozenset(
+            r.node.key for r in report.results if r.state is MatchState.MISSING
+        )
+        return missing != self._store.last_missing
+
+    async def async_plan(
+        self, target_device_id: str | None = None, *, automatic: bool = False
+    ) -> SyncReport:
         """Compare HA and UniFi and publish the report. Never writes anywhere."""
         async with self._lock:
             target_node_id = (
@@ -351,7 +383,7 @@ class SyncManager:
                 else None
             )
             plan = await self._async_build(target_device_id, target_node_id)
-            async_publish_report(self._hass, plan.report)
+            self._publish(plan.report, automatic)
             if self._tracker is not None:
                 await self._tracker.async_report(plan.report)
             return plan.report
@@ -491,6 +523,8 @@ class SyncManager:
         device_ids: Sequence[str] | None = None,
         max_devices: int = MAX_DEVICES_DEFAULT,
         confirm: bool = False,
+        *,
+        automatic: bool = False,
     ) -> ApplyReport:
         """Add MISSING Matter Thread devices to UniFi, one at a time."""
         if confirm is not True:
@@ -503,6 +537,7 @@ class SyncManager:
                 list(device_ids or ()),
                 max(1, min(MAX_DEVICES_LIMIT, int(max_devices))),
                 SHARE_TIMEOUT_DEFAULT,
+                automatic,
             )
 
     def _untested_write_block(self, version: str | None) -> str | None:
@@ -603,7 +638,11 @@ class SyncManager:
         return None
 
     async def _async_apply_locked(
-        self, device_ids: list[str], max_devices: int, timeout: int
+        self,
+        device_ids: list[str],
+        max_devices: int,
+        timeout: int,
+        automatic: bool = False,
     ) -> ApplyReport:
         targets = frozenset(
             matter_source.node_id_for_device(self._hass, device_id)
@@ -620,7 +659,7 @@ class SyncManager:
         ):
             report = replace(report, blocked_reason=blocked)
         if report.blocked_reason:
-            async_publish_report(self._hass, report)
+            self._publish(report, automatic)
             return ApplyReport(report=report)
 
         now = dt_util.utcnow()
@@ -701,7 +740,7 @@ class SyncManager:
             node_client_ids=final.node_client_ids,
             apply_lines=tuple(_apply_line(d) for d in devices) or ("Nothing to add.",),
         )
-        async_publish_report(self._hass, final)
+        self._publish(final, automatic, attempted=bool(attempts))
         if self._tracker is not None:
             await self._tracker.async_report(final)
             await self._tracker.async_add_attempts(final, attempts)
@@ -720,15 +759,7 @@ class SyncManager:
         """Switch write mode off for this entry and raise the repair issue."""
         detected = version or "unknown"
         await self._store.async_latch_write(reason, detected)
-        ir.async_create_issue(
-            self._hass,
-            DOMAIN,
-            ISSUE_WRITE_UNSUPPORTED,
-            is_fixable=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_WRITE_UNSUPPORTED,
-            translation_placeholders={"reason": reason, "version": detected},
-        )
+        async_create_write_unsupported_issue(self._hass, reason, detected)
         _LOGGER.warning("UniFi write mode switched off: %s", reason)
 
     async def _async_reconcile(self, version: str | None) -> bool:

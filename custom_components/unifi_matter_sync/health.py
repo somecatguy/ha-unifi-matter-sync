@@ -16,18 +16,20 @@ address, MAC, extended PAN id or UniFi id.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HassJob, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    DEVICE_ENTITY_KEYS,
     DOMAIN,
     HEALTH_BACKOFF_FIRST,
     HEALTH_BACKOFF_MAX_FACTOR,
@@ -36,10 +38,12 @@ from .const import (
     HEALTH_INTERVAL_MAX,
     HEALTH_INTERVAL_MIN,
     HEALTH_POLLING_DEFAULT,
+    HEALTH_STALE_AFTER,
     OPT_HEALTH_INTERVAL,
     OPT_HEALTH_POLLING,
 )
 from .display import display_name
+from .issues import async_create_certificate_issue
 from .models import MatchOutcome, MatchState
 from .topology import BorderRouter, TopologyNode
 from .unifi.api import (
@@ -116,6 +120,9 @@ class HealthData:
     # positional router keys) and are never rendered.
     topology_nodes: tuple[TopologyNode, ...] = field(default=(), repr=False)
     topology_routers: tuple[BorderRouter, ...] = field(default=(), repr=False)
+    # Node keys whose per device entities are to be removed: they matched in
+    # no successful poll for HEALTH_STALE_AFTER.
+    stale_keys: frozenset[str] = frozenset()
 
     @property
     def primary_network(self) -> ThreadNetwork | None:
@@ -123,6 +130,17 @@ class HealthData:
         if not self.networks:
             return None
         return max(self.networks, key=lambda n: n.device_count or 0)
+
+
+def device_entity_node_key(entry_id: str, unique_id: str) -> str | None:
+    """Return the node key of a per device entity unique id, else None."""
+    prefix = f"{entry_id}_"
+    if not unique_id.startswith(prefix):
+        return None
+    node_key, _, key = unique_id[len(prefix) :].partition("_")
+    if not node_key.isdigit() or key not in DEVICE_ENTITY_KEYS:
+        return None
+    return node_key
 
 
 def build_topology(
@@ -243,6 +261,10 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         self._interval = timedelta(minutes=minutes)
         self._failures = 0
         self._unsub_first: Callable[[], None] | None = None
+        # Node keys matched on the last successful poll (None before the
+        # first one) and since when each missing key has not matched.
+        self._last_keys: frozenset[str] | None = None
+        self._absent: dict[str, datetime] = {}
 
     @property
     def enabled(self) -> bool:
@@ -345,9 +367,6 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         if self._sync_manager.write_running:
             _LOGGER.debug("Thread health poll skipped: a write run is active")
             return self.data
-        # Late import: coordinator.py imports this module for typing only.
-        from .coordinator import async_create_certificate_issue  # noqa: PLC0415
-
         try:
             clients = await self._client.async_list_thread_clients()
             networks = await self._async_networks()
@@ -374,4 +393,37 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         if self._failures:
             self._failures = 0
             self.update_interval = self._interval
-        return build_health_data(outcome, clients, networks)
+        data = build_health_data(outcome, clients, networks)
+        return replace(data, stale_keys=self._stale_keys(frozenset(data.devices)))
+
+    def _registry_keys(self) -> frozenset[str]:
+        """Node keys of the per device entities this entry has registered."""
+        entry_id = self.config_entry.entry_id
+        entries = er.async_entries_for_config_entry(er.async_get(self.hass), entry_id)
+        return frozenset(
+            key
+            for e in entries
+            if (key := device_entity_node_key(entry_id, e.unique_id)) is not None
+        )
+
+    def _stale_keys(self, current: frozenset[str]) -> frozenset[str]:
+        """Track since when keys are missing; return the keys that went stale.
+
+        The first poll after setup starts from the registered entities, so
+        entities left from before a restart are cleaned up too.
+        """
+        previous = self._last_keys
+        if previous is None:
+            previous = self._registry_keys()
+        self._last_keys = current
+        now = dt_util.utcnow()
+        for key in (previous | self._absent.keys()) - current:
+            self._absent.setdefault(key, now)
+        for key in current:
+            self._absent.pop(key, None)
+        stale = frozenset(
+            k for k, since in self._absent.items() if now - since >= HEALTH_STALE_AFTER
+        )
+        for key in stale:
+            del self._absent[key]
+        return stale

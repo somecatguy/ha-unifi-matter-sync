@@ -1,0 +1,37 @@
+{
+  "entity": {
+    "button": {
+      "dry_run": {
+        "default": "mdi:text-box-search-outline"
+      }
+    },
+    "sensor": {
+      "missing_in_unifi": {
+        "default": "mdi:lan-disconnect"
+      },
+      "last_auto_sync": {
+        "default": "mdi:calendar-sync"
+      },
+      "thread_parent": {
+        "default": "mdi:source-branch"
+      },
+      "thread_channel": {
+        "default": "mdi:access-point"
+      },
+      "thread_device_count": {
+        "default": "mdi:devices"
+      },
+      "thread_border_routers_online": {
+        "default": "mdi:router-wireless"
+      }
+    }
+  },
+  "services": {
+    "sync": {
+      "service": "mdi:sync"
+    },
+    "generate_share_code": {
+      "service": "mdi:qrcode"
+    }
+  }
+}

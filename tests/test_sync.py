@@ -7,7 +7,9 @@ from unittest.mock import patch
 from homeassistant.components import persistent_notification as pn
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.unifi_matter_sync.const import (
@@ -48,6 +50,14 @@ async def _press(hass: HomeAssistant, entry: MockConfigEntry) -> None:
         {"entity_id": _entity_id(hass, entry, "dry_run", "button")},
         blocking=True,
     )
+    await hass.async_block_till_done()
+
+
+async def _press_failing(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    # #39: a failed report raises a translated error instead of looking done.
+    with pytest.raises(HomeAssistantError) as err:
+        await _press(hass, entry)
+    assert err.value.translation_key == "report_failed"
     await hass.async_block_till_done()
 
 
@@ -191,7 +201,7 @@ async def test_connection_error_marks_update_failed(
     hass: HomeAssistant, setup_integration: MockConfigEntry, fake_unifi: FakeUnifiClient
 ) -> None:
     fake_unifi.list_exc = UnifiConnectionError("x")
-    await _press(hass, setup_integration)
+    await _press_failing(hass, setup_integration)
     assert not setup_integration.runtime_data.coordinator.last_update_success
 
 
@@ -202,7 +212,7 @@ async def test_auth_error_starts_reauth(
     with patch(
         "custom_components.unifi_matter_sync.config_flow.async_fetch_fingerprint"
     ):
-        await _press(hass, setup_integration)
+        await _press_failing(hass, setup_integration)
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert any(f["context"]["source"] == SOURCE_REAUTH for f in flows)
 
@@ -211,7 +221,7 @@ async def test_certificate_change_creates_issue_and_reauth(
     hass: HomeAssistant, setup_integration: MockConfigEntry, fake_unifi: FakeUnifiClient
 ) -> None:
     fake_unifi.info_exc = UnifiCertificateChanged()
-    await _press(hass, setup_integration)
+    await _press_failing(hass, setup_integration)
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_CERTIFICATE_CHANGED)
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert any(f["context"]["source"] == SOURCE_REAUTH for f in flows)
@@ -223,7 +233,7 @@ async def test_matter_unavailable_creates_issue(
     fake_matter_client: FakeMatterClient,
 ) -> None:
     fake_matter_client.get_nodes_exc = RuntimeError("not connected")
-    await _press(hass, setup_integration)
+    await _press_failing(hass, setup_integration)
     assert not setup_integration.runtime_data.coordinator.last_update_success
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MATTER_UNAVAILABLE)
     fake_matter_client.get_nodes_exc = None

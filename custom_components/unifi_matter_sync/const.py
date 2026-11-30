@@ -65,6 +65,16 @@ HEALTH_BACKOFF_MAX_FACTOR: Final = 4
 # One minute: a restart glitch recovers quickly, and the login throttle (one
 # login per 60 s, timed from before the failed poll) has always passed.
 HEALTH_BACKOFF_FIRST: Final = timedelta(seconds=60)
+# Per device entities of a device that no longer matches are removed once it
+# has been missing from every successful poll for this long. Until then they
+# show unavailable, so an offline device (UniFi may drop it from the active
+# client list) can still trigger an "unavailable for N minutes" automation.
+HEALTH_STALE_AFTER: Final = timedelta(hours=24)
+# Translation keys of the per device entities; unique id is
+# f"{entry_id}_{node_key}_{key}".
+DEVICE_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
+    {"thread_signal", "thread_parent", "thread_last_seen", "thread_connectivity"}
+)
 # First poll after setup, so the Matter integration has loaded.
 HEALTH_FIRST_DELAY: Final = timedelta(seconds=60)
 

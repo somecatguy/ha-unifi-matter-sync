@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
@@ -15,19 +16,25 @@ from homeassistant.helpers.typing import ConfigType
 
 from .autosync import AutoSync
 from .const import (
+    AUTO_NOTIFICATION_ID,
     DOMAIN,
     ISSUE_CERTIFICATE_CHANGED,
     LATCH_STORE_RESET,
+    NOTIFICATION_ID,
     OPT_WRITE_HISTORY,
 )
 from .coordinator import (
     UnifiMatterSyncConfigEntry,
     UnifiMatterSyncCoordinator,
     UnifiMatterSyncData,
-    async_create_certificate_issue,
 )
 from .events import MissingTracker
 from .health import ThreadHealthCoordinator
+from .issues import (
+    async_create_certificate_issue,
+    async_delete_all_issues,
+    async_sync_state_issues,
+)
 from .services import async_setup_services
 from .store import MappingStore
 from .sync import SyncManager
@@ -97,6 +104,9 @@ async def async_setup_entry(
         # An add was sent before, but the records are gone: without them a
         # device could be added twice, so write mode waits for the user.
         await sync_manager.async_latch(LATCH_STORE_RESET, None)
+    # The pause and the latch survive restarts in the store, their repair
+    # issues do not: recreate (or delete) them from the stored state.
+    async_sync_state_issues(hass, store.auto_pause, store.write_latch)
     coordinator = UnifiMatterSyncCoordinator(hass, entry, sync_manager)
     auto_sync = AutoSync(hass, entry)
     health = ThreadHealthCoordinator(hass, entry, client, sync_manager)
@@ -140,3 +150,16 @@ async def async_unload_entry(
         entry.runtime_data.sync_manager.clear_fabric_cache()
         await entry.runtime_data.client.async_close()
     return unloaded
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry
+) -> None:
+    """Remove what the entry left behind: storage, repairs and notifications.
+
+    Nothing is changed in UniFi or Matter: devices added to UniFi stay there.
+    """
+    await MappingStore(hass, entry.entry_id).async_remove()
+    async_delete_all_issues(hass)
+    for notification_id in (NOTIFICATION_ID, AUTO_NOTIFICATION_ID):
+        persistent_notification.async_dismiss(hass, notification_id)

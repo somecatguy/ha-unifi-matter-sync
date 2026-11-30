@@ -24,7 +24,9 @@ For the account and its role see
 - **Notification** `unifi_matter_sync_report`: a table with device,
   vendor/model, state and reason, and one line "IPv6 evidence for N of M
   Matter nodes and K of L UniFi clients". It contains no codes, addresses or
-  serials.
+  serials. Manual runs always update it; automatic runs only when something
+  changed, see [Automatic sync](automatic-sync.md). Home Assistant cannot
+  translate persistent notifications, so their text is English.
 - **Sensor** "Last automatic sync": when the last automatic run happened
   (timestamp), with the result keyword and counts as attributes. Unknown
   until the first automatic run.
@@ -44,6 +46,18 @@ event and repair issues for missing devices in
   switched write mode off, the settings show `report_only`; choosing `api`
   again clears the latch and allows one more try. Also "Automatic sync" and
   "Automatic sync interval", see [Automatic sync](automatic-sync.md).
+  "Notify service for new missing devices": optional, a notify service such
+  as `notify.mobile_app_phone`, see
+  [Events and notifications](events-and-notifications.md); leave it empty to
+  turn it off. "Thread health polling" (on by default) and "Thread health
+  interval" (1 to 60 minutes, default 5), see [Thread health](thread-health.md).
+- **Settings while Matter is not available:** the step still opens, so you
+  can switch write mode or automatic sync off during a Matter outage. Devices
+  are then shown by node number only, and a note above the form says so.
+- **Settings while the integration is not loaded** (for example while it
+  retries the connection): the two clear choices are hidden, because they
+  change the stored state of a loaded integration. The other settings can be
+  saved.
 - **Map a device manually:** pick a Home Assistant Matter device, then pick
   the matching UniFi Thread client from a live list. Pick "(no manual
   mapping)" to clear a mapping.

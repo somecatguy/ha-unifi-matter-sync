@@ -5,14 +5,21 @@ setting `device_entry` (no `device_info`): since Home Assistant 2026.8 a
 device belongs to one config entry, so a `device_info` with the Matter
 identifiers would register a second, separate device instead of adding to
 the Matter device page.
+
+Per device entities follow the matches: a device that stops matching shows
+unavailable, and once it has matched in no successful poll for
+HEALTH_STALE_AFTER its entities are removed from the entity registry. A device that matches
+again later (also after it was removed and recommissioned) gets new entities
+without a reload.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.const import Platform
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -37,37 +44,117 @@ def thread_network_device_info(entry: UnifiMatterSyncConfigEntry) -> DeviceInfo:
     )
 
 
+def _device_entries(
+    hass: HomeAssistant,
+    entry: UnifiMatterSyncConfigEntry,
+    platform: Platform,
+    node_key: str,
+) -> list[er.RegistryEntry]:
+    """Return this platform's registered per device entities of one node."""
+    prefix = f"{entry.entry_id}_{node_key}_"
+    return [
+        reg_entry
+        for reg_entry in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+        if reg_entry.domain == platform and reg_entry.unique_id.startswith(prefix)
+    ]
+
+
+@callback
+def async_remove_device_entities(
+    hass: HomeAssistant,
+    entry: UnifiMatterSyncConfigEntry,
+    platform: Platform,
+    node_key: str,
+) -> None:
+    """Remove this platform's per device entities of one node from the registry.
+
+    Also removes entities registered by an earlier run that were never
+    created in this one. The entity platform removes live entities itself
+    when their registry entry goes away.
+    """
+    registry = er.async_get(hass)
+    for reg_entry in _device_entries(hass, entry, platform, node_key):
+        registry.async_remove(reg_entry.entity_id)
+
+
+@callback
+def _async_reattach(
+    hass: HomeAssistant,
+    entry: UnifiMatterSyncConfigEntry,
+    platform: Platform,
+    node_key: str,
+    device_id: str,
+) -> None:
+    """Point the entities of a node at its current Home Assistant device.
+
+    When the Matter device is removed, Home Assistant keeps the entities of
+    other config entries but sets their device to None. When the node is
+    recommissioned, its entities move to the device that replaces it.
+    """
+    registry = er.async_get(hass)
+    for reg_entry in _device_entries(hass, entry, platform, node_key):
+        if reg_entry.device_id != device_id:
+            registry.async_update_entity(reg_entry.entity_id, device_id=device_id)
+
+
 @callback
 def async_setup_device_entities(
     hass: HomeAssistant,
     entry: UnifiMatterSyncConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
     factory: DeviceEntityFactory,
+    platform: Platform,
 ) -> None:
-    """Add entities for every matched device now and after each poll."""
+    """Add entities for every matched device now and after each poll.
+
+    Removes the entities of stale keys (see HealthData.stale_keys) and moves
+    entities to the current device of their node when it changed.
+    """
     coordinator = entry.runtime_data.health
-    known: set[str] = set()
+    # Node key to the Home Assistant device id its entities attach to.
+    known: dict[str, str] = {}
 
     @callback
-    def _add_new() -> None:
+    def _update() -> None:
         data = coordinator.data
-        if data is None:
+        if data is None or not coordinator.last_update_success:
             return
         registry = dr.async_get(hass)
+        for key in data.stale_keys:
+            known.pop(key, None)
+            async_remove_device_entities(hass, entry, platform, key)
         new: list[Entity] = []
         for key, health in data.devices.items():
-            if key in known:
-                continue
             device = registry.async_get(health.ha_device_id)
             if not isinstance(device, dr.DeviceEntry):
                 continue
-            known.add(key)
+            if key in known:
+                _async_reattach(hass, entry, platform, key, device.id)
+                known[key] = device.id
+                continue
+            known[key] = device.id
             new.extend(factory(coordinator, entry, key, device))
         if new:
             async_add_entities(new)
 
-    _add_new()
-    entry.async_on_unload(coordinator.async_add_listener(_add_new))
+    @callback
+    def _device_created(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+        # A recommissioned node can get its old device id back (the device
+        # registry restores deleted devices) between two polls whose data is
+        # equal, so no poll would notice: reattach when the device returns.
+        if event.data["action"] != "create":
+            return
+        device_id = event.data["device_id"]
+        for key in [k for k, d in known.items() if d == device_id]:
+            _async_reattach(hass, entry, platform, key, device_id)
+
+    _update()
+    entry.async_on_unload(coordinator.async_add_listener(_update))
+    entry.async_on_unload(
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _device_created)
+    )
 
 
 class ThreadDeviceEntity(CoordinatorEntity[ThreadHealthCoordinator]):
