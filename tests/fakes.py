@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from http.cookies import SimpleCookie
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ import re
 from types import SimpleNamespace
 from typing import Any
 
+from homeassistant.util import dt as dt_util
 from multidict import CIMultiDict
 
 from custom_components.unifi_matter_sync.unifi.api import (
@@ -116,6 +118,22 @@ def fixture_matter_nodes() -> list[MatterNode]:
     return [parse_matter_node(r) for r in load_fixture("unifi_matter_nodes.json")]
 
 
+def commissioned_nodes(clients: Iterable[UnifiThreadClient]) -> list[MatterNode]:
+    """Return one COMMISSIONED node record per Thread client, as a healthy
+    console lists them (each names its active client)."""
+    return [
+        MatterNode(
+            node_id=2000000 + index,
+            client_id=client.thread_client_id,
+            status="COMMISSIONED",
+            error_code=None,
+            created_at=1700000000000 + index,
+            finished_at=1700000015000 + index,
+        )
+        for index, client in enumerate(clients)
+    ]
+
+
 @dataclass
 class FakeAdd:
     """One scripted add outcome plus what the client knew when it ended."""
@@ -168,6 +186,9 @@ class FakeUnifiClient:
         self.next_client_id = 1000100
         self.on_add: Any = None
         self.closed = False
+        # When the Network application started; the sysinfo uptime follows
+        # the (frozen) clock. None means sysinfo has no uptime.
+        self.started_at: datetime | None = dt_util.utcnow() - timedelta(days=30)
 
     async def async_login(self) -> None:
         self.calls.append("login")
@@ -178,7 +199,14 @@ class FakeUnifiClient:
         self.calls.append("info")
         if self.info_exc:
             raise self.info_exc
-        return UnifiControllerInfo(self.controller_id, self.version, "default")
+        uptime = (
+            int((dt_util.utcnow() - self.started_at).total_seconds())
+            if self.started_at is not None
+            else None
+        )
+        return UnifiControllerInfo(
+            self.controller_id, self.version, "default", uptime=uptime
+        )
 
     async def async_list_thread_clients(self) -> list[UnifiThreadClient]:
         self.calls.append("list")

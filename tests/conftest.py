@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -36,6 +36,7 @@ from .fakes import (
     FabricMatterClient,
     FakeMatterClient,
     FakeUnifiClient,
+    commissioned_nodes,
     fixture_thread_clients,
     load_fixture,
     make_matter_node,
@@ -174,3 +175,24 @@ async def setup_integration(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
     return config_entry
+
+
+@pytest.fixture
+def single_auto_observation(fake_unifi: FakeUnifiClient) -> Iterator[None]:
+    """Let one automatic run settle an absence (#62 debounce off).
+
+    For tests of what an automatic add does once it happens (pause,
+    notifications, events, unload). The debounce itself is tested with the
+    real values in tests/test_autosync_debounce.py. The fake console also
+    lists a commissioned node per Thread client, as a healthy console does
+    (an empty node list next to Thread clients holds automatic adds).
+    """
+    fake_unifi.matter_nodes = commissioned_nodes(fake_unifi.clients)
+    with (
+        patch("custom_components.unifi_matter_sync.sync.AUTO_ADD_MIN_RUNS", 1),
+        patch(
+            "custom_components.unifi_matter_sync.sync.AUTO_ADD_MIN_SPAN",
+            timedelta(0),
+        ),
+    ):
+        yield

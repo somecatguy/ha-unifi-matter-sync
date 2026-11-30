@@ -323,6 +323,7 @@ async def test_unsupported_and_failed_are_distinct(
 # ------------------------------------------------------------ unload ordering
 
 
+@pytest.mark.usefixtures("single_auto_observation")
 async def test_unload_stops_an_automatic_add_before_the_session_closes(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
