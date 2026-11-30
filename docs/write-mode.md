@@ -171,6 +171,20 @@ A device that UniFi no longer lists but that still holds UniFi's fabric is
 reported as `stale_unifi_fabric` and never added; see
 [Stale UniFi fabric](stale-fabric.md) for the manual fix.
 
+## Removing a stale UniFi fabric is separate
+
+Write mode only ever writes to UniFi. It never removes a fabric, also not
+for a `stale_unifi_fabric` device. The **one feature that changes a device**
+is the separate `remove_stale_fabric` action: it needs its own option,
+**Allow removing stale UniFi fabrics** (off by default), works on one named
+device per call with `dry_run: false` and `confirm: true`, re-checks that
+the device is `stale_unifi_fabric` in that call and removes only the one
+fabric with UniFi's vendor id, never Home Assistant's own. It does not need
+write mode `api` and sends nothing to UniFi except the reads that prove the
+absence. A removed fabric cannot be restored: UniFi then has to add the
+device again. It is never run by a write run or by the automatic sync.
+Details and every guard: [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
+
 ## Related
 
 [States and outcomes](states-and-outcomes.md), [Automatic sync](automatic-sync.md),

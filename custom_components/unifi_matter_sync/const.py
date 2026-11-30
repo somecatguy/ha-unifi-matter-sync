@@ -37,6 +37,10 @@ NOTIFY_DOMAIN: Final = "notify"
 # Not stored: one shot toggles in the settings step.
 OPT_CLEAR_PENDING: Final = "clear_pending"
 OPT_CLEAR_ADD_RECORDS: Final = "clear_add_records"
+# Guarded removal of a stale UniFi fabric (issue 15). Off by default: the
+# remove_stale_fabric service refuses unless this is on. The only feature
+# that changes a device.
+OPT_ALLOW_FABRIC_REMOVAL: Final = "allow_fabric_removal"
 # Automatic sync (off by default). The interval is stored as minutes text.
 OPT_AUTO_SYNC: Final = "auto_sync"
 OPT_AUTO_SYNC_INTERVAL: Final = "auto_sync_interval"
@@ -116,6 +120,7 @@ SERVICE_SYNC: Final = "sync"
 SERVICE_GENERATE_SHARE_CODE: Final = "generate_share_code"
 # Read only setup doctor (issue 7).
 SERVICE_DOCTOR: Final = "doctor"
+SERVICE_REMOVE_STALE_FABRIC: Final = "remove_stale_fabric"
 ATTR_DRY_RUN: Final = "dry_run"
 ATTR_CONFIRM: Final = "confirm"
 ATTR_DEVICE_ID: Final = "device_id"

@@ -84,6 +84,9 @@ event and repair issues for missing devices in
   - **Allow reports on an untested UniFi Network version**: off by default.
   - **Allow writes on an untested UniFi Network version**: a separate toggle,
     off by default, bound to the first untested version it is used on.
+  - **Allow removing stale UniFi fabrics**: off by default. Needed by the
+    `remove_stale_fabric` action, the only feature that changes a device;
+    see [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
   - **Clear pending add attempts for these devices** and **Clear add records
     for these devices**: both per device, see [Write mode](write-mode.md).
   - **Automatic sync** and **Automatic sync interval**, see
@@ -196,3 +199,36 @@ response_variable: share
   before using the code.
 - **Generating a code adds nothing to any fabric** unless someone uses the
   code within the window.
+
+### `unifi_matter_sync.remove_stale_fabric`
+
+Off by default (needs **Allow removing stale UniFi fabrics** in the
+settings). Removes UniFi's stale fabric from one device that is
+`stale_unifi_fabric` in a fresh check. Check first with a dry run (the
+default):
+
+```yaml
+action: unifi_matter_sync.remove_stale_fabric
+data:
+  device_id: 0123456789abcdef0123456789abcdef
+  confirm: false
+response_variable: check
+```
+
+Then remove it:
+
+```yaml
+action: unifi_matter_sync.remove_stale_fabric
+data:
+  device_id: 0123456789abcdef0123456789abcdef
+  dry_run: false
+  confirm: true
+response_variable: removal
+```
+
+Fields: `device_id` (required, exactly one device), `confirm` (required,
+true to remove) and `dry_run` (default true). The response holds `name`,
+`result` (`would_remove`, `removed`, `not_removed` or `unknown`), `dry_run`,
+`error` (an error class or status, or null) and `message`. Every refusal is
+a translated error and changes nothing. All rules are in
+[Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).

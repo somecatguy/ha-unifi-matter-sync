@@ -48,3 +48,21 @@ guide_sleepy_device:
       selector:
         device:
           integration: matter
+
+remove_stale_fabric:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: matter
+    confirm:
+      required: true
+      default: false
+      selector:
+        boolean:
+    dry_run:
+      required: false
+      default: true
+      selector:
+        boolean:
