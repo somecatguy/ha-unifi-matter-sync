@@ -10,7 +10,7 @@
  * parsed as HTML and no attribute ever holds an untrusted URL or id.
  *
  * The pure functions below (cleanText, signalClass, parseNodes, buildForest,
- * layoutForest, describeNode, summarise) have no browser dependency and are
+ * layoutForest, wrapText, nodeLines, describeNode, summarise) have no browser dependency and are
  * tested with node (tests/js/topology_card.test.mjs).
  */
 
@@ -24,11 +24,14 @@ export const MAX_RENDER_NODES = 300;
 export const MAX_INPUT_NODES = 1000;
 export const MAX_LABEL_CHARS = 26;
 export const MAX_COMPACT_LABEL_CHARS = 20;
+// A name wraps over at most this many lines inside its box, then is cut.
+export const MAX_NAME_LINES = 2;
 export const MAX_NETWORK_CHARS = 32;
 export const MAX_TITLE_CHARS = 60;
 const KINDS = new Set(["router", "device", "unknown"]);
 const UNKNOWN_LABEL = "Parent unknown";
 const UNNAMED = "unnamed";
+const ELLIPSIS = "...";
 // C0 and C1 controls, zero width and bidirectional formatting characters.
 const CONTROL_CHARS =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
@@ -95,6 +98,28 @@ export function parseNodes(raw) {
   return nodes;
 }
 
+/**
+ * Number nodes that share a label inside one Thread network. Returns a map
+ * from node id to 1, 2, ... in the order of the list, only for labels that
+ * occur more than once. Parent unknown entries are never numbered.
+ */
+export function labelOrdinals(nodes) {
+  const groups = new Map();
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    if (node.kind === "unknown") continue;
+    const key = `${node.network || ""}\u0000${node.label}`;
+    const ids = groups.get(key);
+    if (ids) ids.push(node.id);
+    else groups.set(key, [node.id]);
+  }
+  const out = new Map();
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    ids.forEach((id, i) => out.set(id, i + 1));
+  }
+  return out;
+}
+
 function rootRank(kind) {
   if (kind === "router") return 0;
   if (kind === "unknown") return 2;
@@ -110,13 +135,15 @@ function rootRank(kind) {
  * first order so a kept node always has its parent kept too.
  *
  * Returns { groups: [{ network, roots }], total, shown, hidden } where each
- * tree node is { id, label, kind, signal, offline, network, children }.
+ * tree node is { id, label, kind, signal, offline, network, ordinal, children }
+ * and ordinal is 0 unless the label is shared inside the network.
  */
 export function buildForest(nodes, maxNodes = MAX_RENDER_NODES) {
   const list = Array.isArray(nodes) ? nodes : [];
   const byId = new Map();
+  const ordinals = labelOrdinals(list);
   for (const node of list) {
-    byId.set(node.id, { ...node, children: [] });
+    byId.set(node.id, { ...node, children: [], ordinal: ordinals.get(node.id) || 0 });
   }
   const roots = [];
   const unknownGroups = new Map();
@@ -215,8 +242,8 @@ export function buildForest(nodes, maxNodes = MAX_RENDER_NODES) {
 /** Return the layout metrics for normal or compact mode. */
 export function metrics(compact) {
   return compact
-    ? { boxW: 220, boxH: 26, gap: 6, indent: 20, pad: 8, header: 22, groupGap: 8 }
-    : { boxW: 210, boxH: 40, gap: 10, indent: 28, pad: 8, header: 26, groupGap: 12 };
+    ? { boxW: 220, boxH: 26, gap: 6, indent: 20, pad: 8, header: 22, groupGap: 8, lineH: 14 }
+    : { boxW: 210, boxH: 40, gap: 10, indent: 28, pad: 8, header: 26, groupGap: 12, lineH: 15 };
 }
 
 /**
@@ -248,13 +275,15 @@ export function layoutForest(forest, compact = false) {
       .map((node) => ({ node, depth: 0, parent: null }));
     while (stack.length) {
       const { node, depth, parent } = stack.pop();
+      const lines = nodeLines(node, compact);
       const item = {
         node,
         depth,
+        lines,
         x: m.pad + depth * m.indent,
         y,
         w: m.boxW,
-        h: m.boxH,
+        h: m.boxH + (lines.length - 1) * m.lineH,
       };
       items.push(item);
       maxRight = Math.max(maxRight, item.x + item.w);
@@ -269,7 +298,7 @@ export function layoutForest(forest, compact = false) {
           d: `M${sx} ${sy}V${ey - r}Q${sx} ${ey} ${sx + r} ${ey}H${item.x}`,
         });
       }
-      y += m.boxH + m.gap;
+      y += item.h + m.gap;
       for (let i = node.children.length - 1; i >= 0; i -= 1) {
         stack.push({ node: node.children[i], depth: depth + 1, parent: item });
       }
@@ -303,16 +332,66 @@ export function statusText(node) {
   return parts.join(", ");
 }
 
-/** Return the display name of a node, shortened for the box. */
-export function nodeName(node, compact = false) {
-  const limit = compact ? MAX_COMPACT_LABEL_CHARS : MAX_LABEL_CHARS;
-  if (node.kind === "unknown") return UNKNOWN_LABEL;
-  return cleanText(node.label, limit) || UNNAMED;
+/** Return the ordinal suffix of a node, such as " #2", or an empty string. */
+export function ordinalSuffix(node) {
+  return node.ordinal > 0 ? ` #${node.ordinal}` : "";
+}
+
+/**
+ * Wrap text over at most maxLines lines of at most width characters.
+ * Breaks at spaces, splits words longer than a line, and ends the last line
+ * with "..." when the text does not fit. The tail (the ordinal) always stays
+ * whole at the end of the last line, so duplicates remain distinguishable.
+ */
+export function wrapText(text, width, maxLines = MAX_NAME_LINES, tail = "") {
+  const lines = [];
+  let current = "";
+  for (const word of String(text).split(" ")) {
+    if (!word) continue;
+    const chars = Array.from(word);
+    for (let i = 0; i < chars.length; i += width) {
+      const part = chars.slice(i, i + width).join("");
+      if (!current) {
+        current = part;
+      } else if (i === 0 && Array.from(current).length + 1 + part.length <= width) {
+        current += ` ${part}`;
+      } else {
+        lines.push(current);
+        current = part;
+      }
+    }
+  }
+  if (current || !lines.length) lines.push(current);
+  const tailLen = Array.from(tail).length;
+  if (lines.length <= maxLines) {
+    const last = lines.length - 1;
+    if (!tail || Array.from(lines[last]).length + tailLen <= width) {
+      lines[last] += tail;
+      return lines;
+    }
+    if (lines.length < maxLines) {
+      lines.push(tail.trim());
+      return lines;
+    }
+  }
+  const kept = lines.slice(0, maxLines);
+  const room = Math.max(width - ELLIPSIS.length - tailLen, 1);
+  const last = Array.from(kept[maxLines - 1]).slice(0, room).join("").trimEnd();
+  kept[maxLines - 1] = last + ELLIPSIS + tail;
+  return kept;
+}
+
+/** Return the lines of the name drawn in the box of a node. */
+export function nodeLines(node, compact = false) {
+  if (node.kind === "unknown") return [UNKNOWN_LABEL];
+  const width = compact ? MAX_COMPACT_LABEL_CHARS : MAX_LABEL_CHARS;
+  const label = cleanText(node.label, 64) || UNNAMED;
+  return wrapText(label, width, MAX_NAME_LINES, ordinalSuffix(node));
 }
 
 /** Return the full sentence a screen reader gets for one node. */
 export function describeNode(node) {
-  const name = cleanText(node.label, 64) || UNNAMED;
+  const name = (cleanText(node.label, 64) || UNNAMED) + ordinalSuffix(node);
   if (node.kind === "router") return `Border router ${name}`;
   if (node.kind === "unknown") return "Parent unknown: devices whose parent is not known";
   const signal =
@@ -641,16 +720,17 @@ function defineCard() {
         group.appendChild(
           svgEl("rect", { class: "accent", x: item.x + 3, y: item.y + 5, width: 4, height: item.h - 10, rx: 2 }),
         );
-        const name = svgEl("text", {
-          class: "name",
-          x: item.x + 13,
-          y: compact ? item.y + item.h / 2 + 4.5 : item.y + 17,
+        const lineH = metrics(compact).lineH;
+        const name = svgEl("text", { class: "name", x: item.x + 13, y: item.y + (compact ? 17.5 : 17) });
+        item.lines.forEach((line, index) => {
+          const span = svgEl("tspan", { x: item.x + 13, dy: index === 0 ? 0 : lineH });
+          span.textContent = line;
+          name.appendChild(span);
         });
-        name.textContent = nodeName(node, compact);
         group.appendChild(name);
         const meta = compact
-          ? svgEl("text", { class: "meta", x: item.x + item.w - 8, y: item.y + item.h / 2 + 4, "text-anchor": "end" })
-          : svgEl("text", { class: "meta", x: item.x + 13, y: item.y + 32 });
+          ? svgEl("text", { class: "meta", x: item.x + item.w - 8, y: item.y + 17, "text-anchor": "end" })
+          : svgEl("text", { class: "meta", x: item.x + 13, y: item.y + item.h - 8 });
         meta.textContent = compact && node.kind !== "device" ? "" : statusText(node);
         group.appendChild(meta);
         svg.appendChild(group);

@@ -53,6 +53,12 @@ What the card draws:
   fair (down to -80 dBm), red for weak (below -80 dBm) and grey when UniFi
   reports no signal. Border routers use the theme's primary colour.
 - Offline devices have a dashed red outline and the word offline.
+- Long names wrap over up to two lines inside the box (the box grows taller)
+  and are cut with `...` only beyond that. Hover a box for a tooltip with the
+  full name and signal.
+- When several devices in the same Thread network share a name, such as
+  identical bulbs, the card appends ` #1`, ` #2` and so on, in the order of
+  the `topology_nodes` list, so they can be told apart.
 - Devices whose parent is not known are grouped under a dashed
   `Parent unknown` box at the end of their network.
 - A short summary line (devices, networks, offline count) and a colour legend.
@@ -68,8 +74,8 @@ exist, when the sensor is unavailable, before the first Thread health poll,
 or when there is nothing to draw.
 
 Safety and limits: the card treats every name as untrusted text. It builds
-the drawing from SVG elements and text nodes only (never HTML), shortens long
-names, makes no network requests and loads nothing from outside Home
+the drawing from SVG elements and text nodes only (never HTML), wraps and shortens
+long names, makes no network requests and loads nothing from outside Home
 Assistant. At most 300 nodes are drawn; the integration itself sends at most
 150 (see the attributes below) and the card notes how many were left out.
 

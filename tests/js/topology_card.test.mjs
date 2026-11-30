@@ -239,9 +239,8 @@ test("node classes and texts", () => {
   assert.equal(card.statusText(plug), "-60 dBm");
   assert.equal(card.statusText(sensor), "-90 dBm, offline");
   assert.equal(card.statusText(hub), "Border router");
-  assert.equal(card.nodeName(unknown), "Parent unknown");
+  assert.deepEqual(card.nodeLines(unknown), ["Parent unknown"]);
   assert.equal(card.describeNode(sensor), "Sensor, signal -90 dBm, weak, offline");
-  assert.equal(card.nodeName({ ...plug, label: "A very long device name that keeps going" }, true).length, 20);
   const forest = card.buildForest(card.parseNodes(SAMPLE));
   assert.equal(card.summarise(forest), "Thread mesh: 3 devices, 1 network, 1 offline");
   assert.equal(card.networkTitle("Net", [{ name: "Net", channel: 15 }]), "Thread network Net, channel 15");
@@ -256,6 +255,97 @@ test("config validation", () => {
   );
   for (const bad of [null, [], "x", { entity: "light.x" }, { entity: "sensor.X Y" }, { title: 5 }, { compact: "yes" }]) {
     assert.throws(() => card.normaliseConfig(bad));
+  }
+});
+
+test("wrapText wraps at spaces over at most two lines", () => {
+  assert.deepEqual(card.wrapText("Plug", 26), ["Plug"]);
+  assert.deepEqual(card.wrapText("KAJPLATS E27 WS G60 clear 806lm", 26), ["KAJPLATS E27 WS G60 clear", "806lm"]);
+  // Long words are split to the width, nothing is lost.
+  assert.deepEqual(card.wrapText("a".repeat(30), 26), ["a".repeat(26), "aaaa"]);
+  assert.deepEqual(card.wrapText("", 26), [""]);
+});
+
+test("wrapText never exceeds two lines and truncates only beyond that", () => {
+  const text = "word ".repeat(40).trim();
+  const lines = card.wrapText(text, 20);
+  assert.equal(lines.length, card.MAX_NAME_LINES);
+  assert.ok(lines.every((l) => Array.from(l).length <= 20), lines.join("|"));
+  assert.ok(lines[1].endsWith("..."));
+  assert.ok(!lines[0].endsWith("..."));
+  // Exactly two full lines is not truncated.
+  const exact = card.wrapText(`${"x".repeat(26)} ${"y".repeat(26)}`, 26);
+  assert.deepEqual(exact, ["x".repeat(26), "y".repeat(26)]);
+  const hostile = card.wrapText("\u{1F600}".repeat(500), 10);
+  assert.equal(hostile.length, 2);
+  assert.ok(hostile.every((l) => Array.from(l).length <= 10));
+});
+
+test("wrapText keeps the ordinal tail whole", () => {
+  assert.deepEqual(card.wrapText("Bulb", 26, 2, " #2"), ["Bulb #2"]);
+  assert.deepEqual(card.wrapText("KAJPLATS E27 WS G60 clear", 26, 2, " #12"), ["KAJPLATS E27 WS G60 clear", "#12"]);
+  const cut = card.wrapText("word ".repeat(40).trim(), 20, 2, " #3");
+  assert.equal(cut.length, 2);
+  assert.ok(cut[1].endsWith("... #3"));
+  assert.ok(cut.every((l) => Array.from(l).length <= 20));
+});
+
+test("same labels in one network get stable ordinals", () => {
+  const bulbs = [
+    n("a", null, { kind: "router", label: "Hub" }),
+    n("b", "a", { label: "KAJPLATS E27 WS G60 clear 806lm" }),
+    n("c", "a", { label: "Lamp" }),
+    n("d", "a", { label: "KAJPLATS E27 WS G60 clear 806lm" }),
+    n("e", "a", { label: "KAJPLATS E27 WS G60 clear 806lm", network: "Other" }),
+    n("f", "b", { label: "KAJPLATS E27 WS G60 clear 806lm" }),
+  ];
+  const forest = card.buildForest(card.parseNodes(bulbs));
+  const flat = new Map();
+  const stack = forest.groups.flatMap((g) => g.roots);
+  while (stack.length) {
+    const node = stack.pop();
+    flat.set(node.id, node);
+    stack.push(...node.children);
+  }
+  assert.deepEqual(["b", "d", "f"].map((i) => flat.get(i).ordinal), [1, 2, 3]);
+  assert.equal(flat.get("c").ordinal, 0);
+  assert.equal(flat.get("e").ordinal, 0); // other network, not a duplicate
+  assert.equal(flat.get("a").ordinal, 0);
+  assert.equal(card.describeNode(flat.get("d")), "KAJPLATS E27 WS G60 clear 806lm #2, no signal data");
+  const lines = card.nodeLines(flat.get("d"));
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1].endsWith("#2"));
+  // Parent unknown entries are never numbered.
+  const twoUnknown = card.labelOrdinals(card.parseNodes([
+    n("u1", null, { kind: "unknown", label: "Parent unknown" }),
+    n("u2", null, { kind: "unknown", label: "Parent unknown" }),
+  ]));
+  assert.equal(twoUnknown.size, 0);
+});
+
+test("layout grows the box for a wrapped name and stays inside 360 px", () => {
+  const long = "KAJPLATS E27 WS G60 clear 806lm";
+  const forest = card.buildForest(card.parseNodes([
+    n("r", null, { kind: "router", label: "Hub" }),
+    n("a", "r", { label: long, signal_dbm: -60 }),
+    n("b", "a", { label: long, signal_dbm: -70 }),
+    n("c", "b", { label: "Lamp" }),
+  ]));
+  for (const compact of [false, true]) {
+    const m = card.metrics(compact);
+    const layout = card.layoutForest(forest, compact);
+    const byId = Object.fromEntries(layout.items.map((i) => [i.node.id, i]));
+    assert.equal(byId.r.h, m.boxH);
+    assert.equal(byId.a.lines.length, 2);
+    assert.equal(byId.a.h, m.boxH + m.lineH);
+    assert.equal(byId.c.h, m.boxH);
+    // Rows never overlap and stay inside the drawing.
+    const sorted = layout.items.slice().sort((p, q) => p.y - q.y);
+    for (let i = 1; i < sorted.length; i += 1) {
+      assert.ok(sorted[i].y >= sorted[i - 1].y + sorted[i - 1].h + m.gap);
+    }
+    for (const item of layout.items) assert.ok(item.y + item.h <= layout.height);
+    assert.ok(layout.width <= 330, `width ${layout.width}`);
   }
 });
 
@@ -322,6 +412,58 @@ test("the card draws an SVG with text nodes only", () => {
   assert.equal(el.shadowRoot.querySelector("svg").getAttribute("aria-hidden"), "true");
   assert.equal(el.shadowRoot.querySelector("button.toggle").getAttribute("aria-pressed"), "true");
   assert.equal(el.getCardSize() >= 2, true);
+});
+
+test("each node gets a tooltip with the full name and signal, wrapped in tspans", () => {
+  const full = "KAJPLATS E27 WS G60 clear 806lm";
+  const el = makeCard({}, {
+    [card.DEFAULT_ENTITY]: {
+      state: "15",
+      attributes: {
+        topology_nodes: [
+          n("r", null, { kind: "router", label: "Hub" }),
+          n("a", "r", { label: full, signal_dbm: -60 }),
+          n("b", "r", { label: full, signal_dbm: -85, offline: true }),
+        ],
+      },
+    },
+  });
+  const groups = [...walk(el.shadowRoot)].filter((x) => x.tagName === "g" && String(x.attributes.class).startsWith("node"));
+  assert.equal(groups.length, 3);
+  const tips = groups.map((g) => g.childNodes[0]);
+  assert.ok(tips.every((t) => t.tagName === "title"));
+  assert.deepEqual(tips.map((t) => t.textContent), [
+    "Border router Hub",
+    `${full} #1, signal -60 dBm, strong`,
+    `${full} #2, signal -85 dBm, weak, offline`,
+  ]);
+  const name = groups[1].childNodes.find((c) => c.attributes.class === "name");
+  const spans = name.childNodes.filter((c) => c.tagName === "tspan");
+  assert.equal(spans.length, 2);
+  assert.equal(spans[1].getAttribute("dy"), String(card.metrics(false).lineH));
+  assert.ok(spans[1].textContent.endsWith("#1"));
+  // The status line sits at the bottom of the taller box.
+  const box = groups[1].childNodes.find((c) => c.attributes.class === "box");
+  const meta = groups[1].childNodes.find((c) => c.attributes.class === "meta");
+  assert.equal(Number(meta.getAttribute("y")), Number(box.getAttribute("y")) + Number(box.getAttribute("height")) - 8);
+});
+
+test("no HTML parsing or network call is made while drawing wrapped names", () => {
+  // The fake DOM throws on innerHTML, outerHTML, insertAdjacentHTML, fetch
+  // and XMLHttpRequest; rendering hostile long names must not trip them.
+  const hostile = "<img src=x onerror=alert(1)> ".repeat(8);
+  const el = makeCard({}, {
+    [card.DEFAULT_ENTITY]: {
+      state: "15",
+      attributes: { topology_nodes: [n("a", null, { label: hostile }), n("b", null, { label: hostile })] },
+    },
+  });
+  assert.ok(![...walk(el.shadowRoot)].some((x) => x.tagName === "img"));
+  assert.ok(texts(el).some((t) => t.includes("<img")));
+  const code = readFileSync(CARD, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const word of ["innerHTML", "outerHTML", "insertAdjacentHTML", "DOMParser", "createContextualFragment", "eval(", "setTimeout", "setInterval"]) {
+    assert.ok(!code.includes(word), word);
+  }
 });
 
 test("the card only redraws when the state object changes", () => {
