@@ -1,4 +1,14 @@
-"""Local storage: mappings, add records, the write latch and pending attempts."""
+"""Local storage: mappings, add records, the write latch and pending attempts.
+
+Per device records are keyed by the Matter node id, which is only unique
+within one Matter fabric. They are therefore scoped to Home Assistant's
+Matter fabric: the top level mappings, pending attempts, add records and the
+missing set belong to the bound fabric ("fabric"), and the records of any
+earlier fabric are kept, unchanged and never applied, under "other_fabrics".
+The top level keeps the earlier format, so no storage version change is
+needed. A store without "fabric" (written before scoping) is bound to the
+first fabric that becomes known, without changing or dropping any record.
+"""
 
 from __future__ import annotations
 
@@ -65,8 +75,16 @@ class AutoPause(TypedDict):
     code: str | None
 
 
+class _ScopeData(TypedDict):
+    mappings: dict[str, str]
+    pending: dict[str, dict[str, Any]]
+    added: dict[str, dict[str, Any]]
+
+
 class _StoreData(TypedDict):
     mappings: dict[str, str]
+    fabric: NotRequired[str | None]
+    other_fabrics: NotRequired[dict[str, _ScopeData]]
     write_latch: NotRequired[WriteLatch | None]
     auto_pause: NotRequired[AutoPause | None]
     pending: NotRequired[dict[str, dict[str, Any]]]
@@ -81,6 +99,89 @@ def _opt_int(value: Any) -> int | None:
 
 def _parse_time(value: Any) -> datetime | None:
     return dt_util.parse_datetime(value) if isinstance(value, str) else None
+
+
+def _parse_mappings(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): v for k, v in value.items() if isinstance(v, str)}
+
+
+def _parse_pending(value: Any) -> dict[str, PendingAttempt]:
+    result: dict[str, PendingAttempt] = {}
+    if not isinstance(value, dict):
+        return result
+    for key, item in value.items():
+        if not isinstance(item, dict):
+            continue
+        since = _parse_time(item.get("since"))
+        if since is None:
+            continue
+        result[str(key)] = PendingAttempt(
+            since=since,
+            unifi_node_id=_opt_int(item.get("unifi_node_id")),
+            unresolved=item.get("unresolved") is not False,
+            window_seconds=_opt_int(item.get("window_seconds")),
+            stage=stage
+            if (stage := item.get("stage")) in _STAGES
+            else STAGE_POST_STARTED,
+        )
+    return result
+
+
+def _parse_added(value: Any) -> dict[str, AddRecord]:
+    result: dict[str, AddRecord] = {}
+    if not isinstance(value, dict):
+        return result
+    for key, item in value.items():
+        if not isinstance(item, dict):
+            continue
+        added_at = _parse_time(item.get("added_at"))
+        if added_at is None:
+            continue
+        version = item.get("version")
+        result[str(key)] = AddRecord(
+            added_at=added_at,
+            unifi_node_id=_opt_int(item.get("unifi_node_id")),
+            version=version if isinstance(version, str) else None,
+        )
+    return result
+
+
+def _dump_pending(pending: Mapping[str, PendingAttempt]) -> dict[str, dict[str, Any]]:
+    return {
+        k: {
+            "since": v.since.isoformat(),
+            "unifi_node_id": v.unifi_node_id,
+            "unresolved": v.unresolved,
+            "window_seconds": v.window_seconds,
+            "stage": v.stage,
+        }
+        for k, v in pending.items()
+    }
+
+
+def _dump_added(added: Mapping[str, AddRecord]) -> dict[str, dict[str, Any]]:
+    return {
+        k: {
+            "added_at": v.added_at.isoformat(),
+            "unifi_node_id": v.unifi_node_id,
+            "version": v.version,
+        }
+        for k, v in added.items()
+    }
+
+
+@dataclass(slots=True)
+class _Scope:
+    """The per device records of one Matter fabric."""
+
+    mappings: dict[str, str]
+    pending: dict[str, PendingAttempt]
+    added: dict[str, AddRecord]
+
+    def __bool__(self) -> bool:
+        return bool(self.mappings or self.pending or self.added)
 
 
 class MappingStore:
@@ -103,17 +204,18 @@ class MappingStore:
         self._added: dict[str, AddRecord] = {}
         self._write_history = False
         self._last_missing: frozenset[str] = frozenset()
+        # The Matter fabric the top level records belong to; None until one
+        # is known (a store from before scoping, or a new one).
+        self._fabric: str | None = None
+        # Records of earlier fabrics: kept, never applied.
+        self._other: dict[str, _Scope] = {}
 
     async def async_load(self) -> None:
         """Load everything from disk, ignoring malformed entries."""
         data = await self._store.async_load()
         if not isinstance(data, dict):
             return
-        mappings = data.get("mappings")
-        if isinstance(mappings, dict):
-            self._mappings = {
-                str(k): str(v) for k, v in mappings.items() if isinstance(v, str)
-            }
+        self._mappings = _parse_mappings(data.get("mappings"))
         latch = data.get("write_latch")
         if isinstance(latch, dict):
             self._write_latch = WriteLatch(
@@ -127,37 +229,22 @@ class MappingStore:
                 reason=str(pause.get("reason", "unknown")),
                 code=code if isinstance(code, str) else None,
             )
-        pending = data.get("pending")
-        if isinstance(pending, dict):
-            for key, value in pending.items():
-                if not isinstance(value, dict):
+        self._pending = _parse_pending(data.get("pending"))
+        self._added = _parse_added(data.get("added"))
+        fabric = data.get("fabric")
+        self._fabric = fabric if isinstance(fabric, str) and fabric else None
+        other = data.get("other_fabrics")
+        if isinstance(other, dict):
+            for key, scope in other.items():
+                if not isinstance(key, str) or not isinstance(scope, dict):
                     continue
-                since = _parse_time(value.get("since"))
-                if since is None:
-                    continue
-                self._pending[str(key)] = PendingAttempt(
-                    since=since,
-                    unifi_node_id=_opt_int(value.get("unifi_node_id")),
-                    unresolved=value.get("unresolved") is not False,
-                    window_seconds=_opt_int(value.get("window_seconds")),
-                    stage=stage
-                    if (stage := value.get("stage")) in _STAGES
-                    else STAGE_POST_STARTED,
+                parsed = _Scope(
+                    _parse_mappings(scope.get("mappings")),
+                    _parse_pending(scope.get("pending")),
+                    _parse_added(scope.get("added")),
                 )
-        added = data.get("added")
-        if isinstance(added, dict):
-            for key, value in added.items():
-                if not isinstance(value, dict):
-                    continue
-                added_at = _parse_time(value.get("added_at"))
-                if added_at is None:
-                    continue
-                version = value.get("version")
-                self._added[str(key)] = AddRecord(
-                    added_at=added_at,
-                    unifi_node_id=_opt_int(value.get("unifi_node_id")),
-                    version=version if isinstance(version, str) else None,
-                )
+                if parsed:
+                    self._other[key] = parsed
         self._write_history = data.get("write_history") is True
         last_missing = data.get("last_missing")
         if isinstance(last_missing, list):
@@ -175,28 +262,99 @@ class MappingStore:
                 "mappings": dict(self._mappings),
                 "write_latch": self._write_latch,
                 "auto_pause": self._auto_pause,
-                "pending": {
-                    k: {
-                        "since": v.since.isoformat(),
-                        "unifi_node_id": v.unifi_node_id,
-                        "unresolved": v.unresolved,
-                        "window_seconds": v.window_seconds,
-                        "stage": v.stage,
-                    }
-                    for k, v in self._pending.items()
-                },
-                "added": {
-                    k: {
-                        "added_at": v.added_at.isoformat(),
-                        "unifi_node_id": v.unifi_node_id,
-                        "version": v.version,
-                    }
-                    for k, v in self._added.items()
-                },
+                "pending": _dump_pending(self._pending),
+                "added": _dump_added(self._added),
                 "write_history": self._write_history,
                 "last_missing": sorted(self._last_missing),
+                "fabric": self._fabric,
+                "other_fabrics": {
+                    fabric: {
+                        "mappings": dict(scope.mappings),
+                        "pending": _dump_pending(scope.pending),
+                        "added": _dump_added(scope.added),
+                    }
+                    for fabric, scope in self._other.items()
+                },
             }
         )
+
+    # --------------------------------------------------------------- fabric
+
+    @property
+    def fabric(self) -> str | None:
+        """Return the Matter fabric the per device records belong to."""
+        return self._fabric
+
+    @property
+    def other_fabric_count(self) -> int:
+        """Return how many earlier fabrics still have kept records."""
+        return len(self._other)
+
+    def scoped_to(self, fabric: str | None) -> bool:
+        """Return True when the records apply to nodes of this fabric.
+
+        An unknown fabric (either side) keeps the earlier behaviour: the
+        records apply. Writers must not rely on that (see SyncManager).
+        """
+        return fabric is None or self._fabric is None or fabric == self._fabric
+
+    async def async_bind_fabric(self, fabric: str | None) -> bool:
+        """Bind the records to the current fabric. True when it changed.
+
+        Unknown (None): nothing changes. No fabric bound yet (a store from
+        before scoping, or a new one): the existing records are taken as
+        this fabric's, none is dropped. Another fabric: the current records
+        are kept under the old fabric and never applied, the records kept
+        for the new fabric (if it was bound before) come back, and True is
+        returned. Nothing is ever deleted here.
+        """
+        if fabric is None or fabric == self._fabric:
+            return False
+        if self._fabric is None:
+            self._fabric = fabric
+            await self._async_save()
+            return False
+        current = _Scope(self._mappings, self._pending, self._added)
+        if current:
+            if (kept := self._other.get(self._fabric)) is not None:
+                # Not reachable in normal use; never lose either side.
+                current = _Scope(
+                    {**current.mappings, **kept.mappings},
+                    {**current.pending, **kept.pending},
+                    {**current.added, **kept.added},
+                )
+            self._other[self._fabric] = current
+        restored = self._other.pop(fabric, None) or _Scope({}, {}, {})
+        self._mappings = restored.mappings
+        self._pending = restored.pending
+        self._added = restored.added
+        self._last_missing = frozenset()
+        self._fabric = fabric
+        await self._async_save()
+        return True
+
+    @property
+    def claimed_unifi_node_ids(self) -> frozenset[int]:
+        """Return the UniFi node ids that a record of any fabric claims.
+
+        Reconcile never adopts these for an attempt, so a node added for a
+        device of an earlier fabric is never taken as a new add.
+        """
+        claimed: set[int] = set()
+        scopes = [_Scope(self._mappings, self._pending, self._added)]
+        scopes.extend(self._other.values())
+        for scope in scopes:
+            claimed.update(
+                p.unifi_node_id
+                for p in scope.pending.values()
+                if p.unifi_node_id is not None
+            )
+            claimed.update(
+                r.unifi_node_id
+                for r in scope.added.values()
+                if r.unifi_node_id is not None
+            )
+        return frozenset(claimed)
 
     # ------------------------------------------------------------- mappings
 

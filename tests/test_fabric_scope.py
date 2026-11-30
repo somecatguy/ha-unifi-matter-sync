@@ -1,12 +1,15 @@
 """#58: stored state is scoped to Home Assistant's Matter fabric.
 
-Synthetic fabric ids only. Matter source part: which fabric Home Assistant
-uses, and that registry entries of another fabric never mix into a node.
+Synthetic fabric ids only. Which fabric Home Assistant uses, that registry
+entries of another fabric never mix into a node, and that the store keeps
+and scopes its records (including the migration of an unscoped store).
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -15,6 +18,8 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.unifi_matter_sync import matter_source
+from custom_components.unifi_matter_sync.const import DOMAIN
+from custom_components.unifi_matter_sync.store import MappingStore, PendingAttempt
 
 from .conftest import add_ha_nodes
 from .fakes import FAKE_FABRIC, FakeMatterClient
@@ -162,3 +167,150 @@ async def test_target_without_matter_keeps_old_behaviour(
     device = _register(hass, matter_entry, OLD_FABRIC, 7, "Plug")
     matter_entry.runtime_data = SimpleNamespace(adapter=None)
     assert matter_source.node_id_for_device(hass, device) == 7
+
+
+# ------------------------------------------------------------------ store
+
+STORE_KEY = f"{DOMAIN}.entry-1"
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+NEW_FABRIC = "00000000000000DD"
+
+
+def _legacy_store(hass_storage: dict[str, Any]) -> None:
+    """A store as v0.7.x wrote it: no fabric, records keyed by node id."""
+    hass_storage[STORE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORE_KEY,
+        "data": {
+            "mappings": {"5": "1000005"},
+            "write_latch": None,
+            "auto_pause": None,
+            "pending": {
+                "7": {
+                    "since": NOW.isoformat(),
+                    "unifi_node_id": None,
+                    "unresolved": True,
+                    "window_seconds": 300,
+                    "stage": "post_started",
+                }
+            },
+            "added": {
+                "5": {
+                    "added_at": NOW.isoformat(),
+                    "unifi_node_id": 1000105,
+                    "version": "11.0.104",
+                }
+            },
+            "write_history": True,
+            "last_missing": ["7"],
+        },
+    }
+
+
+async def _loaded(hass: HomeAssistant) -> MappingStore:
+    store = MappingStore(hass, "entry-1")
+    await store.async_load()
+    return store
+
+
+async def test_legacy_store_keeps_every_record_while_fabric_unknown(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    _legacy_store(hass_storage)
+    store = await _loaded(hass)
+    assert store.fabric is None
+    assert await store.async_bind_fabric(None) is False
+    # Behaves as before: the records apply.
+    assert store.scoped_to(FAKE_FABRIC) is True
+    assert store.mappings == {"5": "1000005"}
+    assert set(store.added) == {"5"}
+    assert set(store.pending) == {"7"}
+    assert store.last_missing == frozenset({"7"})
+
+
+async def test_migration_binds_legacy_records_to_the_current_fabric(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    _legacy_store(hass_storage)
+    store = await _loaded(hass)
+    assert await store.async_bind_fabric(FAKE_FABRIC) is False
+    assert store.fabric == FAKE_FABRIC
+    await hass.async_block_till_done()
+
+    reloaded = await _loaded(hass)
+    assert reloaded.fabric == FAKE_FABRIC
+    # Every record survives the migration, unchanged.
+    assert reloaded.mappings == {"5": "1000005"}
+    assert reloaded.added["5"].unifi_node_id == 1000105
+    assert reloaded.pending["7"] == PendingAttempt(NOW, None, True, 300)
+    assert reloaded.last_missing == frozenset({"7"})
+    assert reloaded.has_write_history is True
+    # The top level keeps the earlier format (readable by v0.7.x).
+    data = hass_storage[STORE_KEY]["data"]
+    assert data["mappings"] == {"5": "1000005"}
+    assert set(data["added"]) == {"5"}
+    assert set(data["pending"]) == {"7"}
+
+
+async def test_old_fabric_records_never_apply_to_a_new_fabric(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    _legacy_store(hass_storage)
+    store = await _loaded(hass)
+    await store.async_bind_fabric(FAKE_FABRIC)
+    # The Matter server was reset: new fabric, node ids start again.
+    assert await store.async_bind_fabric(NEW_FABRIC) is True
+    assert store.scoped_to(NEW_FABRIC) is True
+    assert store.scoped_to(FAKE_FABRIC) is False
+    assert store.mappings == {}
+    assert store.added == {}
+    assert store.pending == {}
+    assert store.last_missing == frozenset()
+    assert store.other_fabric_count == 1
+    # Kept and still claimed: reconcile never adopts the old node.
+    assert store.claimed_unifi_node_ids == frozenset({1000105})
+    await hass.async_block_till_done()
+
+    reloaded = await _loaded(hass)
+    assert reloaded.fabric == NEW_FABRIC
+    assert reloaded.added == {}
+    assert reloaded.mappings == {}
+    assert reloaded.claimed_unifi_node_ids == frozenset({1000105})
+    # Same fabric again: no change.
+    assert await reloaded.async_bind_fabric(NEW_FABRIC) is False
+
+    # Back to the old fabric (a restored Matter server): its records return
+    # and the new fabric's records are kept in turn.
+    await reloaded.async_record_added("3", NOW, 1000103, "11.0.104", None)
+    assert await reloaded.async_bind_fabric(FAKE_FABRIC) is True
+    assert reloaded.mappings == {"5": "1000005"}
+    assert set(reloaded.added) == {"5"}
+    assert set(reloaded.pending) == {"7"}
+    assert reloaded.claimed_unifi_node_ids == frozenset({1000103, 1000105})
+
+
+async def test_fabric_change_without_records_keeps_nothing(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _loaded(hass)
+    await store.async_bind_fabric(FAKE_FABRIC)
+    assert await store.async_bind_fabric(NEW_FABRIC) is True
+    assert store.other_fabric_count == 0
+
+
+async def test_malformed_other_fabrics_are_ignored(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    _legacy_store(hass_storage)
+    data = hass_storage[STORE_KEY]["data"]
+    data["fabric"] = FAKE_FABRIC
+    data["other_fabrics"] = {
+        "bad": "x",
+        OLD_FABRIC: {"mappings": {}, "pending": {}, "added": {}},
+        NEW_FABRIC: {"mappings": {"1": "c1"}, "pending": [], "added": None},
+    }
+    store = await _loaded(hass)
+    assert store.other_fabric_count == 1
+    assert await store.async_bind_fabric(NEW_FABRIC) is True
+    assert store.mappings == {"1": "c1"}
