@@ -18,6 +18,8 @@ it at one device per run until you have seen it work on your own console.
   at a time, mains powered devices first.
 - Only devices in state **missing** are added. Ambiguous and skipped devices
   never are. Sleepy devices are only added when targeted with `device_id`.
+  To add one by hand instead, the read only guide in
+  [Sleepy devices](sleepy-devices.md) checks it and lists the steps.
 - Only one write run or share code at a time; a concurrent call is refused.
 - If UniFi is already adding a device (queued or commissioning), the run
   refuses before opening any window.

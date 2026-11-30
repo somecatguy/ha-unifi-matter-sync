@@ -17,6 +17,15 @@ choose **Manage fabrics** and remove only the stale **Ubiquiti** entry. Never
 remove Home Assistant's own fabric or those of other ecosystems. Then run the
 report again. See also [Stale UniFi fabric](stale-fabric.md).
 
+## A sleepy or battery device is skipped
+
+Bulk reports skip sleepy devices ("use manual share, guide available").
+Call `unifi_matter_sync.guide_sleepy_device` for the device: it checks that
+the device is confirmed missing and lists the manual steps (Share device in
+Home Assistant, then Add Device and Matter in UniFi), the time limits and
+what to do on `COMMISSIONING_REJECTED`. It opens no window and never sees a
+code. See [Sleepy devices](sleepy-devices.md).
+
 ## Network requirements
 
 For UniFi to commission a device that Home Assistant opened a window on, UniFi
