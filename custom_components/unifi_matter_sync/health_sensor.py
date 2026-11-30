@@ -29,7 +29,12 @@ from .health_entity import (
     ThreadNetworkEntity,
     async_setup_device_entities,
 )
-from .topology import build_forest, render_markdown_tree, render_mermaid
+from .topology import (
+    build_forest,
+    render_markdown_tree,
+    render_mermaid,
+    render_nodes,
+)
 
 # The networks attribute stays small: one short entry per network.
 MAX_LISTED_NETWORKS = 10
@@ -122,7 +127,14 @@ class ThreadChannelSensor(ThreadNetworkEntity, SensorEntity):
     """Channel of the Thread network, when UniFi lists one network or all agree."""
 
     # Large and derived: keep them out of the recorder database.
-    _unrecorded_attributes = frozenset({"topology_mermaid", "topology_tree"})
+    _unrecorded_attributes = frozenset(
+        {
+            "topology_mermaid",
+            "topology_tree",
+            "topology_nodes",
+            "topology_nodes_hidden",
+        }
+    )
 
     @property
     def native_value(self) -> int | None:
@@ -160,14 +172,21 @@ class ThreadChannelSensor(ThreadNetworkEntity, SensorEntity):
         }
 
     @staticmethod
-    def _topology_attributes(data: HealthData | None) -> dict[str, str]:
-        """Return the drawable topology (names, signal and offline only)."""
+    def _topology_attributes(data: HealthData | None) -> dict[str, Any]:
+        """Return the drawable topology (names, signal and offline only).
+
+        `topology_nodes` is the structured form the topology card reads;
+        `topology_nodes_hidden` counts the entries left out by its size cap.
+        """
         if data is None:
             return {}
         forest = build_forest(data.topology_nodes, data.topology_routers)
+        nodes, hidden = render_nodes(forest)
         return {
             "topology_mermaid": render_mermaid(forest),
             "topology_tree": render_markdown_tree(forest),
+            "topology_nodes": nodes,
+            "topology_nodes_hidden": hidden,
         }
 
 

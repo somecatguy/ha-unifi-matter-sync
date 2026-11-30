@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
+import json
+from typing import Any
 
 # The label helpers moved to display.py; they are re-exported here on purpose
 # so existing imports from topology keep working.
@@ -25,6 +27,14 @@ DEFAULT_ROOT_NAME = "Thread network"
 UNKNOWN_PARENT_NAME = "Parent unknown"
 UNKNOWN_KEY_PREFIX = "unknown:"
 OFFLINE = "offline"
+
+# Kinds in the structured node list (topology_nodes).
+KIND_ROUTER = "router"
+KIND_DEVICE = "device"
+KIND_UNKNOWN = "unknown"
+# The structured node list is capped by count and by its JSON size.
+MAX_NODE_ENTRIES = 150
+MAX_NODES_CHARS = 24000
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +76,8 @@ class TreeEntry:
     offline: bool
     signal_dbm: int | None
     children: tuple[TreeEntry, ...] = ()
+    network: str | None = None
+    kind: str = KIND_DEVICE
 
 
 def _sort_key(name: str, key: str) -> tuple[str, str]:
@@ -177,6 +189,8 @@ def build_forest(
             node.offline,
             node.signal_dbm,
             tuple(built[c] for c in child_keys),
+            node.network,
+            KIND_DEVICE,
         )
     roots: list[TreeEntry] = []
     ordered = sorted(
@@ -184,6 +198,10 @@ def build_forest(
         key=lambda r: (r.key.startswith(UNKNOWN_KEY_PREFIX), *_sort_key(r.name, r.key)),
     )
     for router in ordered:
+        unknown = router.key.startswith(UNKNOWN_KEY_PREFIX)
+        root_network = (
+            router.key[len(UNKNOWN_KEY_PREFIX) :] or None if unknown else router.network
+        )
         roots.append(
             TreeEntry(
                 router.key,
@@ -191,6 +209,8 @@ def build_forest(
                 False,
                 None,
                 tuple(built[c] for c in order(kids.get(router.key, []))),
+                root_network,
+                KIND_UNKNOWN if unknown else KIND_ROUTER,
             )
         )
     return tuple(roots)
@@ -293,3 +313,41 @@ def render_markdown_tree(
     if len(shown) < len(flat):
         lines.append(f"- {_more(len(flat) - len(shown))}")
     return "\n".join(lines)
+
+
+def render_nodes(
+    forest: tuple[TreeEntry, ...],
+    max_entries: int = MAX_NODE_ENTRIES,
+    max_chars: int = MAX_NODES_CHARS,
+) -> tuple[list[dict[str, Any]], int]:
+    """Return the forest as a flat list for a custom card, and the hidden count.
+
+    Entries are in breadth first order, so a parent always comes before its
+    children and a capped list never refers to a missing parent. Ids are
+    synthetic (`n0`, `n1`, ...): no UniFi id, MAC or address is exposed.
+    Labels and network names are sanitised like the other topology outputs.
+    The list stops at max_entries or when its JSON would exceed max_chars.
+    """
+    flat = _bfs(forest)
+    out: list[dict[str, Any]] = []
+    used = 2
+    for idx, (entry, _, par) in enumerate(flat):
+        if len(out) >= max_entries:
+            break
+        item: dict[str, Any] = {
+            "id": f"n{idx}",
+            "label": sanitise_label(entry.name),
+            "parent": None if par is None else f"n{par}",
+            "signal_dbm": (None if entry.signal_dbm is None else int(entry.signal_dbm)),
+            "offline": entry.offline,
+            "network": (
+                None if entry.network is None else sanitise_label(entry.network)
+            ),
+            "kind": entry.kind,
+        }
+        cost = len(json.dumps(item)) + 2
+        if used + cost > max_chars:
+            break
+        used += cost
+        out.append(item)
+    return out, len(flat) - len(out)

@@ -47,6 +47,7 @@ from custom_components.unifi_matter_sync.health import (
     health_backoff,
     health_settings,
 )
+from custom_components.unifi_matter_sync.health_sensor import ThreadChannelSensor
 from custom_components.unifi_matter_sync.topology import (
     build_forest,
     render_markdown_tree,
@@ -974,6 +975,30 @@ async def test_topology_attributes_on_the_network_sensor(
     blob = mermaid + state.attributes["topology_tree"]
     assert not [leak for leak in LEAKS if leak in blob]
     assert "<" not in blob
+    # The structured list for the topology card mirrors the same forest.
+    nodes = state.attributes["topology_nodes"]
+    assert state.attributes["topology_nodes_hidden"] == 0
+    assert [(n["label"], n["kind"]) for n in nodes[:4]] == [
+        ("Example Attic Router", "router"),
+        ("Example Border Router", "router"),
+        ("Example Hub Router", "router"),
+        ("Parent unknown", "unknown"),
+    ]
+    by_label = {n["label"]: n for n in nodes if n["label"] != "LAMPA G95 806lm"}
+    plug = by_label["PLUGG smart plug"]
+    assert plug["parent"] == "n1" and plug["kind"] == "device"
+    assert by_label["Example Sensor"]["parent"] == "n3"
+    deep = [n for n in nodes if n["parent"] == plug["id"]]
+    assert [(n["label"], n["signal_dbm"]) for n in deep] == [("LAMPA G95 806lm", -70)]
+    node_blob = json.dumps(nodes)
+    assert not [leak for leak in LEAKS if leak in node_blob]
+    assert "<" not in node_blob
+    assert {
+        "topology_mermaid",
+        "topology_tree",
+        "topology_nodes",
+        "topology_nodes_hidden",
+    } <= ThreadChannelSensor._unrecorded_attributes
 
 
 async def test_channel_sensor_single_and_agreeing_networks(
@@ -1018,6 +1043,9 @@ async def test_topology_attributes_are_capped(
     for key in ("topology_mermaid", "topology_tree"):
         assert len(state.attributes[key]) <= 6000
         assert " more" in state.attributes[key]
+    nodes = state.attributes["topology_nodes"]
+    assert len(nodes) == 150 and len(json.dumps(nodes)) <= 24000
+    assert state.attributes["topology_nodes_hidden"] > 1300
 
 
 def _client(cid: str, name: str, **kw: Any) -> Any:

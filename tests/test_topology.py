@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -14,6 +15,7 @@ from custom_components.unifi_matter_sync.topology import (
     build_forest,
     render_markdown_tree,
     render_mermaid,
+    render_nodes,
     sanitise_label,
 )
 
@@ -299,3 +301,77 @@ def test_tree_entry_is_frozen():
     entry = TreeEntry("k", "n", False, None)
     with pytest.raises(AttributeError):
         entry.name = "x"  # type: ignore[misc]
+
+
+def _node_dict(idx, label, parent, signal, offline, network, kind):
+    return {
+        "id": f"n{idx}",
+        "label": label,
+        "parent": parent,
+        "signal_dbm": signal,
+        "offline": offline,
+        "network": network,
+        "kind": kind,
+    }
+
+
+def test_render_nodes_flat_structure_with_synthetic_ids():
+    routers = [BorderRouter("br1", "Hub", "NetA")]
+    nodes = [
+        TopologyNode("r", "Router", "online", -60, "br1", "NetA"),
+        TopologyNode("a", "Leaf", "offline", -85, "r", "NetA"),
+        TopologyNode("o", "Orphan", "online", None, "ghost", "NetA"),
+    ]
+    out, hidden = render_nodes(build_forest(nodes, routers))
+    assert hidden == 0
+    assert out == [
+        _node_dict(0, "Hub", None, None, False, "NetA", "router"),
+        _node_dict(1, "Parent unknown NetA", None, None, False, "NetA", "unknown"),
+        _node_dict(2, "Router", "n0", -60, False, "NetA", "device"),
+        _node_dict(3, "Orphan", "n1", None, False, "NetA", "device"),
+        _node_dict(4, "Leaf", "n2", -85, True, "NetA", "device"),
+    ]
+
+
+def test_render_nodes_sanitises_and_hides_internal_keys():
+    evil = 'IMG src=x onerror="alert(1)" [link](javascript:x)' + "x" * 80
+    nodes = [
+        TopologyNode("secret-key-1", evil, None, None, "br1", "net `name`"),
+        TopologyNode("orphan-key-2", "0211.2233.4455", None, None, None),
+    ]
+    out, _ = render_nodes(build_forest(nodes, [BR]))
+    text = json.dumps(out)
+    assert "secret-key-1" not in text and "orphan-key-2" not in text
+    assert "0211" not in text
+    labels = "".join(o["label"] for o in out)
+    for bad in ('"', "(", "[", "`"):
+        assert bad not in labels
+    assert "`" not in "".join(o["network"] or "" for o in out)
+    assert all(len(o["label"]) <= MAX_LABEL_CHARS for o in out)
+    assert {o["kind"] for o in out} == {"router", "device", "unknown"}
+    # The unknown group of a device without a network has no network.
+    unknown = next(o for o in out if o["kind"] == "unknown")
+    assert unknown["network"] is None and unknown["label"] == "Parent unknown"
+
+
+def test_render_nodes_cap_keeps_parents_before_children():
+    nodes = [
+        node(str(i), f"Bulb {i}", "br1" if i < 5 else str(i % 5)) for i in range(400)
+    ]
+    forest = build_forest(nodes, [BR])
+    out, hidden = render_nodes(forest)
+    assert len(out) <= 150 and hidden == 401 - len(out)
+    seen = set()
+    for item in out:
+        assert item["parent"] is None or item["parent"] in seen
+        seen.add(item["id"])
+    small, hidden_small = render_nodes(forest, max_chars=500)
+    assert len(json.dumps(small)) <= 500 and hidden_small == 401 - len(small)
+    few, hidden_few = render_nodes(forest, max_entries=3)
+    assert [o["id"] for o in few] == ["n0", "n1", "n2"] and hidden_few == 398
+
+
+def test_render_nodes_empty_forest_has_synthetic_root():
+    out, hidden = render_nodes(build_forest([], []))
+    assert hidden == 0
+    assert [(o["label"], o["kind"]) for o in out] == [("Thread network", "router")]
