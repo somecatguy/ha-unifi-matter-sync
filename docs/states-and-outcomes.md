@@ -8,8 +8,9 @@ The state of each device in a report and the result of each device in a write ru
 |---|---|
 | matched | Found in UniFi (manual mapping, learned mapping, IPv6 address or name match) |
 | present_offline | UniFi lists a commissioned node of this model without a live Thread client. Never added |
-| missing | Not found in UniFi. With the note `missing_unconfirmed` the absence is not confirmed (by address evidence, or because UniFi lists fewer orphan nodes of this model than there are unmatched devices) and it is never added automatically |
-| ambiguous | Cannot tell which UniFi client it is (for example identical bulbs without IPv6 evidence, or a stored mapping that address evidence contradicts). Map it manually in the options as a fallback |
+| missing | No UniFi client was matched. With the note `missing_unconfirmed` the absence is not confirmed (IPv6, name or learned mapping pairing in this model, orphan nodes of this model, or UniFi's fabric on the device without proof that UniFi lost it) and it is never added automatically |
+| stale_unifi_fabric | Missing, the device holds UniFi's fabric, and this run proves UniFi lost it. Never added; check UniFi first, see [Stale UniFi fabric](stale-fabric.md) |
+| ambiguous | Cannot tell which UniFi client it is (for example identical bulbs without IPv6 evidence, a stored mapping that address evidence contradicts, or an address shared with a UniFi client of other vendor or model text). Never added. Map it manually in the options as a fallback |
 | skipped | Not evaluated: unavailable, not_thread, bridge, test_node, ignored, sleepy or pending (added less than 30 minutes ago) |
 
 Clients that only exist in UniFi are listed as "Only in UniFi (no action)".
@@ -33,10 +34,12 @@ counts `ipv6_evidence`, `missing_unconfirmed`, `present_offline`,
 address.
 
 - `missing_unconfirmed` means the device is reported as missing but this is
-  not confirmed (see [Missing but not confirmed](matching.md#missing-but-not-confirmed)
-  and [UniFi nodes without a live client](matching.md#unifi-nodes-without-a-live-client)).
-  No window is opened and nothing is sent. Check the UniFi UI, then map it
-  manually or share it by hand.
+  not confirmed (see [Missing but not confirmed](matching.md#missing-but-not-confirmed),
+  [UniFi nodes without a live client](matching.md#unifi-nodes-without-a-live-client)
+  and [Stale UniFi fabric](stale-fabric.md)). No window is opened and nothing
+  is sent. When the fresh re-match right before a window finds it, the run
+  goes on with the next device. Check the UniFi UI, then map it manually or
+  share it by hand.
 - `window_failed` means Home Assistant's Matter server raised while opening
   the commissioning window. The message is "Home Assistant's Matter server
   could not open a commissioning window (ExceptionClassName). Nothing was
