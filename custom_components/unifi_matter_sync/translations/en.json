@@ -14,6 +14,9 @@
         },
         "data_description": {
           "host": "Address of the UniFi console, for example 192.0.2.1.",
+          "port": "HTTPS port of the console, usually 443.",
+          "username": "Name of the dedicated local UniFi account, not your personal login.",
+          "password": "Password of that account. It is stored in the Home Assistant config entry and sent only to the console you entered.",
           "site": "UniFi site name, usually default.",
           "write_mode": "report_only never writes. api allows guarded adds through the sync service."
         }
@@ -326,6 +329,11 @@
       "options": {
         "report_only": "Report only (never writes)",
         "api": "API (guarded adds through the sync service)"
+      }
+    },
+    "thread_client": {
+      "options": {
+        "unmapped_choice": "(no manual mapping)"
       }
     }
   }

@@ -90,7 +90,7 @@ _LOGGER = logging.getLogger(__name__)
 CONF_CONFIRM_FINGERPRINT = "confirm_fingerprint"
 CONF_NODE = "node"
 CONF_THREAD_CLIENT = "thread_client"
-UNMAPPED = "__unmapped__"
+UNMAPPED = "unmapped_choice"
 NOTIFY_SERVICE_RE = re.compile(rf"{NOTIFY_DOMAIN}\.[a-z0-9_]+")
 
 HEALTH_INTERVAL_SELECTOR = NumberSelector(
@@ -660,7 +660,11 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             {
                 probatio.Required(CONF_THREAD_CLIENT, default=current): SelectSelector(
                     SelectSelectorConfig(
-                        options=select_options, mode=SelectSelectorMode.DROPDOWN
+                        options=select_options,
+                        mode=SelectSelectorMode.DROPDOWN,
+                        # Translates the "no manual mapping" choice by value;
+                        # client labels stay as given.
+                        translation_key="thread_client",
                     )
                 )
             }
