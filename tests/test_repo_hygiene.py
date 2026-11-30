@@ -179,7 +179,7 @@ def test_manifest_and_hacs() -> None:
     assert manifest["domain"] == "unifi_matter_sync"
     assert manifest["dependencies"] == ["matter"]
     assert manifest["requirements"] == []
-    assert manifest["version"] == "0.7.1"
+    assert manifest["version"] == "0.8.0"
     hacs = json.loads((ROOT / "hacs.json").read_text())
     assert hacs == {"name": "UniFi Matter Sync", "homeassistant": "2026.10.0"}
 
