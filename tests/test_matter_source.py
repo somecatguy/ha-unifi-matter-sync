@@ -217,3 +217,52 @@ async def test_incomplete_window_payload_is_revoked(
     with pytest.raises(HomeAssistantError):
         await matter_source.async_open_commissioning_window(hass, 1)
     assert fake_matter_client.revoke_calls == [1]
+
+
+class _StatusError(Exception):
+    def __init__(self, text: str, **attrs: object) -> None:
+        super().__init__(text)
+        for key, value in attrs.items():
+            setattr(self, key, value)
+
+
+@pytest.mark.parametrize(
+    ("err", "expected"),
+    [
+        (_StatusError("x", cluster_status=2), "busy"),
+        (_StatusError("x", clusterStatus=3), "pake"),
+        (_StatusError("x", cluster_status=4), "not_open"),
+        (_StatusError("x", cluster_status=True), None),
+        (_StatusError("x", cluster_status=9), None),
+        (_StatusError("Command failed: Busy"), "busy"),
+        (_StatusError("PAKEParameterError"), "pake"),
+        (_StatusError("WindowNotOpen"), "not_open"),
+        (_StatusError("something else"), None),
+    ],
+)
+def test_window_status_is_recognised(err: Exception, expected: str | None) -> None:
+    assert matter_source.window_status(err) == expected
+
+
+def test_window_status_survives_a_hostile_str() -> None:
+    class Hostile(Exception):
+        def __str__(self) -> str:
+            raise RuntimeError
+
+    assert matter_source.window_status(Hostile()) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "key"),
+    [
+        ("busy", "commissioning_window_busy"),
+        ("pake", "commissioning_window_pake"),
+        ("not_open", "commissioning_window_not_open"),
+        ("other", "commissioning_window_open_failed"),
+        (None, "commissioning_window_open_failed"),
+    ],
+)
+def test_window_errors_have_distinct_messages(status: str | None, key: str) -> None:
+    err = matter_source.CommissioningWindowError("Boom", None, status)
+    assert err.translation_key == key
+    assert (err.hint != "") == (key != "commissioning_window_open_failed")

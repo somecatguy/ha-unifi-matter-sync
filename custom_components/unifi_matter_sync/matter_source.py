@@ -118,15 +118,78 @@ class CommissioningWindowError(HomeAssistantError):
     the exception message, which may contain parameters.
     """
 
-    def __init__(self, error_class: str, error_code: str | None) -> None:
-        """Initialize with the class name and the sanitized code."""
+    def __init__(
+        self,
+        error_class: str,
+        error_code: str | None,
+        status: str | None = None,
+    ) -> None:
+        """Initialize with the class name, the sanitized code and the status.
+
+        `status` is a key of WINDOW_STATUS_HINTS when the failure was
+        recognised as an AdministratorCommissioning status, else None.
+        """
+        known = status if status in WINDOW_STATUS_HINTS else None
         super().__init__(
             translation_domain=DOMAIN,
-            translation_key="commissioning_window_open_failed",
+            translation_key=(
+                f"commissioning_window_{known}"
+                if known
+                else "commissioning_window_open_failed"
+            ),
             translation_placeholders={"error_class": error_class},
         )
         self.error_class = error_class
         self.error_code = error_code
+        self.status = known
+
+    @property
+    def hint(self) -> str:
+        """Return a short plain explanation of the status, or an empty text."""
+        return WINDOW_STATUS_HINTS.get(self.status or "", "")
+
+
+# AdministratorCommissioning status codes: Busy (2) and PAKEParameterError (3)
+# for OpenCommissioningWindow, WindowNotOpen (4) for RevokeCommissioning. The
+# Matter server client does not expose the cluster status as an attribute, so
+# it is also recognised from the error text, which is searched and never kept.
+WINDOW_STATUS_HINTS: Final[dict[str, str]] = {
+    "busy": (
+        "A commissioning window is already open on the device, or a "
+        "commissioning attempt is still running. Wait for it to end and try again."
+    ),
+    "pake": (
+        "The device rejected the commissioning window parameters (PAKE "
+        "parameter error)."
+    ),
+    "not_open": "The device reports that no commissioning window is open.",
+}
+_WINDOW_STATUS_CODES: Final = {2: "busy", 3: "pake", 4: "not_open"}
+_WINDOW_STATUS_WORDS: Final = (
+    ("busy", ("busy",)),
+    ("pake", ("pakeparametererror", "pake_parameter_error", "pake parameter")),
+    ("not_open", ("windownotopen", "window_not_open", "window not open")),
+)
+
+
+def window_status(err: BaseException) -> str | None:
+    """Return busy, pake or not_open when err carries that status, else None."""
+    for name in ("cluster_status", "clusterStatus"):
+        value = getattr(err, name, None)
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value in _WINDOW_STATUS_CODES
+        ):
+            return _WINDOW_STATUS_CODES[value]
+    try:
+        text = str(err).casefold()
+    except Exception:  # noqa: BLE001 - a hostile str() must not break this
+        return None
+    for status, words in _WINDOW_STATUS_WORDS:
+        if any(word in text for word in words):
+            return status
+    return None
 
 
 def _error_code(err: BaseException) -> str | None:
@@ -668,7 +731,7 @@ async def async_open_commissioning_window(
             f" ({code})" if code else "",
         )
         # The message may contain parameters: neither it nor the cause is kept.
-        raise CommissioningWindowError(error_class, code) from None
+        raise CommissioningWindowError(error_class, code, window_status(err)) from None
     manual = getattr(params, "setup_manual_code", None)
     qr_code = getattr(params, "setup_qr_code", None)
     if not isinstance(manual, str) or not isinstance(qr_code, str):
