@@ -34,6 +34,15 @@ safety rules are written so that removing the rule makes a test fail: a
 mutation style check, where you break the code or a documentation link on
 purpose and confirm that the test goes red before you restore it.
 
+### Diagnostics redaction tests
+
+`tests/test_diagnostics.py` keeps a list of every sensitive key and proves
+each is in `TO_REDACT`, and that removing any one of them makes the leak
+check go red (a mutation check). When you add a field to the diagnostics
+bundle, add counts, booleans or keywords only, and add any new identifier key
+to `TO_REDACT` and to that list. What the bundle holds is described in
+[Troubleshooting](troubleshooting.md#diagnostics-bundle).
+
 ### Matter client contract tests
 
 `matter_source.py` reaches the Matter integration through private internals,
