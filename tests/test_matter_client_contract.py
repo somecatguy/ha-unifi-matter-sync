@@ -432,3 +432,100 @@ def test_cluster_status_attribute_is_not_provided_by_the_client() -> None:
 
     for cls in (errors.MatterError, errors.SDKStackError, errors.UnknownError):
         assert not hasattr(cls("x"), "cluster_status")
+
+
+# ---------------------------------------------------------------- remove fabric (issue 15)
+
+
+def test_remove_fabric_command_is_the_real_cluster_command() -> None:
+    """RemoveFabric: OperationalCredentials (0x003E), command 0x0A, fabricIndex."""
+    real = Clusters.OperationalCredentials.Commands.RemoveFabric
+    command = matter_source._build_remove_fabric_command(7)
+    assert isinstance(command, real)
+    assert command.fabricIndex == 7
+    assert real.cluster_id == Clusters.OperationalCredentials.id == 0x003E
+    assert real.command_id == 0x0A
+    fields = {d.Label: d.Tag for d in real.descriptor.Fields}
+    assert fields == {"fabricIndex": 0}
+    # Not a timed command, so the integration passes no timed request timeout.
+    assert real.must_use_timed_invoke is False
+    assert real.response_type == "NOCResponse"
+
+
+def test_real_client_removes_fabrics_the_same_way() -> None:
+    """The client's own remove_matter_fabric sends the same command, untimed."""
+    source = inspect.getsource(MatterClient.remove_matter_fabric)
+    assert "send_device_command" in source
+    assert "Clusters.OperationalCredentials.Commands.RemoveFabric(" in source
+    assert "fabricIndex=fabric_index" in source
+    assert "timed_request_timeout_ms" not in source
+
+
+def test_current_fabric_index_is_the_active_fabric() -> None:
+    """0/62/5 is CurrentFabricIndex, which the client itself reports as active."""
+    creds = Clusters.OperationalCredentials
+    assert (
+        f"0/{creds.id}/{creds.Attributes.CurrentFabricIndex.attribute_id}"
+        == matter_source._CURRENT_FABRIC_INDEX
+    )
+    source = inspect.getsource(MatterClient.node_diagnostics)
+    assert "CurrentFabricIndex" in source
+    assert "active_fabric_index=fabric_index" in source
+
+
+def test_fabric_data_and_server_info_fields_for_removal() -> None:
+    """fabric_index and fabric_id on MatterFabricData, fabric_id on server_info."""
+    fields = {f.name for f in dataclasses.fields(MatterFabricData)}
+    assert {"fabric_index", "fabric_id", "vendor_id"} <= fields
+    assert set(matter_source._DATA_INDEX_NAMES) & fields == {"fabric_index"}
+    assert set(matter_source._DATA_FABRIC_ID_NAMES) & fields == {"fabric_id"}
+    server = {f.name for f in dataclasses.fields(common_models.ServerInfoMessage)}
+    assert {"fabric_id", "compressed_fabric_id"} <= server
+    struct = Clusters.OperationalCredentials.Structs.FabricDescriptorStruct
+    assert {d.Label: d.Tag for d in struct.descriptor.Fields}["fabricIndex"] == 254
+
+
+def test_parse_fabric_entries_on_real_dataclass() -> None:
+    ha = MatterFabricData(fabric_id=11, vendor_id=4939, fabric_index=1)
+    unifi = MatterFabricData(
+        fabric_id=22, vendor_id=matter_source.UNIFI_VENDOR_ID, fabric_index=2
+    )
+    assert matter_source.parse_fabric_entries([ha, unifi], 11) == (
+        matter_source.FabricEntry(1, 4939, True),
+        matter_source.FabricEntry(2, matter_source.UNIFI_VENDOR_ID, False),
+    )
+
+
+async def test_remove_fabric_sends_the_real_command(hass: HomeAssistant) -> None:
+    """async_remove_fabric calls send_device_command the way the real API binds."""
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    async def send(*args: Any, **kwargs: Any) -> Any:
+        inspect.signature(MatterClient.send_device_command).bind(None, *args, **kwargs)
+        calls.append((args, kwargs))
+        return Clusters.OperationalCredentials.Commands.NOCResponse(statusCode=0)
+
+    client = SimpleNamespace(send_device_command=send)
+    with patch.object(matter_source, "get_matter_client", return_value=client):
+        assert await matter_source.async_remove_fabric(hass, 9, 4) is None
+    ((args, kwargs),) = calls
+    assert args[:2] == (9, 0)
+    assert isinstance(args[2], Clusters.OperationalCredentials.Commands.RemoveFabric)
+    assert args[2].fabricIndex == 4
+    assert kwargs == {}
+
+
+async def test_noc_response_error_status_is_reported(hass: HomeAssistant) -> None:
+    """A real NOCResponse with an error status is reported by its number."""
+    status = Clusters.OperationalCredentials.Enums.NodeOperationalCertStatusEnum
+    response = Clusters.OperationalCredentials.Commands.NOCResponse(
+        statusCode=status.kInvalidFabricIndex
+    )
+
+    async def send(*args: Any, **kwargs: Any) -> Any:
+        return response
+
+    client = SimpleNamespace(send_device_command=send)
+    with patch.object(matter_source, "get_matter_client", return_value=client):
+        result = await matter_source.async_remove_fabric(hass, 9, 4)
+    assert result == f"NOCResponse status {int(status.kInvalidFabricIndex)}"
