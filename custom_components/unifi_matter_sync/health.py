@@ -80,7 +80,7 @@ def health_backoff(interval: timedelta, failures: int) -> timedelta:
         return interval
     # Bound the exponent so a long outage cannot overflow the timedelta.
     doublings = min(failures - 1, 32)
-    return min(HEALTH_BACKOFF_FIRST * 2**doublings, cap)
+    return min(HEALTH_BACKOFF_FIRST * (1 << doublings), cap)
 
 
 @dataclass(frozen=True, slots=True)

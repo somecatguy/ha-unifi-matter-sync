@@ -332,6 +332,23 @@ async def test_invalid_body_not_retried() -> None:
     assert methods(session) == ["POST", "GET"]
 
 
+async def test_other_client_errors_not_retried(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger=client_mod.__name__)
+    clock = Clock()
+    session = FakeSession()
+    client = await logged_in(session, clock)
+    session.queue(aiohttp.ClientPayloadError(SECRET_MESSAGE))
+    with pytest.raises(UnifiConnectionError):
+        await client.async_list_thread_clients()
+    assert methods(session) == ["POST", "GET"]
+    assert clock.sleeps == []
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        "UniFi read failed at stage request: ClientPayloadError"
+    ]
+
+
 async def test_auth_errors_not_retried() -> None:
     # Bad credentials at login: one POST, no retry, then the throttle holds.
     clock = Clock()
