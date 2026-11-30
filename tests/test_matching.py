@@ -230,7 +230,10 @@ def test_unavailable_alone_with_unrelated_unifi_clients_is_skipped() -> None:
 
 def test_sleepy_report_reason_has_no_repeated_word() -> None:
     _, res = run([node(1, is_sleepy=True)], [])
-    assert _reason(res[1]) == "sleepy; use manual share"
+    assert _reason(res[1]) == (
+        "sleepy; use manual share, guide available: "
+        "unifi_matter_sync.guide_sleepy_device"
+    )
 
 
 @pytest.mark.parametrize(

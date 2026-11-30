@@ -99,6 +99,11 @@ UNIFI_FABRIC_UNCONFIRMED_MESSAGE = (
     "device list first; remove the Ubiquiti fabric only if UniFi does not "
     "list this device."
 )
+# A sleepy device left unmatched is skipped from bulk reports; the guide
+# (issue 9) checks it and explains the manual add.
+SLEEPY_MESSAGE = (
+    "use manual share, guide available: unifi_matter_sync.guide_sleepy_device"
+)
 # Same text as the missing_unconfirmed exception string in strings.json.
 MISSING_UNCONFIRMED_MESSAGE = (
     "Missing in UniFi is not confirmed: other devices of this model were "
@@ -540,7 +545,7 @@ def match_nodes(
                     node,
                     MatchState.SKIPPED,
                     reason=SkipReason.SLEEPY,
-                    message="use manual share",
+                    message=SLEEPY_MESSAGE,
                 )
             )
         else:

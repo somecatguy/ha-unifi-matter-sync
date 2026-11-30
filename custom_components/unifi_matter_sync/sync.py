@@ -217,6 +217,10 @@ FABRIC_UNKNOWN_BLOCK = (
     "Home Assistant's Matter fabric could not be identified, so stored add "
     "records cannot be tied to it. Nothing is added; reports keep running."
 )
+FABRIC_CHANGED_BLOCK = (
+    "Home Assistant's Matter fabric changed since the last report. Run the "
+    "report once so the stored records are bound again."
+)
 _NOT_SETTLED_MESSAGE = (
     "missing in {seen} automatic run(s) so far; an automatic add needs "
     f"{AUTO_ADD_MIN_RUNS} in a row at least "
@@ -339,6 +343,35 @@ def _add_record_note(result: MatchResult, added: Mapping[str, Any]) -> MatchResu
         f"{result.message} {ADD_RECORD_REPORT_MESSAGE}"
         if result.message
         else ADD_RECORD_REPORT_MESSAGE
+    )
+    return replace(result, message=message)
+
+
+# A confirmed missing sleepy device (in a targeted report) can be added by
+# hand with the guide (issue 9). The bulk report skips sleepy devices with
+# matching.SLEEPY_MESSAGE, which names the guide too.
+GUIDE_AVAILABLE_MESSAGE = (
+    "Guide available: call unifi_matter_sync.guide_sleepy_device for this device."
+)
+
+
+def _guide_note(
+    result: MatchResult, added: Mapping[str, Any], pending: Mapping[str, Any]
+) -> MatchResult:
+    """Say on a confirmed MISSING sleepy row that the manual add guide applies."""
+    node = result.node
+    if (
+        result.state is not MatchState.MISSING
+        or result.unconfirmed
+        or not node.is_sleepy
+        or node.key in added
+        or node.key in pending
+    ):
+        return result
+    message = (
+        f"{result.message} {GUIDE_AVAILABLE_MESSAGE}"
+        if result.message
+        else GUIDE_AVAILABLE_MESSAGE
     )
     return replace(result, message=message)
 
@@ -542,6 +575,46 @@ class SyncManager:
                 await self._tracker.async_report(plan.report)
             return plan.report
 
+    async def async_inspect(self, target_device_id: str) -> SyncReport:
+        """Build a targeted report that changes nothing (sleepy guide, issue 9).
+
+        Same evidence as a manual report for that device (fresh fabric read
+        of cached UniFi verdicts, the UniFi node list), but nothing is
+        published, learned, bound, stored or tracked, and only the existing
+        UniFi read requests are sent. Refused while a write run or a share
+        holds the lock. A report whose records cannot be tied to the current
+        Matter fabric is blocked.
+        """
+        if self.write_running:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="sync_in_progress"
+            )
+        async with self._lock:
+            target_node_id = matter_source.node_id_for_device(
+                self._hass, target_device_id
+            )
+            plan = await self._async_build(
+                target_device_id, target_node_id, refresh=True, read_only=True
+            )
+            report = plan.report
+            if report.blocked_reason:
+                return report
+            if plan.fabric is None:
+                return replace(report, blocked_reason=FABRIC_UNKNOWN_BLOCK)
+            if self._store.fabric not in (None, plan.fabric):
+                return replace(report, blocked_reason=FABRIC_CHANGED_BLOCK)
+            return report
+
+    def record_block(self, node: HaMatterNode) -> str | None:
+        """Return which stored record of a node rules out a manual add guide."""
+        if node.key in self._store.added:
+            return "add_record"
+        if node.key in self._store.pending:
+            return "pending_attempt"
+        if node.key in self._store.mappings:
+            return "stored_mapping"
+        return None
+
     def _match_config(
         self,
         target_node_id: int | None,
@@ -625,24 +698,31 @@ class SyncManager:
         *,
         for_write: bool = False,
         refresh: bool = False,
+        read_only: bool = False,
     ) -> _Plan:
-        """Build a plan. refresh=True only for a manual report (issue 75)."""
+        """Build a plan. refresh=True only for a manual report (issue 75).
+
+        read_only=True (the sleepy device guide, issue 9) changes nothing:
+        no repair issue is created or deleted, the fabric is not bound and
+        no mapping is learned or dropped.
+        """
         options = self._options
         info = await self._client.async_get_controller_info()
         warnings: list[str] = []
         if info.version not in TESTED_NETWORK_VERSIONS:
-            ir.async_create_issue(
-                self._hass,
-                DOMAIN,
-                ISSUE_UNTESTED_VERSION,
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key=ISSUE_UNTESTED_VERSION,
-                translation_placeholders={
-                    "version": info.version,
-                    "tested": ", ".join(sorted(TESTED_NETWORK_VERSIONS)),
-                },
-            )
+            if not read_only:
+                ir.async_create_issue(
+                    self._hass,
+                    DOMAIN,
+                    ISSUE_UNTESTED_VERSION,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key=ISSUE_UNTESTED_VERSION,
+                    translation_placeholders={
+                        "version": info.version,
+                        "tested": ", ".join(sorted(TESTED_NETWORK_VERSIONS)),
+                    },
+                )
             if not options.get(OPT_ALLOW_UNTESTED_VERSION, False):
                 return _Plan(
                     SyncReport(
@@ -657,7 +737,7 @@ class SyncManager:
                     )
                 )
             warnings.append(f"UniFi Network {info.version} is untested.")
-        else:
+        elif not read_only:
             ir.async_delete_issue(self._hass, DOMAIN, ISSUE_UNTESTED_VERSION)
 
         clients = await self._client.async_list_thread_clients()
@@ -666,7 +746,8 @@ class SyncManager:
             self._hass, options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS))
         )
         fabric = matter_source.current_fabric(self._hass)
-        await self._async_bind_fabric(fabric, info.version)
+        if not read_only:
+            await self._async_bind_fabric(fabric, info.version)
         targets = target_node_ids | (
             {target_node_id} if target_node_id is not None else set()
         )
@@ -690,7 +771,8 @@ class SyncManager:
                 unifi_nodes,
                 self._client.non_thread_client_ids(),
             )
-        await self._async_learn(outcome, fabric)
+        if not read_only:
+            await self._async_learn(outcome, fabric)
 
         results = outcome.results
         if unifi_nodes is None and not for_write:
@@ -701,6 +783,8 @@ class SyncManager:
             results = tuple(_unconfirm(r) for r in results)
         added = self._store.added
         results = tuple(_add_record_note(r, added) for r in results)
+        pending = self._store.pending
+        results = tuple(_guide_note(r, added, pending) for r in results)
         only_in_unifi = outcome.only_in_unifi
         if target_node_id is not None:
             results = tuple(r for r in results if r.node.node_id == target_node_id)

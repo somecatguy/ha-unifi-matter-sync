@@ -38,6 +38,9 @@
     },
     "doctor": {
       "service": "mdi:stethoscope"
+    },
+    "guide_sleepy_device": {
+      "service": "mdi:battery-sync-outline"
     }
   }
 }

@@ -40,3 +40,11 @@ generate_share_code:
 
 doctor:
   fields: {}
+
+guide_sleepy_device:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: matter
