@@ -7,14 +7,84 @@ strength where UniFi reports one, and which devices are offline.
 The view is built from the Thread health data, so it needs Thread health
 polling to be on (the default). It is read only: no extra request is made.
 
+The integration ships its own card for this, the
+[topology card](#the-topology-card). The attributes it reads can also be
+shown with a Markdown card, see [Example Lovelace card](#example-lovelace-card).
+
+## The topology card
+
+The integration serves a Lovelace card named
+`unifi-matter-sync-topology-card` and loads it in the frontend by itself.
+There is nothing extra to install from HACS and no dashboard resource to add:
+after the integration is set up (and the browser page reloaded once), the card
+is available. It also shows up in the card picker as **Thread mesh topology**.
+
+Minimal YAML (in a dashboard, add a card and choose Manual):
+
+```yaml
+type: custom:unifi-matter-sync-topology-card
+```
+
+All options:
+
+```yaml
+type: custom:unifi-matter-sync-topology-card
+entity: sensor.thread_network_channel
+title: Thread mesh
+compact: false
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `entity` | `sensor.thread_network_channel` | The Thread network sensor named Channel. Change it if your entity id differs. |
+| `title` | none | Card header text. Without it the card has no header. |
+| `compact` | `false` | Smaller boxes with the name and signal on one line. |
+
+What the card draws:
+
+- One section per Thread network, headed by the network name and its channel
+  when UniFi reports one.
+- Each tree starts with its border router at the top left; every child is one
+  row lower and one step to the right, joined to its parent by a rounded
+  connector. This indented layout stays readable on a phone, where a wide top
+  down graph would shrink to unreadable text.
+- Each device is a rounded box with its name and its signal in dBm. The box
+  colour follows the signal: green for strong (-65 dBm or better), amber for
+  fair (down to -80 dBm), red for weak (below -80 dBm) and grey when UniFi
+  reports no signal. Border routers use the theme's primary colour.
+- Offline devices have a dashed red outline and the word offline.
+- Devices whose parent is not known are grouped under a dashed
+  `Parent unknown` box at the end of their network.
+- A short summary line (devices, networks, offline count) and a colour legend.
+- Theme colours come from Home Assistant's CSS variables, so the card follows
+  light and dark themes.
+
+Accessibility: the drawing is an image with a text title for screen readers,
+and the same tree is always present as a nested text list. The **Show list**
+button (keyboard reachable) switches the card to that list for everyone.
+
+The card shows a short message instead of a drawing when the entity does not
+exist, when the sensor is unavailable, before the first Thread health poll,
+or when there is nothing to draw.
+
+Safety and limits: the card treats every name as untrusted text. It builds
+the drawing from SVG elements and text nodes only (never HTML), shortens long
+names, makes no network requests and loads nothing from outside Home
+Assistant. At most 300 nodes are drawn; the integration itself sends at most
+150 (see the attributes below) and the card notes how many were left out.
+
+If the card does not appear after an update, reload the browser page: the
+card URL changes with every integration version, so a normal reload is
+enough.
+
 ## What the view shows
 
 - One root per Thread border router, then its children, then their children.
-- Each device is a labelled box (Mermaid) or list item (Markdown): its name,
-  the signal in dBm when UniFi reports one (for example `-72 dBm`) and the
-  word `offline` when UniFi reports the device offline.
-- Offline devices are also drawn with a dashed red outline in the Mermaid
-  graph.
+- Each device is a labelled box (topology card and Mermaid) or list item
+  (Markdown): its name, the signal in dBm when UniFi reports one (for example
+  `-72 dBm`) and the word `offline` when UniFi reports the device offline.
+- Offline devices are also drawn with a dashed red outline in the topology
+  card and the Mermaid graph.
 - Device names are the Home Assistant device names for matched devices and the
   UniFi names for the rest.
 - A device that hangs off another Thread device is drawn under that device,
@@ -54,7 +124,7 @@ polling to be on (the default). It is read only: no extra request is made.
 
 ## Attributes
 
-Both are state attributes of the Thread network sensor named Channel
+All are state attributes of the Thread network sensor named Channel
 (`sensor.thread_network_channel` by default). They are excluded from the
 recorder database:
 
@@ -62,8 +132,30 @@ recorder database:
 |---|---|
 | `topology_mermaid` | A Mermaid `graph TD` definition, for a Mermaid renderer. |
 | `topology_tree` | A Markdown nested list, readable anywhere. |
+| `topology_nodes` | The same forest as a list of entries, read by the topology card. |
+| `topology_nodes_hidden` | How many entries were left out of `topology_nodes` by its size cap. |
+
+Each `topology_nodes` entry has these keys:
+
+| Key | Content |
+|---|---|
+| `id` | A synthetic id such as `n3`, only meaningful within this list. |
+| `label` | The cleaned display name. |
+| `parent` | The `id` of the parent entry, or `null` for a root. |
+| `signal_dbm` | The signal in dBm, or `null` when UniFi reports none. |
+| `offline` | `true` when UniFi reports the device offline. |
+| `network` | The cleaned Thread network name, or `null` when not known. |
+| `kind` | `router` (a border router), `device`, or `unknown` (the `Parent unknown` group). |
+
+Entries are in breadth first order, so a parent always comes before its
+children. The list holds at most 150 entries and about 24000 characters; no
+UniFi id, MAC or address is ever included.
 
 ## Example Lovelace card
+
+The [topology card](#the-topology-card) above is the simplest way. These
+Markdown cards work too, for example in a dashboard that should not load
+custom cards.
 
 Check the entity id of the Channel sensor on your Thread network device and
 change it if yours differs. Home
