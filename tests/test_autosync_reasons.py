@@ -302,6 +302,9 @@ class _Manager:
     def auto_observations(self, key: str) -> tuple[int, datetime | None]:
         return (1, NOW) if key == "1" else (0, None)
 
+    def readd_waiting(self, key: str) -> bool:
+        return False
+
     def add_skip_reason(self, result: MatchResult, now: datetime) -> Any:
         if result.node.node_id == 2:
             return DeviceApplyResult(result.node, ApplyOutcome.PENDING_RETRY)

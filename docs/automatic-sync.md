@@ -70,7 +70,9 @@ these attributes for that:
     console restart (uptime guard) or a changed UniFi node count delays it.
     Empty otherwise.
 
-`skipped` with `add_record` means the integration added this device before.
+`skipped` with `add_record` means the integration added this device before
+(and, with [re-adding](#adding-devices-again-that-disappeared-from-unifi) on,
+that a condition for adding it again is not met yet).
 The report says "has an add record, clear it in the integration settings if
 you removed it from UniFi on purpose": clear it under "Clear add records for
 these devices" in the options.
@@ -119,6 +121,64 @@ reload of the integration it starts again. Automatic report only runs count
 too (for example while adds are paused or write mode is `report_only`).
 Manual runs (the button, the `sync` service) are not debounced and do not
 count.
+
+## Adding devices again that disappeared from UniFi
+
+A device that has an add record is normally never added again, even when
+UniFi no longer lists it (`skipped` with `add_record`). With the opt in
+setting **Add devices again that disappeared from UniFi** (Settings,
+Advanced and dangerous, off by default, with the usual **I understand**
+confirmation) Home Assistant is the master instead: a Thread device that is in
+Home Assistant and gone from UniFi is put back. It needs write mode `api`.
+It runs through the normal automatic run and the `sync` action, and every
+guard of a normal add still applies (write latch, the check right before the
+window, the fresh fabric read, the pending rules, one device per run).
+
+Only a device with an add record whose report state is `missing` is a
+candidate, and **all** of these must hold:
+
+- UniFi's Matter node list could be read, is not empty while Thread clients
+  are listed, the console's Network application has been up at least 15
+  minutes with a known uptime, and Home Assistant's Matter fabric is known
+  (the same trust rules as the debounce above).
+- The device is available in Home Assistant, is not a sleepy device and is not
+  on the ignored list.
+- The device reports stable IPv6 addresses of its own. Matching is by IPv6
+  evidence, so "no match" only means "gone" for a device that has evidence. A
+  device without any (`missing_unconfirmed`, `present_offline`) is never added
+  again.
+- It was confirmed missing, with that evidence, in **3 consecutive automatic
+  reports** (reports count while adds are paused or write mode is
+  `report_only`, like the debounce), at least 10 minutes apart, with an
+  unchanged UniFi node count and no console restart. The count starts again
+  when the setting is switched on, when the Thread network scope changes or
+  when Home Assistant restarts. A manual `sync` run is not a report that
+  counts, but it adds the device when those automatic reports are already
+  there.
+- At most one device is added per run (a re-add always comes after any new
+  device), one attempt per device every **6 hours**, and **3 failed attempts
+  give the device up**.
+
+The report row then says "It will be added again after 3 automatic reports
+in a row confirm it missing (N so far)", or, when a condition fails, why it
+is not added again (for example "UniFi's Matter node list could not be
+read"). The "Last automatic sync" sensor shows the device as `not_settled`
+with its observation count and `earliest_add` (counted for 3 reports), or as
+`skipped` with `add_record` when a condition holds it.
+
+A successful add replaces the add record and the stored mapping. A failed
+attempt pauses automatic adds like any failed automatic add (see
+[Pausing](#pausing)); resuming goes on with the same count. After the third
+failed attempt the device is given up: a repair issue "Re-adding a device was
+given up" names the cause (a refused commissioning means a stale UniFi fabric
+most likely, see [Stale UniFi fabric](stale-fabric.md); `FAILED` usually
+points at the network, see [Troubleshooting](troubleshooting.md); a window
+failure; or an unknown outcome) and no more attempts are made. The issue
+clears when the device is matched in UniFi again or when you clear its add
+record under "Clear add records for these devices"; clearing the record
+stays the way to stop a device from being added again for good. If you
+removed a device from UniFi on purpose, clear its add record or put it on
+the ignored list **before** you switch this on.
 
 ## Standing Site Admin credential
 

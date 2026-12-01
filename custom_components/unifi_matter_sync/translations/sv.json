@@ -178,20 +178,22 @@
           },
           "advanced": {
             "name": "Avancerat och riskabelt",
-            "description": "Låt dessa vara avstängda om du inte behöver dem. De två fabric-inställningarna tillåter att en fabric tas bort från en enhet, vilket inte kan ångras. Namninställningen låter åtgärden sync_names skriva över UniFi-namn med Home Assistant-namn.",
+            "description": "Låt dessa vara avstängda om du inte behöver dem. De två fabric-inställningarna tillåter att en fabric tas bort från en enhet, vilket inte kan ångras. Namninställningen låter åtgärden sync_names skriva över UniFi-namn med Home Assistant-namn. Inställningen för att lägga till igen låter enheter som försvunnit från UniFi läggas till på nytt.",
             "data": {
               "allow_untested_version": "Tillåt rapporter på en otestad UniFi Network-version",
               "allow_untested_version_write": "Tillåt skrivning på en otestad UniFi Network-version",
               "allow_fabric_removal": "Tillåt borttagning av inaktuell fabric (kan inte ångras)",
               "fabric_removal_only_console": "Ingen annan UniFi-konsol styr mina Matter-enheter",
-              "name_sync": "Tillåt att Home Assistant-namn kopieras till UniFi"
+              "name_sync": "Tillåt att Home Assistant-namn kopieras till UniFi",
+              "readd_disappeared": "Lägg till enheter igen som försvunnit från UniFi"
             },
             "data_description": {
               "allow_untested_version": "Kör rapporter på en UniFi Network-version som inte har testats. Skrivning kräver nästa inställning. Av som standard.",
               "allow_untested_version_write": "Låter skrivläget lägga till enheter på en otestad version. Inställningen binds till den första otestade versionen den används på och stängs av av sig själv när versionen ändras. Av som standard.",
               "allow_fabric_removal": "Av som standard. En fabric är Matter-kopplingen mellan en enhet och en styrenhet. Låter åtgärden remove_stale_fabric ta bort UniFis fabric från en namngiven enhet som en ny kontroll hittar som inaktuell. Den körs aldrig automatiskt, och en borttagen fabric kan inte återställas: UniFi måste lägga till enheten igen.",
               "fabric_removal_only_console": "Av som standard. Krävs också för att ta bort en fabric. En enhet visar inte vilken konsol som äger en UniFi-fabric, så bekräfta att ingen annan UniFi-konsol (inte heller en som inte finns i Home Assistant) styr dina Matter-enheter.",
-              "name_sync": "Av som standard. Home Assistant styr namnen: med detta på döper åtgärden sync_names om varje matchad UniFi Matter-nod vars namn skiljer sig från Home Assistant-enhetens namn, en i taget, och ersätter vilket namn som än är satt i UniFi. Kräver skrivläge api, visar en förhandsvisning först och kräver confirm för en riktig körning. Den körs aldrig av sig själv. Bara enheter som matchats av din koppling, en sparad matchning eller IPv6 döps om. Rapporterna visar en namnförhandsvisning medan detta är på. Inte verifierat på en konsol: UniFis namngränser och lägsta kontoroll är okända, så namn över 64 tecken hoppas över."
+              "name_sync": "Av som standard. Home Assistant styr namnen: med detta på döper åtgärden sync_names om varje matchad UniFi Matter-nod vars namn skiljer sig från Home Assistant-enhetens namn, en i taget, och ersätter vilket namn som än är satt i UniFi. Kräver skrivläge api, visar en förhandsvisning först och kräver confirm för en riktig körning. Den körs aldrig av sig själv. Bara enheter som matchats av din koppling, en sparad matchning eller IPv6 döps om. Rapporterna visar en namnförhandsvisning medan detta är på. Inte verifierat på en konsol: UniFis namngränser och lägsta kontoroll är okända, så namn över 64 tecken hoppas över.",
+              "readd_disappeared": "Av som standard. Home Assistant styr: med detta på läggs en enhet som den här integrationen tidigare lagt till i UniFi, och som UniFi inte längre listar, till igen. Kräver skrivläge api och fungerar i automatisk synkronisering och i åtgärden sync. En enhet läggs bara till igen när UniFis Matter-nodlista kunde läsas, Network-applikationen har varit igång i 15 minuter, enheten är tillgänglig, inte en sömnig enhet och inte på listan över ignorerade, den rapporterar egna IPv6-adresser och automatiska rapporter bekräftat att den saknas 3 gånger i rad. Högst en enhet per körning och ett försök per enhet var 6:e timme. Efter 3 misslyckade försök ges det upp och ett reparationsärende anger orsaken. Att rensa enhetens tilläggspost i de här inställningarna stoppar det fortfarande."
             }
           }
         }
@@ -233,7 +235,8 @@
       "risk_write_mode": "Att tillåta tillägg låter sync-tjänsten lägga till saknade enheter i UniFi, en i taget. Det ändrar UniFi.",
       "risk_fabric_removal": "En borttagen fabric kan inte återställas: UniFi måste lägga till enheten igen.",
       "risk_only_console": "Fortsätt bara om ingen annan UniFi-konsol styr dina Matter-enheter. Om en annan konsols fabric tas bort förlorar den konsolen enheten.",
-      "risk_name_sync": "Home Assistant blir den som styr namnen: åtgärden sync_names skriver över UniFi-namnet på varje matchad Matter-nod med Home Assistant-namnet, även namn som du har satt i UniFi. De gamla namnen sparas bara i loggen och i händelser. Anropet är inte verifierat på alla konsoler."
+      "risk_name_sync": "Home Assistant blir den som styr namnen: åtgärden sync_names skriver över UniFi-namnet på varje matchad Matter-nod med Home Assistant-namnet, även namn som du har satt i UniFi. De gamla namnen sparas bara i loggen och i händelser. Anropet är inte verifierat på alla konsoler.",
+      "risk_readd_disappeared": "Home Assistant blir den som styr vad UniFi listar: en enhet som den här integrationen tidigare lagt till och som UniFi inte längre listar läggs till i UniFi igen, av sig själv när automatisk synkronisering är på, sedan 3 rapporter i rad bekräftat att den saknas. Detta ändrar UniFi. Om du tagit bort en enhet ur UniFi med avsikt, rensa först dess tilläggspost eller sätt den på listan över ignorerade."
     }
   },
   "device": {
@@ -628,6 +631,22 @@
     "auto_sync_paused": {
       "title": "Automatiska tillägg pausade ({entry})",
       "description": "Ett automatiskt tillägg fungerade inte ({reason}), så automatiska tillägg är pausade. Rapporterna fortsätter. Kontrollera enheten i UniFi Network-appen. För att återuppta öppnar du integrationens alternativ, sedan Inställningar, slår på Automatisk synkronisering igen och sparar."
+    },
+    "readd_failed_rejected": {
+      "title": "Att lägga till en enhet igen gavs upp ({entry})",
+      "description": "{name} försvann från UniFi och {attempts} försök att lägga till den igen avvisades. Den har troligen kvar en gammal UniFi-fabric. Kontrollera först UniFis lista över Matter-enheter; bara om den inte finns där, ta bort den gamla Ubiquiti-fabricen i Home Assistant (Hantera fabrics), se Stale UniFi fabric i dokumentationen. Det försvinner när enheten matchas igen eller du rensar dess tilläggspost i inställningarna."
+    },
+    "readd_failed_failed": {
+      "title": "Att lägga till en enhet igen gavs upp ({entry})",
+      "description": "{name} försvann från UniFi och {attempts} försök att lägga till den igen misslyckades. Den sov troligen, eller så nådde UniFi den inte över IPv6, se Network requirements under Troubleshooting i dokumentationen. Kontrollera UniFis lista över Matter-enheter. Det försvinner när enheten matchas igen eller du rensar dess tilläggspost i inställningarna."
+    },
+    "readd_failed_window": {
+      "title": "Att lägga till en enhet igen gavs upp ({entry})",
+      "description": "{name} försvann från UniFi och {attempts} försök att lägga till den igen misslyckades: Home Assistant kunde inte öppna ett driftsättningsfönster på den. Att strömcykla enheten har hjälpt tidigare, se Troubleshooting i dokumentationen. Det försvinner när enheten matchas igen eller du rensar dess tilläggspost i inställningarna."
+    },
+    "readd_failed_unknown": {
+      "title": "Att lägga till en enhet igen gavs upp ({entry})",
+      "description": "{name} försvann från UniFi och {attempts} försök att lägga till den igen slutade utan känt utfall. UniFi kan ändå ha lagt till den: kontrollera UniFis lista över Matter-enheter och rensa sedan väntande försök för den i alternativen om den inte finns där. Det försvinner när enheten matchas igen eller du rensar dess tilläggspost i inställningarna."
     },
     "untested_version_write": {
       "title": "Skrivning pausad på otestad UniFi Network-version ({entry})",

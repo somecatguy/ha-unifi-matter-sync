@@ -81,6 +81,17 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
   only while the Network application uptime (from the sysinfo response that
   is already read) is at least 15 minutes. Manual runs are not debounced.
   See [Automatic sync](automatic-sync.md#debounce-one-report-is-not-enough).
+- **Re-adding is opt in and stricter.** By default a device with an add
+  record is never added again. With **Add devices again that disappeared from
+  UniFi** on (write mode `api` needed, confirmed with **I understand**), such
+  a device is added again only when UniFi's node list was read, the console
+  uptime guard holds, the device is available, not sleepy and not ignored,
+  has IPv6 evidence of its own (no evidence is never "gone"), and was
+  confirmed missing in 3 consecutive automatic reports. At most one add per
+  run, a 6 hour rest per device after an attempt, and a repair issue after 3
+  failed attempts. Every other guard of an add (latch, fabric check, pending
+  rules, scope) stays, and clearing the add record always stops it. See
+  [Automatic sync](automatic-sync.md#adding-devices-again-that-disappeared-from-unifi).
 - **One entry per Thread network.** Home Assistant has one Matter fabric
   for every console, so a device one console does not list may be on another
   console's Thread network. With more than one entry, an entry only judges

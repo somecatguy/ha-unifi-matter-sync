@@ -33,7 +33,11 @@ it at one device per run until you have seen it work on your own console.
   devices". The clear only affects the devices you pick, and keeps a mapping
   whose UniFi client is still listed. UniFi usually lists devices added this
   way as "Node N", so a cleared device is not matched by name again; map it
-  manually if it is still in UniFi.
+  manually if it is still in UniFi. The opt in setting **Add devices again
+  that disappeared from UniFi** changes this for a device with an add record
+  that is `missing` with IPv6 evidence of its own, under strict conditions:
+  see [Automatic sync](automatic-sync.md#adding-devices-again-that-disappeared-from-unifi).
+  A device with a manual mapping is never added again.
 - A device whose NetworkCommissioning feature map does not confirm Thread
   (`thread_not_confirmed`). The report still treats an unknown transport as
   Thread, as in 0.1.
@@ -144,7 +148,9 @@ fields the orphan rule needs is not verified live (see
 When UniFi reports success, a permanent add record (UniFi node id, time,
 Network version) is stored, plus the mapping to the UniFi client id when
 UniFi gives one. **What is guaranteed:** that device is never added again
-automatically. **What is not:** that the next report shows it as matched.
+automatically, unless you switched on **Add devices again that disappeared
+from UniFi** (off by default; a successful re-add then replaces the record).
+**What is not:** that the next report shows it as matched.
 That only happens when the UniFi client id from the node list equals the id in
 the active client list, which has not been verified; otherwise the device
 keeps showing as missing (with `already_added` in write runs) until you map it

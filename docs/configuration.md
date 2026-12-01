@@ -95,7 +95,7 @@ event and repair issues for missing devices in
 - **Settings** fields, in the sections of the form (**Sync and
   notifications**, **Thread health**, **Devices** and the collapsed
   **Advanced and dangerous** section). Switching write mode to
-  `api`, **Allow stale fabric removal (cannot be undone)**, **No other UniFi console controls my Matter devices**, **Allow copying Home Assistant names to UniFi** on shows a
+  `api`, **Allow stale fabric removal (cannot be undone)**, **No other UniFi console controls my Matter devices**, **Allow copying Home Assistant names to UniFi**, **Add devices again that disappeared from UniFi** on shows a
   confirmation step first (**I understand**); nothing is saved until
   you confirm:
   - **Write mode**: `report_only` (the default) or `api`, see
@@ -114,6 +114,12 @@ event and repair issues for missing devices in
     UniFi Matter nodes get the Home Assistant name, replacing any name set in
     UniFi (write mode `api` also needed). While it is on, the report shows a
     name preview. See [Name sync](name-sync.md).
+  - **Add devices again that disappeared from UniFi**: off by default. Home
+    Assistant is then the master: a device this integration added earlier
+    and that UniFi no longer lists is added again, one per run, after 3
+    automatic reports confirmed it missing, with several more conditions
+    (write mode `api` needed). See
+    [Automatic sync](automatic-sync.md#adding-devices-again-that-disappeared-from-unifi).
   - **Allow stale fabric removal (cannot be undone)**: off by default. Needed by the
     `remove_stale_fabric` action, the only feature that changes a device;
     see [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).

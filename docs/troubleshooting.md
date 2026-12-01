@@ -83,8 +83,33 @@ entry per missing device with its outcome, reason, observation count and
 `earliest_add`. A device with `not_settled` and reason `debounce` is added
 by the first run at or after its `earliest_add`. A device `skipped` with
 `add_record` was added by this integration before; if you removed it from
-UniFi on purpose, clear its add record in the options. See
+UniFi on purpose, clear its add record in the options (with the opt in
+re-add setting on, the report row says what holds it). See
 [Why a run added nothing](automatic-sync.md#why-a-run-added-nothing).
+
+## A repair issue says re-adding a device was given up
+
+Only with **Add devices again that disappeared from UniFi** on. Home
+Assistant tried 3 times to add a device again after it disappeared from
+UniFi, and every attempt failed. The issue text names the cause:
+
+- Refused (`COMMISSIONING_REJECTED`): the device most likely still holds a
+  stale UniFi fabric. Check the UniFi Matter device list; only if the device
+  is not there, see [Stale UniFi fabric](stale-fabric.md).
+- Failed: the device was probably asleep or UniFi could not reach it, see
+  [Network requirements](#network-requirements).
+- Window failed: see
+  [Opening the commissioning window fails](#opening-the-commissioning-window-fails-window_failed).
+- Unknown outcome: UniFi may have added it; check the UniFi Matter device
+  list, then clear the pending attempt in the options.
+
+No more attempts are made. The issue clears when the device matches in UniFi
+again or when you clear its add record in the options (after that the
+device is a new device again, added by the normal debounced add). Automatic
+adds are also paused after a failed automatic attempt, see
+[Pausing](automatic-sync.md#pausing). To stop a device from being added again
+for good, clear its add record, put it on the ignored list or switch the
+setting off.
 
 ## The report still says `stale_unifi_fabric` after removing the fabric
 

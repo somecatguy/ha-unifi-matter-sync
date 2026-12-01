@@ -15,6 +15,7 @@ from .const import (
     DOMAIN,
     ISSUE_AUTO_SYNC_PAUSED,
     ISSUE_CERTIFICATE_CHANGED,
+    ISSUE_READD_PREFIX,
     ISSUE_THREAD_SCOPE,
     ISSUE_THREAD_SCOPE_RENAMED,
     ISSUE_WRITE_UNSUPPORTED,
@@ -89,6 +90,53 @@ def async_create_write_unsupported_issue(
         translation_key=write_unsupported_key(reason),
         translation_placeholders=ids.placeholders(reason=reason, version=version),
     )
+
+
+def readd_failed_key(outcome: str | None, code: str | None) -> str:
+    """Return the translation key that names why a re-add was given up.
+
+    One short text per cause. A refused commissioning (COMMISSIONING_REJECTED)
+    most likely means a stale UniFi fabric on the device.
+    """
+    if code == "COMMISSIONING_REJECTED":
+        return f"{ISSUE_READD_PREFIX}rejected"
+    if outcome == "window_failed":
+        return f"{ISSUE_READD_PREFIX}window"
+    if outcome in ("timeout", "outcome_unknown"):
+        return f"{ISSUE_READD_PREFIX}unknown"
+    return f"{ISSUE_READD_PREFIX}failed"
+
+
+@callback
+def async_create_readd_issue(
+    hass: HomeAssistant,
+    key: str,
+    name: str,
+    outcome: str | None,
+    code: str | None,
+    attempts: int,
+    ids: EntryIds = LEGACY_IDS,
+) -> None:
+    """Create the issue that says re-adding a device was given up, and why."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ids.readd_issue(key),
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=readd_failed_key(outcome, code),
+        translation_placeholders=ids.placeholders(
+            name=name, code=code or "none", attempts=str(attempts)
+        ),
+    )
+
+
+@callback
+def async_delete_readd_issue(
+    hass: HomeAssistant, key: str, ids: EntryIds = LEGACY_IDS
+) -> None:
+    """Delete the re-add gave up issue of one device."""
+    ir.async_delete_issue(hass, DOMAIN, ids.readd_issue(key))
 
 
 @callback

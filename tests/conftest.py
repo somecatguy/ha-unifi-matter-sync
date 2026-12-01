@@ -215,6 +215,7 @@ _SETTINGS_SECTIONS = {
     "allow_fabric_removal": "advanced",
     "fabric_removal_only_console": "advanced",
     "name_sync": "advanced",
+    "readd_disappeared": "advanced",
 }
 
 

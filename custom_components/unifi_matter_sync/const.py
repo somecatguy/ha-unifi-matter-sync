@@ -60,6 +60,10 @@ OPT_ONLY_UNIFI_CONSOLE: Final = "fabric_removal_only_console"
 # write mode api. Home Assistant is the master: with it on, a matched node
 # gets the Home Assistant name whenever the UniFi name differs.
 OPT_NAME_SYNC: Final = "name_sync"
+# Re-add devices that disappeared from UniFi (off by default). Home Assistant
+# is the master: a device with an add record that is gone from UniFi is added
+# again. Needs write mode api. Not shown in the stored options until saved.
+OPT_READD_DISAPPEARED: Final = "readd_disappeared"
 # Automatic sync (off by default). The interval is stored as minutes text.
 OPT_AUTO_SYNC: Final = "auto_sync"
 OPT_AUTO_SYNC_INTERVAL: Final = "auto_sync_interval"
@@ -82,6 +86,14 @@ AUTO_SYNC_FIRST_DELAY: Final = timedelta(minutes=5)
 AUTO_ADD_MIN_RUNS: Final = 2
 AUTO_ADD_MIN_SPAN: Final = timedelta(minutes=10)
 CONSOLE_MIN_UPTIME: Final = timedelta(minutes=15)
+# Re-adding a device that has an add record (opt in) is held to a stricter
+# debounce: confirmed missing, with its own IPv6 evidence, in this many
+# consecutive automatic reports. After an attempt the device rests for the
+# cooldown; after READD_MAX_ATTEMPTS failed attempts it is given up and a
+# repair issue names the cause.
+READD_MIN_RUNS: Final = 3
+READD_COOLDOWN: Final = timedelta(hours=6)
+READD_MAX_ATTEMPTS: Final = 3
 # How long a fabric table read is cached in memory (see matter_source).
 FABRIC_CACHE_TTL: Final = timedelta(minutes=30)
 
@@ -169,6 +181,10 @@ ISSUE_UNTESTED_VERSION: Final = "untested_version"
 ISSUE_WRITE_UNSUPPORTED: Final = "write_unsupported"
 ISSUE_UNTESTED_VERSION_WRITE: Final = "untested_version_write"
 ISSUE_AUTO_SYNC_PAUSED: Final = "auto_sync_paused"
+# One repair issue per device whose re-add was given up (id carries a hash of
+# the device key). The translation key adds the cause: _rejected, _failed,
+# _window or _unknown.
+ISSUE_READD_PREFIX: Final = "readd_failed_"
 # One repair issue per missing device (id is a hash of the device key), capped.
 ISSUE_MISSING_PREFIX: Final = "missing_device_"
 ISSUE_MISSING_SUMMARY: Final = "missing_summary"

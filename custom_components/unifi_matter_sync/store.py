@@ -13,7 +13,7 @@ first fabric that becomes known, without changing or dropping any record.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NotRequired, TypedDict
 
@@ -68,6 +68,22 @@ class AddRecord:
     version: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class ReaddState:
+    """Re-add attempts of one device that disappeared from UniFi (opt in).
+
+    Counted when an attempt starts (so a crash mid add still rests the device
+    for the cooldown). The outcome keyword and the sanitized UniFi code of
+    the last failure are kept for the repair issue. Cleared by a successful
+    add, when the device is matched again and when the add record is cleared.
+    """
+
+    attempts: int
+    last_attempt: datetime
+    last_outcome: str | None = None
+    last_code: str | None = None
+
+
 class AutoPause(TypedDict):
     """Why automatic adds paused: the outcome keyword and a sanitized code."""
 
@@ -79,6 +95,7 @@ class _ScopeData(TypedDict):
     mappings: dict[str, str]
     pending: dict[str, dict[str, Any]]
     added: dict[str, dict[str, Any]]
+    readd: NotRequired[dict[str, dict[str, Any]]]
 
 
 class _StoreData(TypedDict):
@@ -91,6 +108,7 @@ class _StoreData(TypedDict):
     added: NotRequired[dict[str, dict[str, Any]]]
     write_history: NotRequired[bool]
     last_missing: NotRequired[list[str]]
+    readd: NotRequired[dict[str, dict[str, Any]]]
 
 
 def _opt_int(value: Any) -> int | None:
@@ -148,6 +166,39 @@ def _parse_added(value: Any) -> dict[str, AddRecord]:
     return result
 
 
+def _parse_readd(value: Any) -> dict[str, ReaddState]:
+    result: dict[str, ReaddState] = {}
+    if not isinstance(value, dict):
+        return result
+    for key, item in value.items():
+        if not isinstance(item, dict):
+            continue
+        last = _parse_time(item.get("last_attempt"))
+        attempts = _opt_int(item.get("attempts"))
+        if last is None or attempts is None or attempts < 1:
+            continue
+        outcome, code = item.get("last_outcome"), item.get("last_code")
+        result[str(key)] = ReaddState(
+            attempts=attempts,
+            last_attempt=last,
+            last_outcome=outcome if isinstance(outcome, str) else None,
+            last_code=code if isinstance(code, str) else None,
+        )
+    return result
+
+
+def _dump_readd(readd: Mapping[str, ReaddState]) -> dict[str, dict[str, Any]]:
+    return {
+        k: {
+            "attempts": v.attempts,
+            "last_attempt": v.last_attempt.isoformat(),
+            "last_outcome": v.last_outcome,
+            "last_code": v.last_code,
+        }
+        for k, v in readd.items()
+    }
+
+
 def _dump_pending(pending: Mapping[str, PendingAttempt]) -> dict[str, dict[str, Any]]:
     return {
         k: {
@@ -179,9 +230,10 @@ class _Scope:
     mappings: dict[str, str]
     pending: dict[str, PendingAttempt]
     added: dict[str, AddRecord]
+    readd: dict[str, ReaddState] = field(default_factory=dict)
 
     def __bool__(self) -> bool:
-        return bool(self.mappings or self.pending or self.added)
+        return bool(self.mappings or self.pending or self.added or self.readd)
 
 
 class MappingStore:
@@ -202,6 +254,7 @@ class MappingStore:
         self._auto_pause: AutoPause | None = None
         self._pending: dict[str, PendingAttempt] = {}
         self._added: dict[str, AddRecord] = {}
+        self._readd: dict[str, ReaddState] = {}
         self._write_history = False
         self._last_missing: frozenset[str] = frozenset()
         # The Matter fabric the top level records belong to; None until one
@@ -231,6 +284,7 @@ class MappingStore:
             )
         self._pending = _parse_pending(data.get("pending"))
         self._added = _parse_added(data.get("added"))
+        self._readd = _parse_readd(data.get("readd"))
         fabric = data.get("fabric")
         self._fabric = fabric if isinstance(fabric, str) and fabric else None
         other = data.get("other_fabrics")
@@ -242,6 +296,7 @@ class MappingStore:
                     _parse_mappings(scope.get("mappings")),
                     _parse_pending(scope.get("pending")),
                     _parse_added(scope.get("added")),
+                    _parse_readd(scope.get("readd")),
                 )
                 if parsed:
                     self._other[key] = parsed
@@ -264,6 +319,7 @@ class MappingStore:
                 "auto_pause": self._auto_pause,
                 "pending": _dump_pending(self._pending),
                 "added": _dump_added(self._added),
+                "readd": _dump_readd(self._readd),
                 "write_history": self._write_history,
                 "last_missing": sorted(self._last_missing),
                 "fabric": self._fabric,
@@ -272,6 +328,7 @@ class MappingStore:
                         "mappings": dict(scope.mappings),
                         "pending": _dump_pending(scope.pending),
                         "added": _dump_added(scope.added),
+                        "readd": _dump_readd(scope.readd),
                     }
                     for fabric, scope in self._other.items()
                 },
@@ -314,7 +371,7 @@ class MappingStore:
             self._fabric = fabric
             await self._async_save()
             return False
-        current = _Scope(self._mappings, self._pending, self._added)
+        current = _Scope(self._mappings, self._pending, self._added, self._readd)
         if current:
             if (kept := self._other.get(self._fabric)) is not None:
                 # Not reachable in normal use; never lose either side.
@@ -322,12 +379,14 @@ class MappingStore:
                     {**current.mappings, **kept.mappings},
                     {**current.pending, **kept.pending},
                     {**current.added, **kept.added},
+                    {**current.readd, **kept.readd},
                 )
             self._other[self._fabric] = current
         restored = self._other.pop(fabric, None) or _Scope({}, {}, {})
         self._mappings = restored.mappings
         self._pending = restored.pending
         self._added = restored.added
+        self._readd = restored.readd
         self._last_missing = frozenset()
         self._fabric = fabric
         await self._async_save()
@@ -395,9 +454,13 @@ class MappingStore:
         thread_client_id: str | None,
     ) -> None:
         """Record a successful add, its mapping (if known) and clear pending."""
+        was_readd = self._readd.pop(key, None) is not None
         self._added[key] = AddRecord(when, unifi_node_id, version)
         if thread_client_id:
             self._mappings[key] = thread_client_id
+        elif was_readd:
+            # The mapping of the earlier add points at a client that is gone.
+            self._mappings.pop(key, None)
         self._pending.pop(key, None)
         await self._async_save()
 
@@ -414,12 +477,46 @@ class MappingStore:
         for key in keys:
             if self._added.pop(key, None) is not None:
                 changed = True
+            if self._readd.pop(key, None) is not None:
+                changed = True
             client_id = self._mappings.get(key)
             if client_id is not None and active is not None and client_id not in active:
                 del self._mappings[key]
                 changed = True
         if changed:
             await self._async_save()
+
+    # ---------------------------------------------------------------- re-add
+
+    @property
+    def readd(self) -> Mapping[str, ReaddState]:
+        """Return the re-add attempt state by HA node key."""
+        return dict(self._readd)
+
+    async def async_note_readd_attempt(self, key: str, when: datetime) -> None:
+        """Count one re-add attempt that is about to open a window."""
+        previous = self._readd.get(key)
+        self._readd[key] = ReaddState(
+            attempts=(previous.attempts if previous else 0) + 1, last_attempt=when
+        )
+        await self._async_save()
+
+    async def async_note_readd_failure(
+        self, key: str, outcome: str, code: str | None
+    ) -> None:
+        """Keep why the last re-add attempt failed (outcome keyword, code)."""
+        state = self._readd.get(key)
+        if state is None:
+            return
+        self._readd[key] = ReaddState(state.attempts, state.last_attempt, outcome, code)
+        await self._async_save()
+
+    async def async_clear_readd(self, *keys: str) -> list[str]:
+        """Forget the re-add state of the given nodes. Returns the keys cleared."""
+        removed = [k for k in keys if self._readd.pop(k, None) is not None]
+        if removed:
+            await self._async_save()
+        return removed
 
     # ------------------------------------------------------------ auto pause
 

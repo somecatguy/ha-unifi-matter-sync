@@ -75,6 +75,7 @@ from .const import (
     OPT_NAME_SYNC,
     OPT_NOTIFY_SERVICE,
     OPT_ONLY_UNIFI_CONSOLE,
+    OPT_READD_DISAPPEARED,
     OPT_SLEEPY_MODELS,
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
@@ -85,6 +86,7 @@ from .const import (
 )
 from .coordinator import UnifiMatterSyncData
 from .health import health_settings
+from .issues import async_delete_readd_issue
 from .models import HaMatterNode
 from .scope import (
     clean_network,
@@ -878,6 +880,8 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             risks.append("risk_only_console")
         if flat.get(OPT_NAME_SYNC) and not options.get(OPT_NAME_SYNC):
             risks.append("risk_name_sync")
+        if flat.get(OPT_READD_DISAPPEARED) and not options.get(OPT_READD_DISAPPEARED):
+            risks.append("risk_readd_disappeared")
         return risks
 
     async def async_step_confirm_risky(
@@ -948,6 +952,11 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 await runtime.store.async_clear_add_records(
                     record_keys, await self._async_active_client_ids(runtime)
                 )
+                # A cleared record also ends a given up re-add and its issue.
+                for key in record_keys:
+                    async_delete_readd_issue(
+                        self.hass, key, entry_ids(self.config_entry)
+                    )
         data = {
             **options,
             CONF_WRITE_MODE: write_mode,
@@ -963,6 +972,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             OPT_ALLOW_FABRIC_REMOVAL: bool(flat.get(OPT_ALLOW_FABRIC_REMOVAL, False)),
             OPT_ONLY_UNIFI_CONSOLE: bool(flat.get(OPT_ONLY_UNIFI_CONSOLE, False)),
             OPT_NAME_SYNC: bool(flat.get(OPT_NAME_SYNC, False)),
+            OPT_READD_DISAPPEARED: bool(flat.get(OPT_READD_DISAPPEARED, False)),
             OPT_AUTO_SYNC: bool(flat.get(OPT_AUTO_SYNC, False)),
             OPT_AUTO_SYNC_INTERVAL: interval
             if (interval := str(flat.get(OPT_AUTO_SYNC_INTERVAL, "")))
@@ -1026,6 +1036,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                     options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
                 ),
                 OPT_NAME_SYNC: bool(options.get(OPT_NAME_SYNC, False)),
+                OPT_READD_DISAPPEARED: bool(options.get(OPT_READD_DISAPPEARED, False)),
                 OPT_ALLOW_FABRIC_REMOVAL: bool(
                     options.get(OPT_ALLOW_FABRIC_REMOVAL, False)
                 ),
@@ -1144,6 +1155,10 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             probatio.Optional(
                 OPT_NAME_SYNC,
                 default=bool(options.get(OPT_NAME_SYNC, False)),
+            ): BooleanSelector(),
+            probatio.Optional(
+                OPT_READD_DISAPPEARED,
+                default=bool(options.get(OPT_READD_DISAPPEARED, False)),
             ): BooleanSelector(),
             probatio.Optional(
                 OPT_ALLOW_FABRIC_REMOVAL,
