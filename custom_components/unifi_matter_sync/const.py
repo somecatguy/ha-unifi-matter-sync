@@ -164,6 +164,9 @@ ISSUE_MISSING_SUMMARY: Final = "missing_summary"
 # More than one entry and this one has no confirmed Thread network scope, or
 # shares it with another entry (issue 16).
 ISSUE_THREAD_SCOPE: Final = "thread_scope"
+# The entry's Thread network is no longer listed by UniFi (renamed or
+# re-formed): every node would silently be out of scope.
+ISSUE_THREAD_SCOPE_RENAMED: Final = "thread_scope_renamed"
 MAX_MISSING_ISSUES: Final = 20
 LATCH_STORE_RESET: Final = "store_reset"
 # Home Assistant's Matter fabric changed (Matter server reset or reinstall):

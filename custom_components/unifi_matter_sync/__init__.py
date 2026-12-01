@@ -47,6 +47,7 @@ from .unifi import async_create_unifi_client
 from .unifi.api import (
     UnifiAuthError,
     UnifiCertificateChanged,
+    UnifiClientProtocol,
     UnifiError,
 )
 
@@ -90,6 +91,22 @@ async def async_setup_entry(
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="cannot_connect"
         ) from err
+    try:
+        return await _async_finish_setup(hass, entry, client)
+    except BaseException:
+        # Anything after the login must not leave the session (and its login
+        # slot) open: nothing else would close it for a failed setup.
+        await client.async_close()
+        raise
+
+
+async def _async_finish_setup(
+    hass: HomeAssistant,
+    entry: UnifiMatterSyncConfigEntry,
+    client: UnifiClientProtocol,
+) -> bool:
+    """Load the store, build the runtime data and forward the platforms."""
+    ids = entry_ids(entry)
     ir.async_delete_issue(hass, DOMAIN, ids.issue(ISSUE_CERTIFICATE_CHANGED))
 
     store = MappingStore(hass, entry.entry_id)

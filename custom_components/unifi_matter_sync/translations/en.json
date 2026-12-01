@@ -132,6 +132,7 @@
       },
       "settings": {
         "title": "Settings",
+        "description": "{notice}Change how reports and writes behave for this console.",
         "data": {
           "write_mode": "Write mode",
           "ignored_devices": "Ignored devices",
@@ -338,6 +339,9 @@
     }
   },
   "exceptions": {
+    "update_failed": {
+      "message": "The update failed: {error}"
+    },
     "matter_unavailable": {
       "message": "The Matter integration or its client is not available."
     },
@@ -544,6 +548,10 @@
     "thread_scope_shared": {
       "title": "Thread network shared by two entries ({entry})",
       "description": "Another UniFi entry has the same Thread network as this entry, so it is not clear which console a device on it belongs to. Neither entry reports those devices as missing or adds them. Open the integration, choose Reconfigure and give each entry its own Thread network."
+    },
+    "thread_scope_renamed": {
+      "title": "Thread network not found in UniFi ({entry})",
+      "description": "The Thread network this entry is scoped to is no longer listed by UniFi, so it was probably renamed or re-formed. Every Matter device now counts as outside this entry's scope, so nothing is reported missing or added. Open the integration, choose Reconfigure and pick the Thread network again. This issue clears at the next health poll that finds the network."
     }
   },
   "selector": {

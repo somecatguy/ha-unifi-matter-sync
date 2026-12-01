@@ -64,7 +64,7 @@ class UnifiMatterSyncCoordinator(DataUpdateCoordinator[SyncReport]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=DOMAIN,
+            name=f"{DOMAIN} {entry.entry_id}",
             update_interval=None,
         )
         self._sync_manager = sync_manager
@@ -86,4 +86,8 @@ class UnifiMatterSyncCoordinator(DataUpdateCoordinator[SyncReport]):
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
         except HomeAssistantError as err:
-            raise UpdateFailed(str(err)) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
