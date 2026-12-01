@@ -515,19 +515,31 @@
     },
     "certificate_changed": {
       "title": "UniFi-konsolens certifikat har ändrats ({entry})",
-      "description": "UniFi-konsolens certifikat stämmer inte längre med det fästa fingeravtrycket. Ingen anslutning görs. Autentisera integrationen igen och jämför det nya fingeravtrycket med webbläsaren innan du bekräftar det."
+      "description": "Konsolens certifikat stämmer inte längre med det du bekräftade, så ingen anslutning görs. Öppna integrationen, välj Autentisera igen och jämför det nya fingeravtrycket med webbläsaren innan du bekräftar det."
     },
     "untested_version": {
-      "title": "Otestad UniFi Network-version ({entry})",
-      "description": "UniFi Network {version} har inte testats med den här integrationen (testade: {tested}). Rapporter och skrivning är pausade tills du slår på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
+      "title": "Rapporter pausade: otestad UniFi Network-version ({entry})",
+      "description": "UniFi Network {version} har inte testats (testade: {tested}), så rapporter och skrivning är pausade. För att fortsätta på egen risk slår du på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
     },
-    "write_unsupported": {
+    "write_unsupported_refused": {
       "title": "UniFis skrivläge har stängts av ({entry})",
-      "description": "Skrivläget är avstängt för den här posten ({reason}, UniFi Network {version}). Orsaker: http_403, http_404 eller http_405 (UniFi nekade tillägget), unexpected_response eller unknown_status följt av statusnamnet (UniFi svarade på ett sätt som den här versionen inte förstår), store_reset (de lokala tilläggsposterna är borta, så en enhet kan läggas till två gånger), matter_fabric_changed (Home Assistants Matter-nätverksstruktur har ändrats, till exempel efter en återställning av Matter-servern. De sparade kopplingarna och tilläggsposterna tillhör den gamla nätverksstrukturen och tillämpas inte längre, så kontrollera i UniFi Network-gränssnittet vilka enheter UniFi redan har). Integrationen förblir i läget bara rapportering. Använd generate_share_code och lägg till enheter i UniFi Network-gränssnittet. När du har kontrollerat orsaken väljer du skrivläget api i alternativen för att försöka igen."
+      "description": "UniFi nekade att lägga till en enhet (UniFi Network {version}), så skrivläget är av och inget lades till. Kontrollera kontots roll i UniFi (se docs/unifi-account-permissions.md) och välj sedan skrivläget api i alternativen för att försöka igen. Dela enheter manuellt i UniFi Network-appen under tiden."
+    },
+    "write_unsupported_unexpected": {
+      "title": "UniFis skrivläge har stängts av ({entry})",
+      "description": "UniFi svarade på ett tillägg på ett sätt som den här versionen inte förstår (UniFi Network {version}), så skrivläget är av och inget mer lades till. Kontrollera enheten i UniFi Network-appen och välj sedan skrivläget api i alternativen för att försöka igen. Om det fortsätter, öppna ett ärende på GitHub."
+    },
+    "write_unsupported_store_reset": {
+      "title": "UniFis skrivläge har stängts av ({entry})",
+      "description": "Den lokala posten över tillagda enheter är borta, så en enhet kan läggas till två gånger. Skrivläget är av. Kontrollera i UniFi Network-appen vilka enheter UniFi redan har och välj sedan skrivläget api i alternativen för att fortsätta."
+    },
+    "write_unsupported_fabric_changed": {
+      "title": "UniFis skrivläge har stängts av ({entry})",
+      "description": "Home Assistants Matter-nätverk har ändrats, till exempel efter en återställning av Matter-servern, så sparade kopplingar och tilläggsposter gäller inte längre. Skrivläget är av. Kontrollera i UniFi Network-appen vilka enheter UniFi redan har och välj sedan skrivläget api i alternativen för att fortsätta."
     },
     "auto_sync_paused": {
       "title": "Automatiska tillägg pausade ({entry})",
-      "description": "Ett automatiskt tillägg slutade med {reason} (kod {code}), så automatiska tillägg är pausade. Automatiska rapporter fortsätter att köras och inget annat ändras. En misslyckad enhet förblir också blockerad enligt de vanliga reglerna för väntande försök. Kontrollera enheten och UniFi Network-gränssnittet. För att återuppta öppnar du integrationens alternativ, Inställningar, slår på Automatisk synkronisering igen (den visas som av under pausen) och sparar. Om du sparar inställningarna med Automatisk synkronisering av behålls pausen."
+      "description": "Ett automatiskt tillägg fungerade inte ({reason}), så automatiska tillägg är pausade. Rapporterna fortsätter. Kontrollera enheten i UniFi Network-appen. För att återuppta öppnar du integrationens alternativ, sedan Inställningar, slår på Automatisk synkronisering igen och sparar."
     },
     "untested_version_write": {
       "title": "Skrivning pausad på otestad UniFi Network-version ({entry})",
@@ -543,15 +555,15 @@
     },
     "thread_scope_required": {
       "title": "Thread-nätverk inte valt ({entry})",
-      "description": "Fler än en UniFi-post är konfigurerad och den här posten har inget Thread-nätverk. Home Assistant har en enda Matter-nätverksstruktur för alla konsoler, så en enhet som den här konsolen inte listar kan tillhöra en annan konsol. Tills ett Thread-nätverk har valts rapporterar den här posten inte enheter som saknade, lägger inte till något och dess automatiska synkronisering kör bara rapporter. Öppna integrationen, välj Konfigurera om och välj den här konsolens Thread-nätverk."
+      "description": "Den här posten har inget Thread-nätverk och fler än en UniFi-post är konfigurerad. Tills du väljer ett rapporterar den inget som saknas och lägger inte till något. Öppna integrationen, välj Konfigurera om och välj den här konsolens Thread-nätverk."
     },
     "thread_scope_shared": {
       "title": "Thread-nätverk delas av två poster ({entry})",
-      "description": "En annan UniFi-post har samma Thread-nätverk som den här posten, så det är oklart vilken konsol en enhet i det hör till. Ingen av posterna rapporterar de enheterna som saknade eller lägger till dem. Öppna integrationen, välj Konfigurera om och ge varje post sitt eget Thread-nätverk."
+      "description": "En annan UniFi-post använder samma Thread-nätverk, så det är oklart vilken konsol en enhet hör till. Ingen av posterna rapporterar eller lägger till de enheterna. Öppna integrationen, välj Konfigurera om och ge varje post sitt eget Thread-nätverk."
     },
     "thread_scope_renamed": {
       "title": "Thread-nätverket hittas inte i UniFi ({entry})",
-      "description": "Det Thread-nätverk den här posten är begränsad till listas inte längre av UniFi, så det har troligen bytt namn eller satts upp på nytt. Alla Matter-enheter räknas nu som utanför postens område, så inget rapporteras som saknat eller läggs till. Öppna integrationen, välj Konfigurera om och välj Thread-nätverket igen. Ärendet försvinner vid nästa hälsokontroll som hittar nätverket."
+      "description": "UniFi listar inte längre den här postens Thread-nätverk, så det har troligen bytt namn eller satts upp på nytt. Under tiden rapporteras inget som saknat och inget läggs till. Öppna integrationen, välj Konfigurera om och välj Thread-nätverket igen."
     }
   },
   "selector": {

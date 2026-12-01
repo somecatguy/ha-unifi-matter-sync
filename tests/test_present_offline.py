@@ -293,11 +293,8 @@ async def test_a_report_shows_present_offline_everywhere(
     assert response["orphan_nodes"] == 1
     assert response["node_list_available"] is True
     message = pn._async_get_or_create_notifications(hass)[NOTIFICATION_ID]["message"]
-    assert (
-        "| Globe lamp | IKEA of Sweden / LAMPA Globe 1521lm | present_offline |"
-        in message
-    )
-    assert "present offline: 1" in message
+    assert "- Globe lamp (IKEA of Sweden / LAMPA Globe 1521lm)" in message
+    assert "Probably in UniFi, but offline (1)" in message
     assert "UniFi nodes without a live Thread client: 1." in message
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert diag["report"]["present_offline"] == 1

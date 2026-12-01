@@ -110,7 +110,7 @@ async def test_automatic_run_with_a_changed_missing_set_updates_it(
     assert setup_integration.runtime_data.coordinator.data.missing_count == 0
     note = _note(hass)
     assert note is not None
-    assert note["message"].startswith("Missing in UniFi: 0")
+    assert note["message"].startswith("No device is clearly missing")
 
 
 async def test_blocked_reason_change_updates_it_once(

@@ -810,7 +810,7 @@ class SyncManager:
                     DOMAIN,
                     self._ids.issue(ISSUE_UNTESTED_VERSION),
                     is_fixable=False,
-                    severity=ir.IssueSeverity.WARNING,
+                    severity=ir.IssueSeverity.ERROR,
                     translation_key=ISSUE_UNTESTED_VERSION,
                     translation_placeholders=self._ids.placeholders(
                         version=info.version,

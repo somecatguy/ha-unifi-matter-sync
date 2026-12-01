@@ -335,11 +335,11 @@ async def test_report_shows_stale_everywhere_counts_only(
     assert response["stale_unifi_fabric"] == 2
     assert response["fabric_evidence"] == EXPECTED_EVIDENCE
     message = _notification(hass)
-    assert "stale UniFi fabric: 2" in message
+    assert "Missing, but UniFi still has an old entry on the device (2)" in message
     assert f"{EXPECTED_EVIDENCE['summary']}." in message
     assert (
-        "| Stale plug | Example Plug Co / STALE PLUG EXAMPLE | stale_unifi_fabric "
-        f"| {STALE_UNIFI_FABRIC_MESSAGE} |" in message
+        "- Stale plug (Example Plug Co / STALE PLUG EXAMPLE): "
+        f"{STALE_UNIFI_FABRIC_MESSAGE} (stale_unifi_fabric)" in message
     )
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert diag["report"]["fabric_evidence"] == EXPECTED_EVIDENCE
@@ -522,4 +522,4 @@ async def test_unreadable_fabric_table_never_adds(
 def test_render_without_fabric_evidence_has_no_fabric_line() -> None:
     text = render_report(SyncReport(created_at=NOW, controller_version="x"))
     assert "Fabric table" not in text
-    assert "stale UniFi fabric: 0" in text
+    assert "Missing, but" not in text

@@ -18,6 +18,8 @@ from .const import (
     ISSUE_THREAD_SCOPE,
     ISSUE_THREAD_SCOPE_RENAMED,
     ISSUE_WRITE_UNSUPPORTED,
+    LATCH_FABRIC_CHANGED,
+    LATCH_STORE_RESET,
 )
 from .scope import LEGACY_IDS, EntryIds
 from .store import AutoPause, WriteLatch
@@ -55,6 +57,24 @@ def async_create_auto_paused_issue(
     )
 
 
+_REFUSED_REASONS = frozenset({"http_403", "http_404", "http_405"})
+
+
+def write_unsupported_key(reason: str) -> str:
+    """Return the translation key that explains one latch reason.
+
+    One short text per cause, so the repair never lists reasons that do not
+    apply and never shows the internal reason code.
+    """
+    if reason in _REFUSED_REASONS:
+        return f"{ISSUE_WRITE_UNSUPPORTED}_refused"
+    if reason == LATCH_STORE_RESET:
+        return f"{ISSUE_WRITE_UNSUPPORTED}_store_reset"
+    if reason == LATCH_FABRIC_CHANGED:
+        return f"{ISSUE_WRITE_UNSUPPORTED}_fabric_changed"
+    return f"{ISSUE_WRITE_UNSUPPORTED}_unexpected"
+
+
 @callback
 def async_create_write_unsupported_issue(
     hass: HomeAssistant, reason: str, version: str, ids: EntryIds = LEGACY_IDS
@@ -66,7 +86,7 @@ def async_create_write_unsupported_issue(
         ids.issue(ISSUE_WRITE_UNSUPPORTED),
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
-        translation_key=ISSUE_WRITE_UNSUPPORTED,
+        translation_key=write_unsupported_key(reason),
         translation_placeholders=ids.placeholders(reason=reason, version=version),
     )
 
