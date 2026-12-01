@@ -10,8 +10,9 @@
  * parsed as HTML and no attribute ever holds an untrusted URL or id.
  *
  * The pure functions below (cleanText, signalClass, parseNodes, buildForest,
- * layoutForest, wrapText, nodeLines, describeNode, summarise) have no browser dependency and are
- * tested with node (tests/js/topology_card.test.mjs).
+ * layoutForest, wrapText, nodeLines, describeNode, summarise, t) have no
+ * browser dependency and are tested with node (tests/js/topology_card.test.mjs).
+ * Text for the user lives in STRINGS (en and sv), chosen from hass.language.
  */
 
 export const CARD_TYPE = "unifi-matter-sync-topology-card";
@@ -31,10 +32,162 @@ export const MAX_TITLE_CHARS = 60;
 const KINDS = new Set(["router", "device", "unknown"]);
 const UNKNOWN_LABEL = "Parent unknown";
 const UNNAMED = "unnamed";
+export const VIEW_KEY = "unifi-matter-sync-topology-view";
 const ELLIPSIS = "...";
 // C0 and C1 controls, zero width and bidirectional formatting characters.
 const CONTROL_CHARS =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
+
+/*
+ * All user facing text, one object per language. A missing key falls back to
+ * English. Plural keys end in _one or _other (Intl.PluralRules categories).
+ */
+export const STRINGS = {
+  en: {
+    borderRouter: "Border router",
+    parentNotKnown: "Parent not known",
+    parentUnknown: "Parent unknown",
+    parentUnknownDesc: "Parent unknown: devices whose parent is not known",
+    noSignal: "no signal data",
+    offline: "offline",
+    signalDesc: "signal {dbm} dBm, {class}",
+    strong: "strong",
+    fair: "fair",
+    weak: "weak",
+    summary: "Thread mesh: {devices}, {networks}, {offline} offline",
+    notDrawn: "{n} not drawn",
+    device_one: "{n} device",
+    device_other: "{n} devices",
+    network_one: "{n} network",
+    network_other: "{n} networks",
+    threadNetwork: "Thread network",
+    threadNetworkNamed: "Thread network {name}",
+    threadNetworkChannel: "Thread network {name}, channel {channel}",
+    hidden_one: "{n} more node is not drawn to keep the card small.",
+    hidden_other: "{n} more nodes are not drawn to keep the card small.",
+    showList: "Show list",
+    showDiagram: "Show diagram",
+    listLabel: "Thread mesh as a list",
+    listHeading: "Devices as a list",
+    diagramHint: "{summary}. The Show list button gives a text version.",
+    legendLabel: "Legend",
+    legendRouter: "Border router",
+    legendStrong: "Strong ({dbm} dBm or more)",
+    legendFair: "Fair ({from} to {to} dBm)",
+    legendWeak: "Weak (below {dbm} dBm), marked !",
+    legendUnknown: "No signal data",
+    legendOffline: "Offline, muted box marked x",
+    loading: "Loading...",
+    entityNotFound:
+      "Entity not found: {entity}. Pick the Thread network Channel sensor of UniFi Matter Sync in the card settings.",
+    noTopology:
+      "No Thread topology yet. It appears after the first Thread health poll. If the card should show another sensor, pick the Thread network Channel sensor of UniFi Matter Sync.",
+    unavailable:
+      "The Thread topology is unavailable right now. Turn on Thread health polling (Settings, Devices and services, UniFi Matter Sync, Configure, Thread health polling) and check that UniFi is reachable.",
+    noDevices: "No Thread devices to draw yet.",
+    detailHint: "Tap or focus a device for its details.",
+    sampleNote: "Sample data. Pick your Thread network Channel sensor in the card settings.",
+    sampleHub: "Hub",
+    samplePlug: "Plug",
+    sampleBulb: "Bulb",
+    sampleSensor: "Sensor",
+    editorEntity: "Thread network sensor",
+    editorTitle: "Title",
+    editorCompact: "Compact",
+    editorNoSensor:
+      "No Thread topology sensor found. Add UniFi Matter Sync and wait for the first Thread health poll.",
+    pickerName: "Thread mesh topology",
+    pickerDescription:
+      "Draws the Thread mesh from UniFi Matter Sync: border routers, parent links, signal and offline devices.",
+  },
+  sv: {
+    borderRouter: "Gr\u00e4nsrouter",
+    parentNotKnown: "F\u00f6r\u00e4lder ok\u00e4nd",
+    parentUnknown: "F\u00f6r\u00e4lder ok\u00e4nd",
+    parentUnknownDesc: "F\u00f6r\u00e4lder ok\u00e4nd: enheter vars f\u00f6r\u00e4lder inte \u00e4r k\u00e4nd",
+    noSignal: "ingen signaldata",
+    offline: "fr\u00e5nkopplad",
+    signalDesc: "signal {dbm} dBm, {class}",
+    strong: "stark",
+    fair: "hyfsad",
+    weak: "svag",
+    summary: "Thread-mesh: {devices}, {networks}, {offline} fr\u00e5nkopplade",
+    notDrawn: "{n} ej ritade",
+    device_one: "{n} enhet",
+    device_other: "{n} enheter",
+    network_one: "{n} n\u00e4tverk",
+    network_other: "{n} n\u00e4tverk",
+    threadNetwork: "Thread-n\u00e4tverk",
+    threadNetworkNamed: "Thread-n\u00e4tverk {name}",
+    threadNetworkChannel: "Thread-n\u00e4tverk {name}, kanal {channel}",
+    hidden_one: "{n} nod till ritas inte f\u00f6r att h\u00e5lla kortet litet.",
+    hidden_other: "{n} noder till ritas inte f\u00f6r att h\u00e5lla kortet litet.",
+    showList: "Visa lista",
+    showDiagram: "Visa diagram",
+    listLabel: "Thread-mesh som lista",
+    listHeading: "Enheter som lista",
+    diagramHint: "{summary}. Knappen Visa lista ger en textversion.",
+    legendLabel: "F\u00f6rklaring",
+    legendRouter: "Gr\u00e4nsrouter",
+    legendStrong: "Stark ({dbm} dBm eller b\u00e4ttre)",
+    legendFair: "Hyfsad ({from} till {to} dBm)",
+    legendWeak: "Svag (under {dbm} dBm), markerad !",
+    legendUnknown: "Ingen signaldata",
+    legendOffline: "Fr\u00e5nkopplad, d\u00e4mpad ruta markerad x",
+    loading: "Laddar...",
+    entityNotFound:
+      "Entiteten hittades inte: {entity}. V\u00e4lj Kanal-sensorn f\u00f6r Thread-n\u00e4tverket fr\u00e5n UniFi Matter Sync i kortets inst\u00e4llningar.",
+    noTopology:
+      "Ingen Thread-topologi \u00e4n. Den visas efter f\u00f6rsta Thread-h\u00e4lsokontrollen. Ska kortet visa en annan sensor, v\u00e4lj Kanal-sensorn f\u00f6r Thread-n\u00e4tverket fr\u00e5n UniFi Matter Sync.",
+    unavailable:
+      "Thread-topologin \u00e4r inte tillg\u00e4nglig just nu. Sl\u00e5 p\u00e5 Thread health polling (Inst\u00e4llningar, Enheter och tj\u00e4nster, UniFi Matter Sync, Konfigurera) och kontrollera att UniFi \u00e4r n\u00e5bart.",
+    noDevices: "Inga Thread-enheter att rita \u00e4n.",
+    detailHint: "Tryck p\u00e5 eller fokusera en enhet f\u00f6r detaljer.",
+    sampleNote: "Exempeldata. V\u00e4lj din Kanal-sensor f\u00f6r Thread-n\u00e4tverket i kortets inst\u00e4llningar.",
+    sampleHub: "Nav",
+    samplePlug: "Kontakt",
+    sampleBulb: "Lampa",
+    sampleSensor: "Sensor",
+    editorEntity: "Thread-n\u00e4tverkssensor",
+    editorTitle: "Rubrik",
+    editorCompact: "Kompakt",
+    editorNoSensor:
+      "Ingen Thread-topologisensor hittades. L\u00e4gg till UniFi Matter Sync och v\u00e4nta p\u00e5 f\u00f6rsta Thread-h\u00e4lsokontrollen.",
+    pickerName: "Thread-meshtopologi",
+    pickerDescription:
+      "Ritar Thread-meshen fr\u00e5n UniFi Matter Sync: gr\u00e4nsroutrar, f\u00f6r\u00e4ldral\u00e4nkar, signal och fr\u00e5nkopplade enheter.",
+  },
+};
+
+/** Return the supported language for a hass object, "en" when unknown. */
+export function languageOf(hass) {
+  const raw = (hass && hass.locale && hass.locale.language) || (hass && hass.language) || "en";
+  const base = String(raw).toLowerCase().split(/[-_]/)[0];
+  return Object.prototype.hasOwnProperty.call(STRINGS, base) ? base : "en";
+}
+
+function fill(text, vars) {
+  return text.replace(/\{(\w+)\}/g, (m, key) =>
+    vars && Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : m,
+  );
+}
+
+/** Return the text for key in lang. With a count n, picks the plural form. */
+export function t(lang, key, vars = {}, n = undefined) {
+  const table = STRINGS[lang] || STRINGS.en;
+  let name = key;
+  if (typeof n === "number") {
+    let category = "other";
+    try {
+      category = new Intl.PluralRules(lang).select(n);
+    } catch (err) {
+      category = n === 1 ? "one" : "other";
+    }
+    name = table[`${key}_${category}`] !== undefined ? `${key}_${category}` : `${key}_other`;
+  }
+  const text = table[name] !== undefined ? table[name] : STRINGS.en[name];
+  return fill(text === undefined ? key : text, { ...vars, n });
+}
 
 /** Return value as plain single line text, at most limit characters. */
 export function cleanText(value, limit = MAX_LABEL_CHARS) {
@@ -254,7 +407,7 @@ export function metrics(compact) {
  *
  * Returns { width, height, items, links, headers }.
  */
-export function layoutForest(forest, compact = false) {
+export function layoutForest(forest, compact = false, lang = "en") {
   const m = metrics(compact);
   const items = [];
   const links = [];
@@ -275,7 +428,7 @@ export function layoutForest(forest, compact = false) {
       .map((node) => ({ node, depth: 0, parent: null }));
     while (stack.length) {
       const { node, depth, parent } = stack.pop();
-      const lines = nodeLines(node, compact);
+      const lines = nodeLines(node, compact, lang);
       const item = {
         node,
         depth,
@@ -323,13 +476,21 @@ export function nodeClasses(node) {
 }
 
 /** Return the short status line drawn under the name. */
-export function statusText(node) {
-  if (node.kind === "router") return "Border router";
-  if (node.kind === "unknown") return "Parent not known";
+export function statusText(node, lang = "en") {
+  if (node.kind === "router") return t(lang, "borderRouter");
+  if (node.kind === "unknown") return t(lang, "parentNotKnown");
   const parts = [];
-  parts.push(node.signal === null ? "no signal data" : `${node.signal} dBm`);
-  if (node.offline) parts.push("offline");
+  parts.push(node.signal === null ? t(lang, "noSignal") : `${node.signal} dBm`);
+  if (node.offline) parts.push(t(lang, "offline"));
   return parts.join(", ");
+}
+
+/** Return the marker glyph of a node: x for offline, ! for weak, else "". */
+export function nodeMarker(node) {
+  if (node.kind !== "device") return "";
+  if (node.offline) return "\u2715";
+  if (signalClass(node.signal) === "weak") return "!";
+  return "";
 }
 
 /** Return the ordinal suffix of a node, such as " #2", or an empty string. */
@@ -382,27 +543,27 @@ export function wrapText(text, width, maxLines = MAX_NAME_LINES, tail = "") {
 }
 
 /** Return the lines of the name drawn in the box of a node. */
-export function nodeLines(node, compact = false) {
-  if (node.kind === "unknown") return [UNKNOWN_LABEL];
+export function nodeLines(node, compact = false, lang = "en") {
+  if (node.kind === "unknown") return [t(lang, "parentUnknown")];
   const width = compact ? MAX_COMPACT_LABEL_CHARS : MAX_LABEL_CHARS;
   const label = cleanText(node.label, 64) || UNNAMED;
   return wrapText(label, width, MAX_NAME_LINES, ordinalSuffix(node));
 }
 
 /** Return the full sentence a screen reader gets for one node. */
-export function describeNode(node) {
+export function describeNode(node, lang = "en") {
   const name = (cleanText(node.label, 64) || UNNAMED) + ordinalSuffix(node);
-  if (node.kind === "router") return `Border router ${name}`;
-  if (node.kind === "unknown") return "Parent unknown: devices whose parent is not known";
+  if (node.kind === "router") return `${t(lang, "borderRouter")} ${name}`;
+  if (node.kind === "unknown") return t(lang, "parentUnknownDesc");
   const signal =
     node.signal === null
-      ? "no signal data"
-      : `signal ${node.signal} dBm, ${signalClass(node.signal)}`;
-  return `${name}, ${signal}${node.offline ? ", offline" : ""}`;
+      ? t(lang, "noSignal")
+      : t(lang, "signalDesc", { dbm: node.signal, class: t(lang, signalClass(node.signal)) });
+  return `${name}, ${signal}${node.offline ? `, ${t(lang, "offline")}` : ""}`;
 }
 
 /** Return a one sentence summary of the forest. */
-export function summarise(forest) {
+export function summarise(forest, lang = "en") {
   let devices = 0;
   let offline = 0;
   const stack = [];
@@ -416,19 +577,19 @@ export function summarise(forest) {
     stack.push(...node.children);
   }
   const nets = forest.groups.length;
-  const parts = [
-    `Thread mesh: ${devices} device${devices === 1 ? "" : "s"}`,
-    `${nets} network${nets === 1 ? "" : "s"}`,
-    `${offline} offline`,
-  ];
-  if (forest.hidden > 0) parts.push(`${forest.hidden} not drawn`);
-  return parts.join(", ");
+  let text = t(lang, "summary", {
+    devices: t(lang, "device", {}, devices),
+    networks: t(lang, "network", {}, nets),
+    offline,
+  });
+  if (forest.hidden > 0) text += `, ${t(lang, "notDrawn", { n: forest.hidden })}`;
+  return text;
 }
 
 /** Return the network header text, with the channel when it is known. */
-export function networkTitle(network, networks) {
+export function networkTitle(network, networks, lang = "en") {
   const name = cleanText(network, MAX_NETWORK_CHARS);
-  if (!name) return "Thread network";
+  if (!name) return t(lang, "threadNetwork");
   let channel = null;
   if (Array.isArray(networks)) {
     for (const net of networks) {
@@ -438,7 +599,9 @@ export function networkTitle(network, networks) {
       }
     }
   }
-  return channel === null ? `Thread network ${name}` : `Thread network ${name}, channel ${channel}`;
+  return channel === null
+    ? t(lang, "threadNetworkNamed", { name })
+    : t(lang, "threadNetworkChannel", { name, channel });
 }
 
 /** Validate a card configuration and return a normalised copy. */
@@ -456,15 +619,22 @@ export function normaliseConfig(config) {
   if (config.compact !== undefined && typeof config.compact !== "boolean") {
     throw new Error("compact must be true or false");
   }
-  return {
+  if (config.demo !== undefined && typeof config.demo !== "boolean") {
+    throw new Error("demo must be true or false");
+  }
+  const out = {
     entity,
     title: cleanText(config.title, MAX_TITLE_CHARS),
     compact: config.compact === true,
   };
+  // demo shows sample data while the entity does not exist (card picker).
+  if (config.demo === true) out.demo = true;
+  return out;
 }
 
 /* Browser part: only defined where custom elements exist. */
 
+export const EDITOR_TYPE = `${CARD_TYPE}-editor`;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const STYLE = `
@@ -474,24 +644,28 @@ const STYLE = `
   --umst-fair: var(--warning-color, #ffa600);
   --umst-weak: var(--error-color, #db4437);
   --umst-unknown: var(--disabled-text-color, #9e9e9e);
-  --umst-offline: var(--error-color, #db4437);
+  --umst-offline: var(--secondary-text-color, #727272);
   --umst-router: var(--primary-color, #03a9f4);
 }
 .content { padding: 0 16px 16px; }
 .content.no-header { padding-top: 16px; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
-.summary { color: var(--secondary-text-color); font-size: 0.9em; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.summary { color: var(--primary-text-color); font-size: 0.95em; }
 button.toggle {
-  font: inherit; font-size: 0.85em; cursor: pointer; border-radius: 6px;
-  padding: 4px 10px; color: var(--primary-color, #03a9f4);
+  font: inherit; font-size: 0.9em; cursor: pointer; border-radius: 6px;
+  min-height: 32px; padding: 4px 12px; color: var(--primary-color, #03a9f4);
   background: transparent; border: 1px solid var(--divider-color, #bdbdbd);
 }
 button.toggle:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
 svg.mesh { display: block; width: 100%; height: auto; overflow: visible; }
 .mesh text { font-family: inherit; }
+.mesh .node { cursor: pointer; outline: none; }
+.mesh .node:focus-visible .box { stroke-width: 3; }
+.mesh .node:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
 .mesh .name { fill: var(--primary-text-color, #212121); font-size: 13px; font-weight: 500; }
-.mesh .meta { fill: var(--secondary-text-color, #727272); font-size: 11px; }
-.mesh .header { fill: var(--secondary-text-color, #727272); font-size: 12px; font-weight: 600; }
+.mesh .meta { fill: var(--primary-text-color, #212121); font-size: 12px; }
+.mesh .marker { fill: var(--primary-text-color, #212121); font-size: 13px; font-weight: 700; }
+.mesh .header { fill: var(--primary-text-color, #212121); font-size: 12px; font-weight: 600; }
 .mesh .link { fill: none; stroke: var(--divider-color, #bdbdbd); stroke-width: 1.5; }
 .mesh .box { fill: var(--card-background-color, #fff); stroke: var(--umst-unknown); stroke-width: 1.5; }
 .mesh .accent { fill: var(--umst-unknown); }
@@ -499,28 +673,31 @@ svg.mesh { display: block; width: 100%; height: auto; overflow: visible; }
 .mesh .sig-strong .accent { fill: var(--umst-strong); }
 .mesh .sig-fair .box { stroke: var(--umst-fair); }
 .mesh .sig-fair .accent { fill: var(--umst-fair); }
-.mesh .sig-weak .box { stroke: var(--umst-weak); }
+.mesh .sig-weak .box { stroke: var(--umst-weak); stroke-width: 2.5; }
 .mesh .sig-weak .accent { fill: var(--umst-weak); }
 .mesh .kind-router .box { stroke: var(--umst-router); stroke-width: 2; }
 .mesh .kind-router .accent { fill: var(--umst-router); }
 .mesh .kind-unknown .box { stroke-dasharray: 3 3; fill: transparent; }
 .mesh .kind-unknown .name { font-style: italic; }
-.mesh .offline .box { stroke: var(--umst-offline); stroke-dasharray: 6 4; }
-.mesh .offline .name { fill: var(--secondary-text-color, #727272); }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 0.8em; color: var(--secondary-text-color); }
-.legend span.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; border: 2px solid transparent; box-sizing: border-box; }
+.mesh .offline .box { stroke: var(--umst-offline); stroke-dasharray: 6 4; fill: var(--secondary-background-color, #e5e5e5); }
+.mesh .offline .accent { fill: var(--umst-offline); }
+.mesh .offline .meta { font-weight: 700; }
+.detail { margin-top: 8px; min-height: 1.4em; color: var(--primary-text-color); font-size: 0.95em; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 0.9em; color: var(--primary-text-color); }
+.legend .swatch { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 3px; margin-right: 5px; vertical-align: -2px; border: 2px solid transparent; box-sizing: border-box; font-size: 10px; font-weight: 700; line-height: 1; color: var(--primary-text-color); }
 .swatch.strong { background: var(--umst-strong); }
 .swatch.fair { background: var(--umst-fair); }
-.swatch.weak { background: var(--umst-weak); }
+.swatch.weak { border: 2px solid var(--umst-weak); }
 .swatch.unknown { background: var(--umst-unknown); }
-.swatch.offline { border: 2px dashed var(--umst-offline); }
+.swatch.offline { border: 2px dashed var(--umst-offline); background: var(--secondary-background-color, #e5e5e5); }
 .swatch.router { border: 2px solid var(--umst-router); }
-.empty { color: var(--secondary-text-color); padding: 8px 0; }
-.note { color: var(--secondary-text-color); font-size: 0.85em; margin-top: 6px; }
+.empty { color: var(--primary-text-color); padding: 8px 0; }
+.note { color: var(--secondary-text-color); font-size: 0.9em; margin-top: 6px; }
+.list-heading { font-weight: 600; margin: 4px 0; }
 ul.list { margin: 0; padding-left: 18px; color: var(--primary-text-color); }
 ul.list ul { padding-left: 18px; }
 ul.list li { margin: 2px 0; }
-ul.list li.offline { color: var(--secondary-text-color); }
+ul.list li.offline { font-style: italic; }
 .list-network { font-weight: 600; margin-top: 6px; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -545,6 +722,46 @@ function htmlEl(name, className, text) {
   return el;
 }
 
+/** Return the entity ids of sensors that carry a topology_nodes attribute. */
+export function topologySensors(hass) {
+  const states = hass && hass.states ? hass.states : {};
+  return Object.keys(states).filter(
+    (id) =>
+      id.startsWith("sensor.") &&
+      states[id] &&
+      states[id].attributes &&
+      Array.isArray(states[id].attributes.topology_nodes),
+  );
+}
+
+/** Return sample topology_nodes for the card picker preview and the demo. */
+export function sampleNodes(lang = "en") {
+  const base = { offline: false, network: null, kind: "device" };
+  return [
+    { ...base, id: "s0", parent: null, label: t(lang, "sampleHub"), kind: "router" },
+    { ...base, id: "s1", parent: "s0", label: t(lang, "samplePlug"), signal_dbm: -58 },
+    { ...base, id: "s2", parent: "s1", label: t(lang, "sampleBulb"), signal_dbm: -72 },
+    { ...base, id: "s3", parent: "s0", label: t(lang, "sampleSensor"), signal_dbm: -88 },
+    { ...base, id: "s4", parent: "s0", label: t(lang, "sampleBulb"), signal_dbm: null, offline: true },
+  ];
+}
+
+function readView() {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(VIEW_KEY) === "list";
+  } catch (err) {
+    return false;
+  }
+}
+
+function saveView(list) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(VIEW_KEY, list ? "list" : "diagram");
+  } catch (err) {
+    // Storage can be blocked; the view then lasts until the next reload.
+  }
+}
+
 function defineCard() {
   class UnifiMatterSyncTopologyCard extends HTMLElement {
     constructor() {
@@ -554,28 +771,25 @@ function defineCard() {
       this._config = null;
       this._hass = null;
       this._stateObj = undefined;
-      this._listView = false;
+      this._listView = readView();
       this._nodeCount = 0;
       this._rendered = false;
+      this._fit = [];
       this.attachShadow({ mode: "open" });
     }
 
+    static getConfigElement() {
+      return document.createElement(EDITOR_TYPE);
+    }
+
     static getStubConfig(hass) {
-      let entity = DEFAULT_ENTITY;
+      const found = topologySensors(hass);
       const states = hass && hass.states ? hass.states : {};
-      const found = Object.keys(states).filter(
-        (id) =>
-          id.startsWith("sensor.") &&
-          states[id] &&
-          states[id].attributes &&
-          Array.isArray(states[id].attributes.topology_nodes),
-      );
+      if (found.length === 0) return { entity: DEFAULT_ENTITY, demo: true };
       // The legacy default only when it is the single topology sensor; with
       // several consoles pick the first one found instead.
-      if (found.length > 1 || (found.length === 1 && !states[DEFAULT_ENTITY])) {
-        entity = found[0];
-      }
-      return { entity };
+      if (found.length > 1 || !states[DEFAULT_ENTITY]) return { entity: found[0] };
+      return { entity: DEFAULT_ENTITY };
     }
 
     setConfig(config) {
@@ -585,12 +799,13 @@ function defineCard() {
     }
 
     set hass(hass) {
+      const languageChanged = languageOf(hass) !== languageOf(this._hass);
       this._hass = hass;
       if (!this._config) return;
       const stateObj = this._currentState();
       // Home Assistant replaces a state object when it changes, so an
       // identical object means there is nothing new to draw.
-      if (this._rendered && stateObj === this._stateObj) return;
+      if (this._rendered && stateObj === this._stateObj && !languageChanged) return;
       this._stateObj = stateObj;
       this._render();
     }
@@ -622,70 +837,100 @@ function defineCard() {
       card.appendChild(content);
       root.appendChild(card);
       this._nodeCount = 0;
+      this._fit = [];
       this._rendered = Boolean(this._hass);
-      if (!this._hass) return;
-      const stateObj = this._stateObj;
+      const lang = languageOf(this._hass);
+      if (!this._hass) {
+        const loading = htmlEl("div", "empty", t(lang, "loading"));
+        loading.setAttribute("role", "status");
+        content.appendChild(loading);
+        return;
+      }
+      let stateObj = this._stateObj;
+      let sample = false;
+      if (!stateObj && this._config.demo) {
+        stateObj = { state: "", attributes: { topology_nodes: sampleNodes(lang) } };
+        sample = true;
+      }
       if (!stateObj) {
         content.appendChild(
-          htmlEl("div", "empty", `Entity not found: ${cleanText(this._config.entity, 80)}`),
+          htmlEl("div", "empty", t(lang, "entityNotFound", { entity: cleanText(this._config.entity, 80) })),
         );
         return;
       }
       const attrs = stateObj.attributes || {};
       if (!Array.isArray(attrs.topology_nodes)) {
-        const text =
-          stateObj.state === "unavailable"
-            ? "The Thread topology is unavailable right now. Thread health polling must be on and UniFi reachable."
-            : "No Thread topology yet. It appears after the first Thread health poll.";
-        content.appendChild(htmlEl("div", "empty", text));
+        const key = stateObj.state === "unavailable" ? "unavailable" : "noTopology";
+        content.appendChild(htmlEl("div", "empty", t(lang, key)));
         return;
       }
       const forest = buildForest(parseNodes(attrs.topology_nodes));
       if (forest.shown === 0) {
-        content.appendChild(htmlEl("div", "empty", "No Thread devices to draw yet."));
+        content.appendChild(htmlEl("div", "empty", t(lang, "noDevices")));
         return;
       }
       this._nodeCount = forest.shown;
-      const summary = summarise(forest);
+      const summary = summarise(forest, lang);
       const toolbar = htmlEl("div", "toolbar");
       toolbar.appendChild(htmlEl("div", "summary", summary));
-      const toggle = htmlEl("button", "toggle", this._listView ? "Show diagram" : "Show list");
+      // One constant meaning per label: the button names the view it switches
+      // to, so it carries no aria-pressed state.
+      const toggle = htmlEl("button", "toggle", t(lang, this._listView ? "showDiagram" : "showList"));
       toggle.type = "button";
-      toggle.setAttribute("aria-pressed", this._listView ? "true" : "false");
       toggle.addEventListener("click", () => {
         this._listView = !this._listView;
+        saveView(this._listView);
         this._render();
         const again = this.shadowRoot.querySelector("button.toggle");
         if (again) again.focus();
       });
       toolbar.appendChild(toggle);
       content.appendChild(toolbar);
-      const svg = this._drawSvg(forest, attrs.networks, summary);
-      const list = this._drawList(forest, attrs.networks);
+      const detail = htmlEl("div", "detail", t(lang, "detailHint"));
+      detail.setAttribute("aria-live", "polite");
+      const svg = this._drawSvg(forest, attrs.networks, summary, lang, detail);
+      const list = this._drawList(forest, attrs.networks, lang);
       if (this._listView) {
         svg.setAttribute("aria-hidden", "true");
         svg.style.display = "none";
+        detail.style.display = "none";
       } else {
         list.className = "sr-only";
       }
       content.appendChild(svg);
+      content.appendChild(detail);
       content.appendChild(list);
-      content.appendChild(this._drawLegend());
+      this._fitNames();
+      content.appendChild(this._drawLegend(lang));
       const hiddenUpstream =
         typeof attrs.topology_nodes_hidden === "number" && attrs.topology_nodes_hidden > 0
           ? Math.round(attrs.topology_nodes_hidden)
           : 0;
       const hidden = forest.hidden + hiddenUpstream;
       if (hidden > 0) {
-        content.appendChild(
-          htmlEl("div", "note", `${hidden} more node${hidden === 1 ? " is" : "s are"} not drawn to keep the card small.`),
-        );
+        content.appendChild(htmlEl("div", "note", t(lang, "hidden", {}, hidden)));
+      }
+      if (sample) content.appendChild(htmlEl("div", "note", t(lang, "sampleNote")));
+    }
+
+    /** Squeeze names that are wider than their box, using the real glyph widths. */
+    _fitNames() {
+      for (const { el, max } of this._fit) {
+        try {
+          if (typeof el.getComputedTextLength !== "function") continue;
+          if (el.getComputedTextLength() > max) {
+            el.setAttribute("textLength", max);
+            el.setAttribute("lengthAdjust", "spacingAndGlyphs");
+          }
+        } catch (err) {
+          // Not laid out yet; the character based wrapping still applies.
+        }
       }
     }
 
-    _drawSvg(forest, networks, summary) {
+    _drawSvg(forest, networks, summary, lang, detail) {
       const compact = this._config.compact;
-      const layout = layoutForest(forest, compact);
+      const layout = layoutForest(forest, compact, lang);
       const titleId = `${this._uid}-title`;
       const svg = svgEl("svg", {
         class: "mesh",
@@ -698,11 +943,11 @@ function defineCard() {
       // Do not blow small trees up to huge text on wide dashboards.
       svg.style.maxWidth = `${Math.round(layout.width * 1.5)}px`;
       const title = svgEl("title", { id: titleId });
-      title.textContent = `${summary}. Use Show list for a text version.`;
+      title.textContent = t(lang, "diagramHint", { summary });
       svg.appendChild(title);
       for (const header of layout.headers) {
         const text = svgEl("text", { class: "header", x: header.x, y: header.y });
-        text.textContent = networkTitle(header.network, networks);
+        text.textContent = networkTitle(header.network, networks, lang);
         svg.appendChild(text);
       }
       const linkLayer = svgEl("g", { class: "links" });
@@ -710,43 +955,73 @@ function defineCard() {
         linkLayer.appendChild(svgEl("path", { class: "link", d: link.d }));
       }
       svg.appendChild(linkLayer);
+      const lineH = metrics(compact).lineH;
       for (const item of layout.items) {
         const node = item.node;
-        const group = svgEl("g", { class: nodeClasses(node).join(" ") });
+        const description = describeNode(node, lang);
+        const group = svgEl("g", {
+          class: nodeClasses(node).join(" "),
+          tabindex: "0",
+          role: "img",
+          "aria-label": description,
+        });
+        // Tooltip on hover; the same sentence is shown for tap and keyboard.
         const tip = svgEl("title");
-        tip.textContent = describeNode(node);
+        tip.textContent = description;
         group.appendChild(tip);
+        const show = () => {
+          detail.textContent = description;
+        };
+        group.addEventListener("click", show);
+        group.addEventListener("focus", show);
+        group.addEventListener("keydown", (event) => {
+          if (event && (event.key === "Enter" || event.key === " ")) {
+            if (typeof event.preventDefault === "function") event.preventDefault();
+            show();
+          }
+        });
         group.appendChild(
           svgEl("rect", { class: "box", x: item.x, y: item.y, width: item.w, height: item.h, rx: 6, ry: 6 }),
         );
         group.appendChild(
           svgEl("rect", { class: "accent", x: item.x + 3, y: item.y + 5, width: 4, height: item.h - 10, rx: 2 }),
         );
-        const lineH = metrics(compact).lineH;
         const name = svgEl("text", { class: "name", x: item.x + 13, y: item.y + (compact ? 17.5 : 17) });
+        const marker = nodeMarker(node);
+        const room = compact && node.kind === "device" ? 82 : 21;
         item.lines.forEach((line, index) => {
           const span = svgEl("tspan", { x: item.x + 13, dy: index === 0 ? 0 : lineH });
           span.textContent = line;
           name.appendChild(span);
+          this._fit.push({ el: span, max: item.w - room });
         });
         group.appendChild(name);
         const meta = compact
-          ? svgEl("text", { class: "meta", x: item.x + item.w - 8, y: item.y + 17, "text-anchor": "end" })
+          ? svgEl("text", { class: "meta", x: item.x + item.w - (marker ? 24 : 8), y: item.y + 17, "text-anchor": "end" })
           : svgEl("text", { class: "meta", x: item.x + 13, y: item.y + item.h - 8 });
-        meta.textContent = compact && node.kind !== "device" ? "" : statusText(node);
+        meta.textContent = compact && node.kind !== "device" ? "" : statusText(node, lang);
         group.appendChild(meta);
+        if (marker) {
+          const mark = compact
+            ? svgEl("text", { class: "marker", x: item.x + item.w - 8, y: item.y + 17, "text-anchor": "end" })
+            : svgEl("text", { class: "marker", x: item.x + item.w - 10, y: item.y + item.h - 8, "text-anchor": "end" });
+          mark.setAttribute("aria-hidden", "true");
+          mark.textContent = marker;
+          group.appendChild(mark);
+        }
         svg.appendChild(group);
       }
       return svg;
     }
 
-    _drawList(forest, networks) {
+    _drawList(forest, networks, lang) {
       const wrap = htmlEl("div");
       wrap.setAttribute("role", "region");
-      wrap.setAttribute("aria-label", "Thread mesh as a list");
+      wrap.setAttribute("aria-label", t(lang, "listLabel"));
+      wrap.appendChild(htmlEl("div", "list-heading", t(lang, "listHeading")));
       for (const group of forest.groups) {
         if (forest.groups.length > 1 || group.network) {
-          wrap.appendChild(htmlEl("div", "list-network", networkTitle(group.network, networks)));
+          wrap.appendChild(htmlEl("div", "list-network", networkTitle(group.network, networks, lang)));
         }
         const top = htmlEl("ul", "list");
         const stack = group.roots
@@ -755,7 +1030,7 @@ function defineCard() {
           .map((node) => ({ node, into: top }));
         while (stack.length) {
           const { node, into } = stack.pop();
-          const li = htmlEl("li", node.offline ? "offline" : "", describeNode(node));
+          const li = htmlEl("li", node.offline ? "offline" : "", describeNode(node, lang));
           into.appendChild(li);
           if (node.children.length) {
             const sub = htmlEl("ul");
@@ -770,20 +1045,26 @@ function defineCard() {
       return wrap;
     }
 
-    _drawLegend() {
+    _drawLegend(lang) {
+      // The legend is real text for screen readers; only the swatches are
+      // decoration. Weak and offline carry a glyph, so colour is never the
+      // only signal.
       const legend = htmlEl("div", "legend");
-      legend.setAttribute("aria-hidden", "true");
+      legend.setAttribute("role", "group");
+      legend.setAttribute("aria-label", t(lang, "legendLabel"));
       const entries = [
-        ["router", "Border router"],
-        ["strong", `Strong (${STRONG_DBM} dBm or more)`],
-        ["fair", `Fair (to ${FAIR_DBM} dBm)`],
-        ["weak", "Weak"],
-        ["unknown", "No signal data"],
-        ["offline", "Offline"],
+        ["router", "", t(lang, "legendRouter")],
+        ["strong", "", t(lang, "legendStrong", { dbm: STRONG_DBM })],
+        ["fair", "", t(lang, "legendFair", { from: STRONG_DBM - 1, to: FAIR_DBM })],
+        ["weak", "!", t(lang, "legendWeak", { dbm: FAIR_DBM })],
+        ["unknown", "", t(lang, "legendUnknown")],
+        ["offline", "\u2715", t(lang, "legendOffline")],
       ];
-      for (const [cls, text] of entries) {
+      for (const [cls, glyph, text] of entries) {
         const item = htmlEl("span");
-        item.appendChild(htmlEl("span", `swatch ${cls}`));
+        const swatch = htmlEl("span", `swatch ${cls}`, glyph);
+        swatch.setAttribute("aria-hidden", "true");
+        item.appendChild(swatch);
         item.appendChild(document.createTextNode(text));
         legend.appendChild(item);
       }
@@ -791,6 +1072,86 @@ function defineCard() {
     }
   }
 
+  class UnifiMatterSyncTopologyCardEditor extends HTMLElement {
+    constructor() {
+      super();
+      this._config = {};
+      this._hass = null;
+      this._form = null;
+      this._note = null;
+      this._include = null;
+    }
+
+    setConfig(config) {
+      this._config = config && typeof config === "object" ? { ...config } : {};
+      this._update();
+    }
+
+    set hass(hass) {
+      this._hass = hass;
+      this._update();
+    }
+
+    _schema(include) {
+      const entity = include.length
+        ? { domain: "sensor", include_entities: include }
+        : { domain: "sensor" };
+      return [
+        { name: "entity", required: true, selector: { entity } },
+        { name: "title", selector: { text: {} } },
+        { name: "compact", selector: { boolean: {} } },
+      ];
+    }
+
+    _update() {
+      if (!this._hass) return;
+      const lang = languageOf(this._hass);
+      if (!this._form) {
+        this._form = document.createElement("ha-form");
+        this._form.addEventListener("value-changed", (event) => this._changed(event));
+        this.appendChild(this._form);
+        this._note = htmlEl("div");
+        this.appendChild(this._note);
+      }
+      const found = topologySensors(this._hass);
+      const current = this._config.entity;
+      const include = found.slice();
+      if (found.length && typeof current === "string" && !include.includes(current)) include.push(current);
+      const key = include.join(",");
+      if (key !== this._include) {
+        this._include = key;
+        this._form.schema = this._schema(include);
+      }
+      this._form.hass = this._hass;
+      this._form.data = {
+        entity: this._config.entity === undefined ? DEFAULT_ENTITY : this._config.entity,
+        title: this._config.title || "",
+        compact: this._config.compact === true,
+      };
+      this._form.computeLabel = (item) => {
+        const keyName = { entity: "editorEntity", title: "editorTitle", compact: "editorCompact" }[item.name];
+        return keyName ? t(lang, keyName) : item.name;
+      };
+      this._note.textContent = found.length ? "" : t(lang, "editorNoSensor");
+    }
+
+    _changed(event) {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      const value = event && event.detail && event.detail.value;
+      if (!value || typeof value !== "object") return;
+      const config = { ...this._config, ...value };
+      if (!config.title) delete config.title;
+      if (config.compact !== true) delete config.compact;
+      this._config = config;
+      this.dispatchEvent(
+        new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }),
+      );
+    }
+  }
+
+  if (!customElements.get(EDITOR_TYPE)) {
+    customElements.define(EDITOR_TYPE, UnifiMatterSyncTopologyCardEditor);
+  }
   if (!customElements.get(CARD_TYPE)) {
     customElements.define(CARD_TYPE, UnifiMatterSyncTopologyCard);
   }
@@ -798,10 +1159,9 @@ function defineCard() {
   if (!window.customCards.some((card) => card && card.type === CARD_TYPE)) {
     window.customCards.push({
       type: CARD_TYPE,
-      name: "Thread mesh topology",
-      description:
-        "Draws the Thread mesh from UniFi Matter Sync: border routers, parent links, signal and offline devices.",
-      preview: false,
+      name: STRINGS.en.pickerName,
+      description: STRINGS.en.pickerDescription,
+      preview: true,
       documentationURL:
         "https://github.com/somecatguy/ha-unifi-matter-sync/blob/main/docs/thread-topology.md",
     });
