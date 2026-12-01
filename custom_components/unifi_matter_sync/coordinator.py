@@ -73,7 +73,7 @@ class UnifiMatterSyncCoordinator(DataUpdateCoordinator[SyncReport]):
         try:
             return await self._sync_manager.async_plan()
         except UnifiCertificateChanged as err:
-            async_create_certificate_issue(self.hass)
+            async_create_certificate_issue(self.hass, self._sync_manager.ids)
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="certificate_changed"
             ) from err

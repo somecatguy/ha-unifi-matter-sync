@@ -46,6 +46,10 @@ class HaMatterNode:
     # True when unifi_fabric came from FabricReader's in memory cache, so the
     # reading can be up to FABRIC_CACHE_TTL old.
     fabric_cached: bool = False
+    # Thread Network Diagnostics NetworkName (0/53/2) from the Matter server's
+    # cache, None when the node does not report one. Decides which config
+    # entry is responsible for the node (scope.py, issue 16).
+    thread_network: str | None = None
 
     @property
     def fabrics_full(self) -> bool:
@@ -99,6 +103,11 @@ class SkipReason(StrEnum):
     IGNORED = "ignored"
     SLEEPY = "sleepy"
     PENDING = "pending"
+    # More than one config entry (issue 16): the entry responsible for the
+    # node is not known, or two entries claim its Thread network. A missing
+    # or stale verdict is then not evidence; shown as skipped, never added.
+    SCOPE_UNKNOWN = "thread_scope_unknown"
+    SCOPE_SHARED = "thread_scope_shared"
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,6 +249,8 @@ class SyncReport:
     node_list_available: bool = True
     fabric_evidence: FabricEvidence | None = None
     node_client_ids: NodeClientIds | None = None
+    # Matter nodes of another Thread network, not compared (issue 16).
+    out_of_scope: int = 0
 
     def count(self, state: MatchState) -> int:
         """Return how many results have the given state."""

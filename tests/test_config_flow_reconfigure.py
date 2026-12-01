@@ -134,11 +134,14 @@ async def test_success_reloads_and_keeps_options_and_store(
     assert result["reason"] == "reconfigure_successful"
     # Same host and pinned fingerprint: no confirm step, one validation.
     fetch_fp.assert_awaited_once_with("192.0.2.1", 8443)
-    assert flow_unifi.calls == ["login", "info", "list", "close"]
+    # Issue 16: the Thread networks are read in the same session.
+    assert flow_unifi.calls == ["login", "info", "list", "networks", "close"]
     assert entry.data == {
         **SAME_HOST_INPUT,
         CONF_FINGERPRINT: FAKE_FINGERPRINT,
         CONF_WRITE_MODE: WRITE_MODE_REPORT_ONLY,
+        # Issue 16: the form's Thread network field (no scope kept as None).
+        "thread_network": None,
     }
     assert entry.unique_id == CONTROLLER_ID
     assert entry.options == {OPT_IGNORED_DEVICES: ["1"]}
@@ -339,8 +342,8 @@ async def _took_over(
     return entry.data != ENTRY_DATA
 
 
-def _never_mismatch(self: Any, **kwargs: Any) -> None:
-    return None
+def _never_other_console(*args: Any, **kwargs: Any) -> bool:
+    return False
 
 
 MUTANTS: dict[str, Callable[[], Any]] = {
@@ -348,9 +351,11 @@ MUTANTS: dict[str, Callable[[], Any]] = {
     "certificate_change_not_detected": lambda: patch(
         f"{FLOW}.normalize_fingerprint", return_value="0" * 64
     ),
+    # Issue 16: the identity check compares the console part of the unique
+    # id (the site may differ), so the mutant disables that helper.
     "controller_identity_not_checked": lambda: patch(
-        f"{FLOW}.UnifiMatterSyncConfigFlow._abort_if_unique_id_mismatch",
-        _never_mismatch,
+        f"{FLOW}.UnifiMatterSyncConfigFlow._other_console",
+        _never_other_console,
     ),
 }
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterable, Mapping
-import hashlib
 import logging
 from typing import Any
 
@@ -20,7 +19,6 @@ from .const import (
     EVENT_CHANGED,
     EVENT_REASON_ADD,
     EVENT_REASON_MISSING_CHANGED,
-    ISSUE_MISSING_PREFIX,
     ISSUE_MISSING_SUMMARY,
     MAX_MISSING_ISSUES,
     NOTIFY_DOMAIN,
@@ -28,6 +26,7 @@ from .const import (
 )
 from .display import display_name
 from .models import DeviceApplyResult, MatchResult, MatchState, SyncReport
+from .scope import LEGACY_IDS, EntryIds
 from .store import MappingStore
 from .unifi.api import sanitize_error_code
 
@@ -50,10 +49,9 @@ def missing_entries(report: SyncReport) -> list[dict[str, str]]:
     ]
 
 
-def issue_id(key: str) -> str:
+def issue_id(key: str, ids: EntryIds = LEGACY_IDS) -> str:
     """Return the repair issue id for a device key, without exposing the key."""
-    digest = hashlib.sha256(key.encode()).hexdigest()[:12]
-    return f"{ISSUE_MISSING_PREFIX}{digest}"
+    return ids.missing_issue(key)
 
 
 class MissingTracker:
@@ -65,12 +63,14 @@ class MissingTracker:
         entry_id: str,
         store: MappingStore,
         options: Callable[[], Mapping[str, Any]],
+        ids: EntryIds = LEGACY_IDS,
     ) -> None:
         """Initialize with a callable that returns the current options."""
         self._hass = hass
         self._entry_id = entry_id
         self._store = store
         self._options = options
+        self._ids = ids
 
     async def async_report(self, report: SyncReport) -> None:
         """Handle a finished report. Never raises."""
@@ -129,16 +129,21 @@ class MissingTracker:
             await self._async_notify(grown)
 
     def _async_sync_issues(self, results: list[MatchResult]) -> None:
-        """Create an issue per missing device (capped) and clear the rest."""
+        """Create an issue per missing device (capped) and clear the rest.
+
+        Only this entry's own issues are cleared: another entry's missing
+        device issues are never touched (issue 16).
+        """
+        ids = self._ids
         wanted: dict[str, MatchResult] = {
-            issue_id(r.node.key): r for r in results[:MAX_MISSING_ISSUES]
+            issue_id(r.node.key, ids): r for r in results[:MAX_MISSING_ISSUES]
         }
         extra = len(results) - MAX_MISSING_ISSUES
         registry = ir.async_get(self._hass)
         for domain, existing in list(registry.issues):
             if (
                 domain == DOMAIN
-                and existing.startswith(ISSUE_MISSING_PREFIX)
+                and ids.owns_missing_issue(existing)
                 and existing not in wanted
             ):
                 ir.async_delete_issue(self._hass, DOMAIN, existing)
@@ -150,23 +155,23 @@ class MissingTracker:
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key="missing_device",
-                translation_placeholders={
-                    "name": display_name(result.node.name),
-                    "model": display_name(result.node.model or "unknown"),
-                },
+                translation_placeholders=ids.placeholders(
+                    name=display_name(result.node.name),
+                    model=display_name(result.node.model or "unknown"),
+                ),
             )
         if extra > 0:
             ir.async_create_issue(
                 self._hass,
                 DOMAIN,
-                ISSUE_MISSING_SUMMARY,
+                ids.issue(ISSUE_MISSING_SUMMARY),
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=ISSUE_MISSING_SUMMARY,
-                translation_placeholders={"count": str(extra)},
+                translation_placeholders=ids.placeholders(count=str(extra)),
             )
         else:
-            ir.async_delete_issue(self._hass, DOMAIN, ISSUE_MISSING_SUMMARY)
+            ir.async_delete_issue(self._hass, DOMAIN, ids.issue(ISSUE_MISSING_SUMMARY))
 
     async def _async_notify(self, names: list[str]) -> None:
         """Call the configured notify service. Quiet when it is gone."""
@@ -179,7 +184,12 @@ class MissingTracker:
             # option into a general action hook.
             _LOGGER.debug("Notify target ignored: not a notify service")
             return
-        message = "Missing in UniFi: " + ", ".join(names)
+        prefix = (
+            "Missing in UniFi: "
+            if self._ids.legacy
+            else f"Missing in UniFi ({self._ids.title}): "
+        )
+        message = prefix + ", ".join(names)
         try:
             if not service or not self._hass.services.has_service(domain, service):
                 _LOGGER.debug("Notify service not available")

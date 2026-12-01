@@ -36,7 +36,7 @@ compact: false
 
 | Option | Default | Meaning |
 |---|---|---|
-| `entity` | `sensor.thread_network_channel` | The Thread network sensor named Channel. Change it if your entity id differs. |
+| `entity` | `sensor.thread_network_channel` | The Thread network sensor named Channel. Change it if your entity id differs. With more than one UniFi entry, each entry has its own Channel sensor (an entry added next to another one is named after its Thread network, for example `sensor.thread_network_home_channel`): use one card per entry. |
 | `title` | none | Card header text. Without it the card has no header. |
 | `compact` | `false` | Smaller boxes with the name and signal on one line. |
 

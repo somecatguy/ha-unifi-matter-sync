@@ -37,6 +37,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from . import fabric_removal, matter_source
 from .const import (
@@ -66,7 +67,7 @@ from .const import (
 )
 from .display import display_name
 from .events import MissingTracker
-from .issues import async_create_write_unsupported_issue
+from .issues import async_create_write_unsupported_issue, async_sync_scope_issue
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
     PRESENT_OFFLINE_MESSAGE,
@@ -86,6 +87,16 @@ from .models import (
     SyncReport,
 )
 from .notify import async_publish_report
+from .scope import (
+    LEGACY_IDS,
+    OUT_OF_SCOPE_MESSAGE,
+    UNSCOPED,
+    EntryIds,
+    Ownership,
+    ScopeView,
+    apply_scope,
+    split_nodes,
+)
 from .store import (
     STAGE_POST_STARTED,
     STAGE_WINDOW_REQUESTED,
@@ -118,6 +129,30 @@ from .unifi.endpoints import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# One write at a time in the whole Home Assistant process (issue 16): a write
+# run, a share and a stale fabric removal of ANY config entry hold this lock,
+# so two entries never open commissioning windows or change devices at the
+# same time. Reports and health polls do not take it.
+_WRITE_LOCK: HassKey[asyncio.Lock] = HassKey(f"{DOMAIN}_write_lock")
+
+
+def write_lock(hass: HomeAssistant) -> asyncio.Lock:
+    """Return the process wide write lock."""
+    return hass.data.setdefault(_WRITE_LOCK, asyncio.Lock())
+
+
+@asynccontextmanager
+async def async_global_exclusive(hass: HomeAssistant) -> AsyncIterator[None]:
+    """Hold the process wide write lock without waiting; refuse when taken."""
+    lock = write_lock(hass)
+    if lock.locked():
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="write_running_elsewhere"
+        )
+    async with lock:
+        yield
+
 
 # Outcomes that let the run continue with the next device.
 _CONTINUE = frozenset(
@@ -253,6 +288,11 @@ ADD_RECORD_MESSAGE = (
     "it from UniFi on purpose"
 )
 ADD_RECORD_REPORT_MESSAGE = f"This device {ADD_RECORD_MESSAGE}."
+SCOPE_WRITE_BLOCK = (
+    "More than one UniFi entry is set up and this entry has no Thread network "
+    "scope of its own (none chosen, or the same as another entry's), so "
+    "nothing is added. Choose its Thread network with Reconfigure."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,6 +307,8 @@ class _Plan:
     # Length of UniFi's Matter node list, None when it was not read.
     unifi_node_count: int | None = None
     client_count: int = 0
+    # Nodes of another Thread network, left out of the comparison.
+    excluded: tuple[HaMatterNode, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,9 +431,19 @@ class SyncManager:
         entry_data: Mapping[str, Any] | None = None,
         options_updater: Callable[[dict[str, Any]], None] | None = None,
         tracker: MissingTracker | None = None,
+        *,
+        ids: EntryIds = LEGACY_IDS,
+        scope: Callable[[], ScopeView] | None = None,
     ) -> None:
-        """Initialize the manager."""
+        """Initialize the manager.
+
+        scope returns the entry's current ScopeView (read on every run, so
+        adding or removing another entry takes effect without a reload);
+        without it every node is in scope, as with a single entry.
+        """
         self._hass = hass
+        self._ids = ids
+        self._scope_view: Callable[[], ScopeView] = scope or (lambda: UNSCOPED)
         self._client = client
         self._store = store
         self._options = options
@@ -415,6 +467,26 @@ class SyncManager:
         self._streaks: dict[str, _Streak] = {}
         self._streak_fabric: str | None = None
         self._auto_hold: str | None = None
+
+    @property
+    def ids(self) -> EntryIds:
+        """Return the entry's repair issue and notification ids."""
+        return self._ids
+
+    def scope(self) -> ScopeView:
+        """Return the entry's current Thread network scope view."""
+        return self._scope_view()
+
+    def ownership(self, node: HaMatterNode) -> Ownership:
+        """Return whether this entry is responsible for a node."""
+        return self.scope().classify(node.thread_network)
+
+    def scope_write_block(self) -> str | None:
+        """Return why this entry may not write because of its scope."""
+        return self.scope().write_block()
+
+    def _sync_scope_issue(self, view: ScopeView) -> None:
+        async_sync_scope_issue(self._hass, view.write_block(), self._ids)
 
     def clear_fabric_cache(self) -> None:
         """Forget every cached fabric table result."""
@@ -463,12 +535,22 @@ class SyncManager:
 
     @asynccontextmanager
     async def async_exclusive(self) -> AsyncIterator[None]:
-        """Hold the lock without waiting; refuse when anything else holds it."""
+        """Hold the lock without waiting; refuse when anything else holds it.
+
+        Also takes the process wide write lock, so a write of another entry
+        refuses this one (and the other way round).
+        """
         if self._lock.locked():
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="sync_in_progress"
             )
-        async with self._lock:
+        if write_lock(self._hass).locked():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="write_running_elsewhere"
+            )
+        # Both locks are free and nothing awaits in between, so neither
+        # acquire below waits.
+        async with self._lock, write_lock(self._hass):
             self._exclusive = True
             try:
                 yield
@@ -489,6 +571,10 @@ class SyncManager:
             self._hass,
             self._options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS)),
         )
+        view = self.scope()
+        self._sync_scope_issue(view)
+        # Nodes of another entry's Thread network get no health entities here.
+        nodes, _ = split_nodes(nodes, view)
         # Records of another fabric never apply; the change itself is
         # handled (and stored) by the next report.
         scoped = self._store.scoped_to(matter_source.current_fabric(self._hass))
@@ -526,6 +612,11 @@ class SyncManager:
                     "version": latch["version"],
                 },
             )
+        if (block := self.scope_write_block()) is not None:
+            # More than one entry: unknown scope means unknown evidence.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=block
+            )
 
     def _publish(
         self, report: SyncReport, automatic: bool, attempted: bool = False
@@ -541,7 +632,7 @@ class SyncManager:
         if automatic and not attempted and not self._report_changed(report):
             return
         self._published_blocked = report.blocked_reason
-        async_publish_report(self._hass, report)
+        async_publish_report(self._hass, report, self._ids)
 
     def _report_changed(self, report: SyncReport) -> bool:
         """Return True when the report differs from the published one."""
@@ -715,14 +806,14 @@ class SyncManager:
                 ir.async_create_issue(
                     self._hass,
                     DOMAIN,
-                    ISSUE_UNTESTED_VERSION,
+                    self._ids.issue(ISSUE_UNTESTED_VERSION),
                     is_fixable=False,
                     severity=ir.IssueSeverity.WARNING,
                     translation_key=ISSUE_UNTESTED_VERSION,
-                    translation_placeholders={
-                        "version": info.version,
-                        "tested": ", ".join(sorted(TESTED_NETWORK_VERSIONS)),
-                    },
+                    translation_placeholders=self._ids.placeholders(
+                        version=info.version,
+                        tested=", ".join(sorted(TESTED_NETWORK_VERSIONS)),
+                    ),
                 )
             if not options.get(OPT_ALLOW_UNTESTED_VERSION, False):
                 return _Plan(
@@ -739,19 +830,32 @@ class SyncManager:
                 )
             warnings.append(f"UniFi Network {info.version} is untested.")
         elif not read_only:
-            ir.async_delete_issue(self._hass, DOMAIN, ISSUE_UNTESTED_VERSION)
+            ir.async_delete_issue(
+                self._hass, DOMAIN, self._ids.issue(ISSUE_UNTESTED_VERSION)
+            )
 
         clients = await self._client.async_list_thread_clients()
         unifi_nodes = await self._async_plan_nodes()
         nodes = await matter_source.async_get_nodes(
             self._hass, options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS))
         )
+        # Issue 16: nodes of another entry's Thread network are left out
+        # before anything is read from a device or compared.
+        view = self.scope()
+        nodes, excluded = split_nodes(nodes, view)
+        if not read_only:
+            self._sync_scope_issue(view)
         fabric = matter_source.current_fabric(self._hass)
         if not read_only:
             await self._async_bind_fabric(fabric, info.version)
         targets = target_node_ids | (
             {target_node_id} if target_node_id is not None else set()
         )
+        if any(n.node_id in targets for n in excluded):
+            warnings.append(
+                "The selected device is on another Thread network than this "
+                "entry's scope, so this entry does not compare it."
+            )
         nodes = await self._fabrics.async_update_nodes(
             self._hass, nodes, self._fabric_wanted(frozenset(targets))
         )
@@ -775,7 +879,9 @@ class SyncManager:
         if not read_only:
             await self._async_learn(outcome, fabric)
 
-        results = outcome.results
+        # A missing or stale verdict about a node another entry may own is
+        # not evidence (issue 16).
+        results = apply_scope(outcome.results, view)
         if unifi_nodes is None and not for_write:
             # Without the node list the orphan rule could not run: a missing
             # row is not confirmed, so it is reported but never added. A write
@@ -803,6 +909,7 @@ class SyncManager:
                 node_list_available=unifi_nodes is not None,
                 fabric_evidence=outcome.fabric_evidence,
                 node_client_ids=outcome.node_client_ids,
+                out_of_scope=sum(1 for n in excluded if n.is_thread),
             ),
             nodes=tuple(nodes),
             target_node_ids=target_node_ids,
@@ -810,6 +917,7 @@ class SyncManager:
             uptime=info.uptime,
             unifi_node_count=len(unifi_nodes) if unifi_nodes is not None else None,
             client_count=len(clients),
+            excluded=tuple(excluded),
         )
 
     # --------------------------------------------------------------- debounce
@@ -961,6 +1069,9 @@ class SyncManager:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="device_not_matter"
             )
+        if self.ownership(node) is not Ownership.IN:
+            # Another console may list it: its absence here proves nothing.
+            raise fabric_removal.refuse("out_of_scope")
         if not node.available:
             raise fabric_removal.refuse("unavailable")
         if node.is_sleepy:
@@ -1046,7 +1157,9 @@ class SyncManager:
     def _untested_write_block(self, version: str | None) -> str | None:
         """Return a blocked reason when writes on this version are not allowed."""
         if version in TESTED_NETWORK_VERSIONS:
-            ir.async_delete_issue(self._hass, DOMAIN, ISSUE_UNTESTED_VERSION_WRITE)
+            ir.async_delete_issue(
+                self._hass, DOMAIN, self._ids.issue(ISSUE_UNTESTED_VERSION_WRITE)
+            )
             return None
         options = dict(self._options)
         allowed = bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False))
@@ -1061,14 +1174,14 @@ class SyncManager:
             ir.async_create_issue(
                 self._hass,
                 DOMAIN,
-                ISSUE_UNTESTED_VERSION_WRITE,
+                self._ids.issue(ISSUE_UNTESTED_VERSION_WRITE),
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=ISSUE_UNTESTED_VERSION_WRITE,
-                translation_placeholders={
-                    "version": str(version),
-                    "tested": ", ".join(sorted(TESTED_NETWORK_VERSIONS)),
-                },
+                translation_placeholders=self._ids.placeholders(
+                    version=str(version),
+                    tested=", ".join(sorted(TESTED_NETWORK_VERSIONS)),
+                ),
             )
             return (
                 f"Writes on untested UniFi Network {version} need 'allow writes "
@@ -1172,6 +1285,9 @@ class SyncManager:
                 report,
                 blocked_reason=f"Write mode was switched off ({latch['reason']}).",
             )
+        if not report.blocked_reason and self.scope_write_block() is not None:
+            # Another entry appeared while this run planned (issue 16).
+            report = replace(report, blocked_reason=SCOPE_WRITE_BLOCK)
         if not report.blocked_reason and (
             blocked := self._untested_write_block(report.controller_version)
         ):
@@ -1180,7 +1296,11 @@ class SyncManager:
             self._publish(report, automatic)
             return ApplyReport(report=report)
 
-        devices: list[DeviceApplyResult] = []
+        devices: list[DeviceApplyResult] = [
+            DeviceApplyResult(n, ApplyOutcome.NOT_MISSING, message=OUT_OF_SCOPE_MESSAGE)
+            for n in plan.excluded
+            if n.node_id in targets
+        ]
         candidates: list[HaMatterNode] = []
         for result in report.results:
             node = result.node
@@ -1292,7 +1412,7 @@ class SyncManager:
         """Switch write mode off for this entry and raise the repair issue."""
         detected = version or "unknown"
         await self._store.async_latch_write(reason, detected)
-        async_create_write_unsupported_issue(self._hass, reason, detected)
+        async_create_write_unsupported_issue(self._hass, reason, detected, self._ids)
         _LOGGER.warning("UniFi write mode switched off: %s", reason)
 
     async def _async_reconcile(
@@ -1485,6 +1605,14 @@ class SyncManager:
         self, node: HaMatterNode, plan: _Plan, report: SyncReport, timeout: int
     ) -> DeviceApplyResult:
         version = report.controller_version
+        if self.scope_write_block() is not None or (
+            self.ownership(node) is not Ownership.IN
+        ):
+            # Checked again right before the window: another entry may have
+            # been added or reconfigured since the plan (issue 16).
+            return DeviceApplyResult(
+                node, ApplyOutcome.NOT_MISSING, message=OUT_OF_SCOPE_MESSAGE
+            )
         try:
             current, unifi_nodes = await self._async_current_result(node, plan)
             if current.state is MatchState.MATCHED:

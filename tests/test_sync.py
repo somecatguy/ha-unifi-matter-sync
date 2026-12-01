@@ -176,6 +176,7 @@ async def test_untested_version_blocks_report(
     assert issue.translation_placeholders == {
         "version": "11.9.999",
         "tested": "11.0.104",
+        "entry": "UniFi Matter Sync",
     }
     sensor = hass.states.get(
         _entity_id(hass, setup_integration, "missing_in_unifi", "sensor")

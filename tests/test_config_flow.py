@@ -21,6 +21,7 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.unifi_matter_sync.const import (
     CONF_FINGERPRINT,
     CONF_SITE,
+    CONF_THREAD_NETWORK,
     CONF_WRITE_MODE,
     DOMAIN,
     OPT_ALLOW_UNTESTED_VERSION,
@@ -116,43 +117,49 @@ async def test_full_success(
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"confirm_fingerprint": True}
         )
+        # Issue 16: the Thread network scope step follows the login. UniFi
+        # lists no network here, so "all Thread networks" is the default.
+        assert result["step_id"] == "scope"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == CONTROLLER_ID
+    # A first entry keeps the original title, ids and names (no label).
+    assert result["title"] == "UniFi Matter Sync"
     assert result["data"] == {
         **USER_INPUT,
         CONF_WRITE_MODE: WRITE_MODE_REPORT_ONLY,
         CONF_FINGERPRINT: FAKE_FINGERPRINT,
+        CONF_THREAD_NETWORK: None,
     }
-    assert flow_unifi.calls == ["login", "info", "list", "close"]
+    # The Thread network list is read in the same session as the login.
+    assert flow_unifi.calls == ["login", "info", "list", "networks", "close"]
 
 
-@pytest.mark.parametrize(
-    "controller_id", [CONTROLLER_ID, "00000000-0000-4000-8000-0000000000ff"]
-)
-async def test_second_entry_aborts_single_instance(
+async def test_same_console_and_site_aborts(
     hass: HomeAssistant,
     matter_entry: MockConfigEntry,
     config_entry: MockConfigEntry,
     flow_unifi: FakeUnifiClient,
     fetch_fp: AsyncMock,
-    controller_id: str,
 ) -> None:
-    # One config entry only (#35): the services, repair issue ids and
-    # notification ids assume a single entry until multi console support
-    # (#16). A second flow aborts before any connection, for the same console
-    # and for a different one.
+    # Issue 16 replaced the single entry rule of #35: more than one entry is
+    # allowed, but the same console and site never twice (unique id).
     config_entry.add_to_hass(hass)
-    flow_unifi.controller_id = controller_id
     result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"confirm_fingerprint": True}
+    )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "single_instance_allowed"
-    assert flow_unifi.calls == []
-    fetch_fp.assert_not_called()
+    assert result["reason"] == "already_configured"
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
-async def test_manifest_declares_single_config_entry() -> None:
+async def test_manifest_allows_several_entries() -> None:
+    # Issue 16: single_config_entry (#35) is gone again.
     from custom_components.unifi_matter_sync.const import DOMAIN as D
 
     manifest = json.loads(
@@ -160,7 +167,7 @@ async def test_manifest_declares_single_config_entry() -> None:
             Path(__file__).parents[1] / "custom_components" / D / "manifest.json"
         ).read_text()
     )
-    assert manifest["single_config_entry"] is True
+    assert "single_config_entry" not in manifest
 
 
 @pytest.mark.parametrize(
@@ -446,6 +453,7 @@ async def test_user_step_write_mode_api(
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"confirm_fingerprint": True}
         )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_WRITE_MODE] == WRITE_MODE_API
@@ -471,6 +479,7 @@ async def test_user_step_write_mode_defaults_to_report_only(
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"confirm_fingerprint": True}
         )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
     assert result["data"][CONF_WRITE_MODE] == WRITE_MODE_REPORT_ONLY
 

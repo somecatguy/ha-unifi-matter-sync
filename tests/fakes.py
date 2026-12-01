@@ -357,6 +357,7 @@ def make_matter_node(
     fabrics: tuple[int, int] | None = None,
     interfaces: Any = None,
     fabric_table: Any = None,
+    thread_network: Any = None,
 ) -> SimpleNamespace:
     """Build an object shaped like matter_server MatterNode."""
     attributes: dict[str, Any] = {}
@@ -371,6 +372,9 @@ def make_matter_node(
     if fabric_table is not None:
         # OperationalCredentials Fabrics, synthetic ids, keys and labels only.
         attributes["0/62/1"] = fabric_table
+    if thread_network is not None:
+        # Thread Network Diagnostics NetworkName, a synthetic name.
+        attributes["0/53/2"] = thread_network
     return SimpleNamespace(
         node_id=node_id,
         available=available,

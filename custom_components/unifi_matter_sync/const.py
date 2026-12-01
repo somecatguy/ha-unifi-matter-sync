@@ -11,6 +11,16 @@ MATTER_DOMAIN: Final = "matter"
 CONF_SITE: Final = "site"
 CONF_FINGERPRINT: Final = "fingerprint"
 CONF_WRITE_MODE: Final = "write_mode"
+# Thread network scope of an entry (issue 16): the network name UniFi lists.
+# Absent or None: no scope chosen (every Matter Thread node, as before).
+CONF_THREAD_NETWORK: Final = "thread_network"
+# Set only on an entry created while another entry of this integration
+# existed: its repair issue ids, notification ids and device names then
+# carry the entry. Entries without it (every entry from before issue 16 and
+# a first entry) keep the original global ids and names.
+CONF_ENTRY_LABEL: Final = "entry_label"
+# Form value for "no Thread network scope"; never stored.
+THREAD_NETWORK_ALL: Final = "all_thread_networks"
 WRITE_MODE_REPORT_ONLY: Final = "report_only"
 WRITE_MODE_API: Final = "api"
 WRITE_MODES: Final[tuple[str, ...]] = (WRITE_MODE_REPORT_ONLY, WRITE_MODE_API)
@@ -130,6 +140,7 @@ ATTR_MAX_DEVICES: Final = "max_devices"
 NOTIFICATION_ID: Final = "unifi_matter_sync_report"
 AUTO_NOTIFICATION_ID: Final = "unifi_matter_sync_auto_add"
 DOCTOR_NOTIFICATION_ID: Final = "unifi_matter_sync_doctor"
+GUIDE_NOTIFICATION_ID: Final = "unifi_matter_sync_sleepy_guide"
 
 # Event fired when the set of missing devices changes and after every add.
 EVENT_CHANGED: Final = "unifi_matter_sync_changed"
@@ -146,6 +157,9 @@ ISSUE_AUTO_SYNC_PAUSED: Final = "auto_sync_paused"
 # One repair issue per missing device (id is a hash of the device key), capped.
 ISSUE_MISSING_PREFIX: Final = "missing_device_"
 ISSUE_MISSING_SUMMARY: Final = "missing_summary"
+# More than one entry and this one has no confirmed Thread network scope, or
+# shares it with another entry (issue 16).
+ISSUE_THREAD_SCOPE: Final = "thread_scope"
 MAX_MISSING_ISSUES: Final = 20
 LATCH_STORE_RESET: Final = "store_reset"
 # Home Assistant's Matter fabric changed (Matter server reset or reinstall):

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to UniFi Network",
-        "description": "Use a dedicated local UniFi account (for example ha-matter-sync). Write mode report_only (the default) only reports and never changes anything in UniFi. Write mode api lets the sync service add missing Matter Thread devices to UniFi, one at a time and only with dry_run false and confirm true. Write mode is new and has only been tested against fakes; the UniFi role it needs is unknown.",
+        "description": "Use a dedicated local UniFi account (for example ha-matter-sync). Write mode report_only (the default) only reports and never changes anything in UniFi. Write mode api lets the sync service add missing Matter Thread devices to UniFi, one at a time and only with dry_run false and confirm true. Write mode is new and has only been tested against fakes; the UniFi role it needs is unknown. The next step asks which Thread network this entry is responsible for.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -55,20 +55,22 @@
       },
       "reconfigure": {
         "title": "Reconfigure the UniFi connection",
-        "description": "Change the console address, port, account or site without removing the integration. Mappings, add records, pending add attempts and options are kept. Enter the password again, it is never shown. Only the console certificate is read before it is confirmed; the password is sent after that. If the certificate or the address changed, the next step asks you to compare the fingerprint again. Write mode is changed in the options.",
+        "description": "Change the console address, port, account or site without removing the integration. Mappings, add records, pending add attempts and options are kept. Enter the password again, it is never shown. Only the console certificate is read before it is confirmed; the password is sent after that. If the certificate or the address changed, the next step asks you to compare the fingerprint again. The Thread network decides which Matter devices this entry is responsible for. Write mode is changed in the options.",
         "data": {
           "host": "Host",
           "port": "Port",
           "username": "Username",
           "password": "Password",
-          "site": "Site"
+          "site": "Site",
+          "thread_network": "Thread network"
         },
         "data_description": {
           "host": "Address of the same UniFi console, for example 192.0.2.1. A new address needs a new fingerprint confirmation.",
           "port": "HTTPS port of the console, usually 443.",
           "username": "Name of the dedicated local UniFi account, not your personal login.",
           "password": "Password of that account, also when it did not change. It is stored in the Home Assistant config entry and sent only to the console after its certificate is confirmed.",
-          "site": "UniFi site name, usually default."
+          "site": "UniFi site name, usually default.",
+          "thread_network": "The Thread network this entry is responsible for, as UniFi shows it. The list holds the networks of the last Thread health poll; a typed name is checked against UniFi after the login. All Thread networks means no scope, which is report only when more than one UniFi entry is set up. Two entries cannot have the same Thread network."
         }
       },
       "reconfigure_fingerprint": {
@@ -90,6 +92,16 @@
         "data_description": {
           "confirm_fingerprint": "Leave this off if you are not sure that the new address is the same console. Nothing is sent to it until you confirm."
         }
+      },
+      "scope": {
+        "title": "Choose the Thread network",
+        "description": "UniFi lists {count} Thread network(s) for this console and site. Choose the one whose Matter devices this entry is responsible for. Home Assistant has one Matter fabric for all consoles, so a device that this console does not list may belong to another console. With more than one UniFi entry, an entry only judges the devices on its own Thread network, and an entry without a Thread network only reports matches and adds nothing.",
+        "data": {
+          "thread_network": "Thread network"
+        },
+        "data_description": {
+          "thread_network": "The Thread network name as UniFi shows it, compared with the network name each Matter device reports. Choose All Thread networks only when this is your only UniFi entry; with several entries such an entry stays report only. Two entries cannot have the same Thread network."
+        }
       }
     },
     "error": {
@@ -97,13 +109,14 @@
       "invalid_auth": "Invalid authentication",
       "unknown": "Unexpected error",
       "certificate_mismatch": "The certificate changed while connecting. Start again and compare the fingerprint.",
-      "fingerprint_not_confirmed": "You must confirm the fingerprint to continue."
+      "fingerprint_not_confirmed": "You must confirm the fingerprint to continue.",
+      "thread_network_unknown": "UniFi does not list this Thread network for this console and site. Choose one of the listed networks.",
+      "thread_network_in_use": "Another UniFi entry already has this Thread network. Each Thread network can belong to one entry only."
     },
     "abort": {
-      "already_configured": "This UniFi console is already configured",
+      "already_configured": "This UniFi console and site are already configured",
       "matter_not_loaded": "The Matter integration must be set up and loaded first.",
       "reauth_successful": "Re-authentication was successful",
-      "single_instance_allowed": "UniFi Matter Sync is already set up. Only one UniFi console is supported for now.",
       "wrong_controller": "This is a different UniFi console than the configured one. Nothing was changed. To switch to another console, remove the integration and add it again.",
       "reconfigure_successful": "Reconfiguration was successful"
     }
@@ -181,6 +194,12 @@
     },
     "thread_network": {
       "name": "Thread network"
+    },
+    "service_entry": {
+      "name": "UniFi Matter Sync {entry}"
+    },
+    "thread_network_entry": {
+      "name": "Thread network {entry}"
     }
   },
   "entity": {
@@ -229,6 +248,10 @@
       "name": "Sync",
       "description": "Compares Matter Thread devices in Home Assistant with UniFi and reports what is missing. With write mode api, dry_run false and confirm true it adds missing devices to UniFi, one at a time.",
       "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The UniFi Matter Sync entry to use. Needed when more than one entry is set up, unless the device's Thread network belongs to exactly one entry."
+        },
         "dry_run": {
           "name": "Dry run",
           "description": "Only report. Set to false (with confirm true and write mode api) to add devices."
@@ -251,6 +274,10 @@
       "name": "Generate share code",
       "description": "Opens a Matter commissioning window on one device for the Matter server default of 300 seconds and returns the pairing code in the response only.",
       "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The UniFi Matter Sync entry to use. Needed when more than one entry is set up, unless the device's Thread network belongs to exactly one entry."
+        },
         "device_id": {
           "name": "Device",
           "description": "The Matter device to share."
@@ -265,6 +292,10 @@
       "name": "Remove stale UniFi fabric",
       "description": "Off by default and admin only. Removes UniFi's stale fabric (vendor id 5587) from one Matter device that UniFi provably lost, after a fresh check. Needs 'Allow removing stale UniFi fabrics' in the settings, dry_run false and confirm true. Never Home Assistant's own fabric or another vendor's. Cannot be undone.",
       "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The UniFi Matter Sync entry to use. Needed when more than one entry is set up, unless the device's Thread network belongs to exactly one entry."
+        },
         "device_id": {
           "name": "Device",
           "description": "The one Matter device to remove UniFi's stale fabric from."
@@ -282,12 +313,21 @@
     "doctor": {
       "name": "Setup doctor",
       "description": "Read only preflight of the whole chain: Matter, UniFi, the account role, write mode and automatic sync. Returns one status, detail and fix hint per check and posts a summary notification. Changes nothing.",
-      "fields": {}
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The UniFi Matter Sync entry to check. Needed when more than one entry is set up."
+        }
+      }
     },
     "guide_sleepy_device": {
       "name": "Guide sleepy device add",
       "description": "Checks that one sleepy or battery device is confirmed missing in UniFi and returns step by step instructions to add it by hand. Read only: it opens no commissioning window, never handles a pairing code and changes nothing.",
       "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The UniFi Matter Sync entry to use. Needed when more than one entry is set up, unless the device's Thread network belongs to exactly one entry."
+        },
         "device_id": {
           "name": "Device",
           "description": "The sleepy Matter device to add by hand."
@@ -427,6 +467,24 @@
     },
     "remove_fabric_several": {
       "message": "The device's fabric table holds more than one fabric with UniFi's vendor id 5587, so it is unclear which one is stale. Check it in Home Assistant (device menu, Manage fabrics). Nothing was changed."
+    },
+    "entry_ambiguous": {
+      "message": "More than one UniFi Matter Sync entry is set up and it is not clear which one to use. Choose the config entry in the action. Nothing was changed."
+    },
+    "entry_not_found": {
+      "message": "The chosen config entry is not a UniFi Matter Sync entry. Nothing was changed."
+    },
+    "write_running_elsewhere": {
+      "message": "Another UniFi Matter Sync entry is adding or changing a device right now. Only one runs at a time. Try again when it is done."
+    },
+    "thread_scope_required": {
+      "message": "More than one UniFi entry is set up and this entry has no Thread network. It is report only until you choose its Thread network with Reconfigure. Nothing was changed."
+    },
+    "thread_scope_shared": {
+      "message": "Another UniFi entry has the same Thread network as this entry, so it is not clear which console a device belongs to. Give each entry its own Thread network with Reconfigure. Nothing was changed."
+    },
+    "remove_fabric_out_of_scope": {
+      "message": "This entry is not responsible for the device: it is on another Thread network, or more than one UniFi entry could own it. Use the entry of the device's Thread network. Nothing was changed."
     }
   },
   "issues": {
@@ -435,32 +493,40 @@
       "description": "UniFi Matter Sync could not reach the Matter client of the Matter integration. It stays in report-only mode and does nothing until Matter is available again."
     },
     "certificate_changed": {
-      "title": "UniFi console certificate changed",
+      "title": "UniFi console certificate changed ({entry})",
       "description": "The certificate of the UniFi console no longer matches the pinned fingerprint. No connection is made. Re-authenticate the integration and compare the new fingerprint with your browser before confirming it."
     },
     "untested_version": {
-      "title": "Untested UniFi Network version",
+      "title": "Untested UniFi Network version ({entry})",
       "description": "UniFi Network {version} has not been tested with this integration (tested: {tested}). Reports and writes are paused until you enable 'allow untested version' in the options."
     },
     "write_unsupported": {
-      "title": "UniFi write mode switched off",
+      "title": "UniFi write mode switched off ({entry})",
       "description": "Write mode is switched off for this entry ({reason}, UniFi Network {version}). Reasons: http_403, http_404 or http_405 (UniFi refused the add), unexpected_response or unknown_status followed by the status name (UniFi answered in a way this version does not understand), store_reset (the local add records are gone, so a device could be added twice), matter_fabric_changed (Home Assistant's Matter fabric changed, for example after a Matter server reset; the stored mappings and add records belong to the old fabric and are no longer applied, so check in the UniFi Network UI which devices UniFi already has). The integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After checking the cause, choose write mode api in the options to try again."
     },
     "auto_sync_paused": {
-      "title": "Automatic adds paused",
+      "title": "Automatic adds paused ({entry})",
       "description": "An automatic add ended with {reason} (code {code}), so automatic adds are paused. Automatic reports keep running and nothing else changes; a failed device also stays blocked by the usual pending rules. Check the device and the UniFi Network UI. To resume, open the integration options, Settings, switch Automatic sync on again (it shows off while paused) and save. Saving the settings with Automatic sync off keeps the pause."
     },
     "untested_version_write": {
-      "title": "Writes paused on untested UniFi Network version",
+      "title": "Writes paused on untested UniFi Network version ({entry})",
       "description": "UniFi Network {version} has not been tested with write mode (tested: {tested}). No device is added until you enable 'allow writes on an untested UniFi Network version' in the options. The toggle switches itself off when the detected version changes."
     },
     "missing_device": {
-      "title": "Matter device missing in UniFi",
+      "title": "Matter device missing in UniFi ({entry})",
       "description": "{name} ({model}) is known to Home Assistant but not to UniFi. Add it in the UniFi Network app, or use the sync service in write mode. This issue clears after the next report finds it in UniFi."
     },
     "missing_summary": {
-      "title": "More Matter devices missing in UniFi",
+      "title": "More Matter devices missing in UniFi ({entry})",
       "description": "{count} more Matter devices are missing in UniFi than are listed as separate issues. See the report notification or the Missing in UniFi sensor for the full list."
+    },
+    "thread_scope_required": {
+      "title": "Thread network not chosen ({entry})",
+      "description": "More than one UniFi entry is set up and this entry has no Thread network. Home Assistant has one Matter fabric for all consoles, so a device this console does not list may belong to another console. Until a Thread network is chosen, this entry does not report devices as missing, adds nothing and its automatic sync only runs reports. Open the integration, choose Reconfigure and pick the Thread network of this console."
+    },
+    "thread_scope_shared": {
+      "title": "Thread network shared by two entries ({entry})",
+      "description": "Another UniFi entry has the same Thread network as this entry, so it is not clear which console a device on it belongs to. Neither entry reports those devices as missing or adds them. Open the integration, choose Reconfigure and give each entry its own Thread network."
     }
   },
   "selector": {
@@ -481,6 +547,11 @@
     "thread_client": {
       "options": {
         "unmapped_choice": "(no manual mapping)"
+      }
+    },
+    "thread_network": {
+      "options": {
+        "all_thread_networks": "All Thread networks (no scope)"
       }
     }
   }

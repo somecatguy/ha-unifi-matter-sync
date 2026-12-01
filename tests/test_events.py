@@ -438,7 +438,11 @@ async def test_repair_issue_lifecycle(
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.is_fixable is False
     assert issue.translation_key == "missing_device"
-    assert issue.translation_placeholders == {"name": GLOBE, "model": GLOBE_MODEL}
+    assert issue.translation_placeholders == {
+        "name": GLOBE,
+        "model": GLOBE_MODEL,
+        "entry": "UniFi Matter Sync",
+    }
     assert re.fullmatch(r"missing_device_[0-9a-f]{12}", issue.issue_id)
     # Repeat keeps exactly one issue.
     await _report(hass, setup_integration)
@@ -494,7 +498,10 @@ async def test_repair_cap_and_summary(
     assert len(per_device) == MAX_MISSING_ISSUES
     summary = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_MISSING_SUMMARY)
     assert summary is not None
-    assert summary.translation_placeholders == {"count": "5"}
+    assert summary.translation_placeholders == {
+        "count": "5",
+        "entry": "UniFi Matter Sync",
+    }
     assert summary.is_fixable is False
     # Dropping to the cap removes the summary but keeps the 20.
     _set_options(

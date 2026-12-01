@@ -3,13 +3,20 @@
 sync, generate_share_code, doctor, guide_sleepy_device and
 remove_stale_fabric. remove_stale_fabric is guarded, off by default and acts
 on one device per call.
+
+Every service acts on one config entry (issue 16): the optional
+config_entry_id, else the only entry, else the one entry responsible for the
+named device's Thread network. Anything else is refused as ambiguous; no
+entry is ever guessed.
 """
 
 from __future__ import annotations
 
-from contextlib import AbstractAsyncContextManager, nullcontext
+from contextlib import AbstractAsyncContextManager
 from typing import Any, NoReturn
 
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_CONFIG_ENTRY_ID
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -37,6 +44,8 @@ from .coordinator import UnifiMatterSyncConfigEntry
 from .doctor import async_run_doctor, summarize
 from .issues import async_create_certificate_issue
 from .models import ApplyReport, MatchState, SyncReport
+from .scope import Ownership, entry_ids, other_entries, scope_view
+from .sync import async_global_exclusive
 from .unifi.api import (
     UnifiAuthError,
     UnifiCertificateChanged,
@@ -44,8 +53,11 @@ from .unifi.api import (
     UnifiSessionExpired,
 )
 
+_ENTRY_FIELD = probatio.Optional(ATTR_CONFIG_ENTRY_ID)
+
 SYNC_SCHEMA = probatio.Schema(
     {
+        _ENTRY_FIELD: cv.string,
         probatio.Optional(ATTR_DRY_RUN, default=True): cv.boolean,
         probatio.Optional(ATTR_CONFIRM, default=False): cv.boolean,
         probatio.Optional(ATTR_DEVICE_ID): cv.string,
@@ -58,19 +70,23 @@ SYNC_SCHEMA = probatio.Schema(
 
 SHARE_SCHEMA = probatio.Schema(
     {
+        _ENTRY_FIELD: cv.string,
         probatio.Required(ATTR_DEVICE_ID): cv.string,
         probatio.Required(ATTR_CONFIRM): cv.boolean,
     }
 )
 
-DOCTOR_SCHEMA = probatio.Schema({})
-GUIDE_SCHEMA = probatio.Schema({probatio.Required(ATTR_DEVICE_ID): cv.string})
+DOCTOR_SCHEMA = probatio.Schema({_ENTRY_FIELD: cv.string})
+GUIDE_SCHEMA = probatio.Schema(
+    {_ENTRY_FIELD: cv.string, probatio.Required(ATTR_DEVICE_ID): cv.string}
+)
 
 # One explicit device per call: a single id string, never a list or a pattern.
 # confirm is required; dry_run defaults to true, so a removal needs both
 # dry_run false and confirm true.
 REMOVE_FABRIC_SCHEMA = probatio.Schema(
     {
+        _ENTRY_FIELD: cv.string,
         probatio.Required(ATTR_DEVICE_ID): probatio.All(
             cv.string, probatio.Length(min=1)
         ),
@@ -85,15 +101,68 @@ SLEEPY_WARNING = (
 )
 
 
-def _get_entry(hass: HomeAssistant) -> UnifiMatterSyncConfigEntry:
-    entries: list[UnifiMatterSyncConfigEntry] = (
-        hass.config_entries.async_loaded_entries(DOMAIN)
-    )
-    if not entries:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN, translation_key="not_loaded"
-        )
-    return entries[0]
+def _refuse(key: str) -> ServiceValidationError:
+    return ServiceValidationError(translation_domain=DOMAIN, translation_key=key)
+
+
+async def _async_owner(
+    hass: HomeAssistant,
+    entries: list[UnifiMatterSyncConfigEntry],
+    device_id: str,
+) -> UnifiMatterSyncConfigEntry:
+    """Return the one entry responsible for a device's Thread network.
+
+    Reads only the Matter server's cache. Refuses when no entry or more than
+    one entry is responsible (unknown network name, no scope, shared scope).
+    """
+    node_id = matter_source.node_id_for_device(hass, device_id)
+    nodes = await matter_source.async_get_nodes(hass)
+    node = next((n for n in nodes if n.node_id == node_id), None)
+    if node is None:
+        raise _refuse("device_not_matter")
+    owners = [
+        e
+        for e in entries
+        if scope_view(hass, e).classify(node.thread_network) is Ownership.IN
+    ]
+    if len(owners) != 1:
+        raise _refuse("entry_ambiguous")
+    return owners[0]
+
+
+async def _async_resolve(
+    hass: HomeAssistant,
+    call: ServiceCall,
+    *,
+    device_id: str | None = None,
+    loaded: bool = True,
+) -> UnifiMatterSyncConfigEntry:
+    """Return the entry a call acts on; never guess between entries.
+
+    1. config_entry_id names it (it must be an entry of this integration);
+    2. otherwise the only entry of this integration;
+    3. otherwise the one entry responsible for device_id's Thread network.
+    Anything else is refused with entry_ambiguous. With loaded=True the
+    entry must be loaded.
+    """
+    entry: UnifiMatterSyncConfigEntry | None
+    if entry_id := call.data.get(ATTR_CONFIG_ENTRY_ID):
+        entry = hass.config_entries.async_get_entry(str(entry_id))
+        if entry is None or entry.domain != DOMAIN:
+            raise _refuse("entry_not_found")
+    else:
+        entries: list[UnifiMatterSyncConfigEntry] = other_entries(hass, "")
+        if not entries:
+            raise _refuse("not_loaded")
+        if len(entries) == 1:
+            entry = entries[0]
+        elif device_id:
+            entry = await _async_owner(hass, entries, device_id)
+        else:
+            raise _refuse("entry_ambiguous")
+    if loaded and entry.state is not ConfigEntryState.LOADED:
+        raise _refuse("not_loaded")
+    return entry
 
 
 def summarize_report(report: SyncReport) -> dict[str, Any]:
@@ -114,6 +183,7 @@ def summarize_report(report: SyncReport) -> dict[str, Any]:
         if report.ipv6_evidence is not None
         else None,
         "stale_unifi_fabric": report.count(MatchState.STALE_UNIFI_FABRIC),
+        "out_of_scope": report.out_of_scope,
         "fabric_evidence": report.fabric_evidence.as_dict()
         if report.fabric_evidence is not None
         else None,
@@ -141,7 +211,7 @@ def _raise_reauth(
 ) -> NoReturn:
     """Raise like the coordinator does: repair issue if needed, then reauth."""
     if reason == "certificate_changed":
-        async_create_certificate_issue(hass)
+        async_create_certificate_issue(hass, entry_ids(entry))
     entry.async_start_reauth(hass)
     raise HomeAssistantError(translation_domain=DOMAIN, translation_key=reason) from err
 
@@ -170,9 +240,9 @@ def summarize_apply(applied: ApplyReport) -> dict[str, Any]:
 
 async def _async_sync(call: ServiceCall) -> dict[str, Any] | None:
     hass = call.hass
-    entry = _get_entry(hass)
-    data = entry.runtime_data
     device_id: str | None = call.data.get(ATTR_DEVICE_ID)
+    entry = await _async_resolve(hass, call, device_id=device_id)
+    data = entry.runtime_data
     if not call.data[ATTR_DRY_RUN]:
         # Writes need dry_run false AND confirm true AND write mode api AND
         # no latch. Each check raises a translated ServiceValidationError.
@@ -221,21 +291,27 @@ async def _async_sync(call: ServiceCall) -> dict[str, Any] | None:
     return summarize_report(report) if call.return_response else None
 
 
-def _sleepy_models(hass: HomeAssistant) -> list[str]:
-    entries = hass.config_entries.async_loaded_entries(DOMAIN)
-    if entries:
-        return list(entries[0].options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS))
-    return list(DEFAULT_SLEEPY_MODELS)
-
-
 async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
     hass = call.hass
     if call.data[ATTR_CONFIRM] is not True:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="confirm_required"
         )
-    node_id = matter_source.node_id_for_device(hass, call.data[ATTR_DEVICE_ID])
-    nodes = await matter_source.async_get_nodes(hass, _sleepy_models(hass))
+    device_id = call.data[ATTR_DEVICE_ID]
+    # Without any entry the share still works (it is Home Assistant's own
+    # Matter device), guarded by the process wide write lock only.
+    entry = (
+        await _async_resolve(hass, call, device_id=device_id, loaded=False)
+        if call.data.get(ATTR_CONFIG_ENTRY_ID) or other_entries(hass, "")
+        else None
+    )
+    sleepy = (
+        entry.options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS)
+        if entry is not None
+        else DEFAULT_SLEEPY_MODELS
+    )
+    node_id = matter_source.node_id_for_device(hass, device_id)
+    nodes = await matter_source.async_get_nodes(hass, list(sleepy))
     node = next((n for n in nodes if n.node_id == node_id), None)
     if node is None:
         raise ServiceValidationError(
@@ -244,12 +320,12 @@ async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
     # A sleepy device is only ever targeted explicitly here, so it is allowed
     # with a warning instead of being refused.
     warnings = [SLEEPY_WARNING] if node.is_sleepy else []
-    # Never share while a write run (or another share) is using a window.
-    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    # Never share while a write run (or another share) of any entry is
+    # using a window: the entry's lock and the process wide write lock.
     guard: AbstractAsyncContextManager[None] = (
-        entries[0].runtime_data.sync_manager.async_exclusive()
-        if entries
-        else nullcontext()
+        entry.runtime_data.sync_manager.async_exclusive()
+        if entry is not None and entry.state is ConfigEntryState.LOADED
+        else async_global_exclusive(hass)
     )
     async with guard:
         opened = False
@@ -277,19 +353,21 @@ async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
 
 async def _async_doctor(call: ServiceCall) -> dict[str, Any]:
     """Run the read only setup doctor; also posts its notification."""
-    return summarize(await async_run_doctor(call.hass))
+    entry = await _async_resolve(call.hass, call, loaded=False)
+    return summarize(await async_run_doctor(call.hass, entry))
 
 
 async def _async_guide_sleepy_device(call: ServiceCall) -> dict[str, Any]:
     """Return manual add guidance for one sleepy device. Read only, no code."""
-    entry = _get_entry(call.hass)
-    result = await guide.async_guide(call.hass, entry, call.data[ATTR_DEVICE_ID])
+    device_id = call.data[ATTR_DEVICE_ID]
+    entry = await _async_resolve(call.hass, call, device_id=device_id)
+    result = await guide.async_guide(call.hass, entry, device_id)
     return result.as_response()
 
 
 async def _async_remove_stale_fabric(call: ServiceCall) -> dict[str, Any]:
     hass = call.hass
-    entry = _get_entry(hass)
+    entry = await _async_resolve(hass, call, device_id=call.data[ATTR_DEVICE_ID])
     try:
         removal = await entry.runtime_data.sync_manager.async_remove_stale_fabric(
             call.data[ATTR_DEVICE_ID],

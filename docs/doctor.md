@@ -18,6 +18,10 @@ action: unifi_matter_sync.doctor
 response_variable: doctor
 ```
 
+With more than one UniFi entry, name the entry with `config_entry_id`; an
+entry created next to another one posts its own notification
+`unifi_matter_sync_doctor_` followed by its entry id.
+
 The response has `overall` (the worst status: problem, warning or ok),
 `counts` per status and `checks`, a list with `key`, `status`, `detail`,
 `hint` and `docs` (a link to the matching page) per check. Only one doctor
@@ -62,6 +66,7 @@ Matter and settings checks run, the UniFi checks are skipped.
 | `client_list` | The active Thread client list is readable, and how many Thread clients it has. | Problem when not readable, warning when empty. |
 | `matter_node_list` | The UniFi Matter node list is readable, and how many nodes it has. | Warning: reports work, missing devices are not confirmed. |
 | `thread_networks` | The Thread networks are readable, how many and how many border routers are online. | Warning: only the Thread health sensors need it. See [Thread health](thread-health.md). |
+| `thread_scope` | One entry, or this entry has its own Thread network that UniFi lists. Counts only, never a network name. | Problem with more than one entry when this entry has no Thread network or shares it with another entry; warning when UniFi no longer lists the chosen network. See [More than one UniFi console or site](multiple-consoles.md). |
 | `unifi_role` | What the role can do, as far as reads tell. A readable node list means View Only or higher. Whether the role may add devices is never tested, because that needs a write. | Refused node list: warning in report only mode (probably View Only), problem in write mode `api`. See [Permissions by mode](unifi-account-permissions.md#permissions-by-mode). |
 | `write_mode` | Write mode, and whether the write latch is set (with its reason keyword). | Latched: problem in `api`, warning in `report_only`. See [Safety model](safety-model.md). |
 | `automatic_sync` | Automatic sync on or off, its interval, whether it adds or only reports, and whether adds are paused. | Paused: warning, see [Resuming](automatic-sync.md#resuming). |

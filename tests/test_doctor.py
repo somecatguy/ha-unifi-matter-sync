@@ -181,7 +181,8 @@ async def test_healthy_setup(
         "stale_fabric": "skipped",
     }
     assert response["overall"] == "ok"
-    assert response["counts"] == {"ok": 15, "warning": 0, "problem": 0, "skipped": 1}
+    # Issue 16 added the thread_scope check (ok for a single entry).
+    assert response["counts"] == {"ok": 16, "warning": 0, "problem": 0, "skipped": 1}
     detail = _by_key(response)["thread_nodes"]["detail"]
     assert detail == "8 Matter Thread node(s), 1 with IPv6 evidence, 1 unavailable."
     assert "11.0.104" in _by_key(response)["network_version"]["detail"]

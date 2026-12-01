@@ -1,7 +1,9 @@
 """Repair issues shared by setup, the coordinators, services and the flows.
 
 A small module of its own so that coordinator.py, autosync.py and health.py
-can all raise the same issues without importing each other.
+can all raise the same issues without importing each other. Every entry
+specific issue id comes from the entry's EntryIds (scope.py), so one entry
+never creates, deletes or overwrites another entry's issues.
 """
 
 from __future__ import annotations
@@ -13,84 +15,122 @@ from .const import (
     DOMAIN,
     ISSUE_AUTO_SYNC_PAUSED,
     ISSUE_CERTIFICATE_CHANGED,
+    ISSUE_THREAD_SCOPE,
     ISSUE_WRITE_UNSUPPORTED,
 )
+from .scope import LEGACY_IDS, EntryIds
 from .store import AutoPause, WriteLatch
 
 
 @callback
-def async_create_certificate_issue(hass: HomeAssistant) -> None:
-    """Create the certificate changed repair issue."""
+def async_create_certificate_issue(
+    hass: HomeAssistant, ids: EntryIds = LEGACY_IDS
+) -> None:
+    """Create the certificate changed repair issue of one entry."""
     ir.async_create_issue(
         hass,
         DOMAIN,
-        ISSUE_CERTIFICATE_CHANGED,
+        ids.issue(ISSUE_CERTIFICATE_CHANGED),
         is_fixable=False,
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_CERTIFICATE_CHANGED,
+        translation_placeholders=ids.placeholders(),
     )
 
 
 @callback
 def async_create_auto_paused_issue(
-    hass: HomeAssistant, reason: str, code: str | None
+    hass: HomeAssistant, reason: str, code: str | None, ids: EntryIds = LEGACY_IDS
 ) -> None:
     """Create the issue that explains why automatic adds are paused."""
     ir.async_create_issue(
         hass,
         DOMAIN,
-        ISSUE_AUTO_SYNC_PAUSED,
+        ids.issue(ISSUE_AUTO_SYNC_PAUSED),
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_AUTO_SYNC_PAUSED,
-        translation_placeholders={"reason": reason, "code": code or "none"},
+        translation_placeholders=ids.placeholders(reason=reason, code=code or "none"),
     )
 
 
 @callback
 def async_create_write_unsupported_issue(
-    hass: HomeAssistant, reason: str, version: str
+    hass: HomeAssistant, reason: str, version: str, ids: EntryIds = LEGACY_IDS
 ) -> None:
     """Create the issue that explains why write mode was latched off."""
     ir.async_create_issue(
         hass,
         DOMAIN,
-        ISSUE_WRITE_UNSUPPORTED,
+        ids.issue(ISSUE_WRITE_UNSUPPORTED),
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_WRITE_UNSUPPORTED,
-        translation_placeholders={"reason": reason, "version": version},
+        translation_placeholders=ids.placeholders(reason=reason, version=version),
+    )
+
+
+@callback
+def async_sync_scope_issue(
+    hass: HomeAssistant, block: str | None, ids: EntryIds = LEGACY_IDS
+) -> None:
+    """Create or delete the Thread network scope issue of one entry.
+
+    block is ScopeView.write_block(): the translation key of the issue, None
+    when the entry may write.
+    """
+    issue_id = ids.issue(ISSUE_THREAD_SCOPE)
+    if block is None:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=block,
+        translation_placeholders=ids.placeholders(),
     )
 
 
 @callback
 def async_sync_state_issues(
-    hass: HomeAssistant, pause: AutoPause | None, latch: WriteLatch | None
+    hass: HomeAssistant,
+    pause: AutoPause | None,
+    latch: WriteLatch | None,
+    ids: EntryIds = LEGACY_IDS,
 ) -> None:
-    """Make the pause and latch issues match the stored state.
+    """Make the pause and latch issues of one entry match its stored state.
 
     Both states are persisted in the store, but the issue registry drops
     issues that are not persistent at startup. The store is the single
     source of truth, so setup recreates (or deletes) both issues from it.
     """
     if pause is not None:
-        async_create_auto_paused_issue(hass, pause["reason"], pause["code"])
+        async_create_auto_paused_issue(hass, pause["reason"], pause["code"], ids)
     else:
-        ir.async_delete_issue(hass, DOMAIN, ISSUE_AUTO_SYNC_PAUSED)
+        ir.async_delete_issue(hass, DOMAIN, ids.issue(ISSUE_AUTO_SYNC_PAUSED))
     if latch is not None:
-        async_create_write_unsupported_issue(hass, latch["reason"], latch["version"])
+        async_create_write_unsupported_issue(
+            hass, latch["reason"], latch["version"], ids
+        )
     else:
-        ir.async_delete_issue(hass, DOMAIN, ISSUE_WRITE_UNSUPPORTED)
+        ir.async_delete_issue(hass, DOMAIN, ids.issue(ISSUE_WRITE_UNSUPPORTED))
 
 
 @callback
-def async_delete_all_issues(hass: HomeAssistant) -> None:
-    """Delete every repair issue of this domain (the entry is being removed).
+def async_delete_entry_issues(
+    hass: HomeAssistant, ids: EntryIds, *, last_entry: bool
+) -> None:
+    """Delete the repair issues of one entry that is being removed.
 
-    With one config entry per installation every issue of the domain belongs
-    to that entry.
+    Only issues this entry owns are deleted while another entry exists. The
+    Matter issue belongs to no entry (there is one Matter server); it and
+    anything else of this integration go with the last entry, as before
+    issue 16.
     """
     registry = ir.async_get(hass)
     for domain, issue_id in list(registry.issues):
-        if domain == DOMAIN:
+        if domain == DOMAIN and (last_entry or ids.owns_issue(issue_id)):
             ir.async_delete_issue(hass, DOMAIN, issue_id)

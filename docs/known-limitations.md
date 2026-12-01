@@ -122,9 +122,14 @@ what is unverified and what is known not to work.
 - **Identical devices** (same vendor, model and name) are told apart only by
   IPv6 evidence. Without it they are reported as ambiguous and a manual
   mapping is the fallback.
-- Only one UniFi console is supported: the integration can be set up once
-  (a second setup stops with "already set up"), and the services act on that
-  one entry. Multi console support is tracked in
-  [issue 16](https://github.com/somecatguy/ha-unifi-matter-sync/issues/16).
+- **More than one UniFi console or site** works only with a Thread network
+  scope per entry: Home Assistant has one Matter fabric, so a device absent
+  from one console may be on another console's network. With several
+  entries, an entry without its own scope (or with the same scope as another
+  entry) is report only, and a device that reports no Thread network name is
+  never added. Two consoles with the same Thread network name cannot both be
+  scoped. The scope is the network name, not the extended PAN id. Verified
+  with fakes only, not yet with two live consoles. See
+  [More than one UniFi console or site](multiple-consoles.md).
 - Only UniFi Network 11.0.104 (UCG Ultra) has been tested, see the version gate
   in the [Safety model](safety-model.md).

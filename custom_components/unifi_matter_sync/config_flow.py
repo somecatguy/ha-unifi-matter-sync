@@ -1,4 +1,10 @@
-"""Config flow for UniFi Matter Sync: user, fingerprint confirm, reauth, reconfigure, options."""
+"""Config flow for UniFi Matter Sync: user, fingerprint confirm, scope, reauth, reconfigure, options.
+
+Several entries are allowed (issue 16), one per UniFi console and site; the
+unique id is the console id, plus the site for any site but the default one
+(scope.unique_id_for). Each entry gets a Thread network scope chosen from the
+networks UniFi lists.
+"""
 
 from __future__ import annotations
 
@@ -37,8 +43,10 @@ from . import matter_source
 from .const import (
     AUTO_SYNC_INTERVAL_DEFAULT,
     AUTO_SYNC_INTERVALS,
+    CONF_ENTRY_LABEL,
     CONF_FINGERPRINT,
     CONF_SITE,
+    CONF_THREAD_NETWORK,
     CONF_WRITE_MODE,
     DEFAULT_PORT,
     DEFAULT_SITE,
@@ -65,6 +73,7 @@ from .const import (
     OPT_SLEEPY_MODELS,
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
+    THREAD_NETWORK_ALL,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
     WRITE_MODES,
@@ -72,6 +81,16 @@ from .const import (
 from .coordinator import UnifiMatterSyncData
 from .health import health_settings
 from .models import HaMatterNode
+from .scope import (
+    clean_network,
+    console_site,
+    entry_ids,
+    entry_scope,
+    new_entry_label,
+    new_entry_title,
+    other_entries,
+    unique_id_for,
+)
 from .unifi import async_create_unifi_client
 from .unifi.api import (
     UnifiAuthError,
@@ -150,6 +169,37 @@ RECONFIGURE_SCHEMA = probatio.Schema(
         probatio.Required(CONF_SITE, default=DEFAULT_SITE): TextSelector(),
     }
 )
+
+
+def _scope_selector(names: list[str], custom: bool = False) -> SelectSelector:
+    """Return the Thread network choice: no scope, then UniFi's networks."""
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[
+                SelectOptionDict(value=THREAD_NETWORK_ALL, label=THREAD_NETWORK_ALL),
+                *(SelectOptionDict(value=n, label=n) for n in names),
+            ],
+            mode=SelectSelectorMode.DROPDOWN,
+            custom_value=custom,
+            # Translates the "no scope" choice by value; names stay as given.
+            translation_key=CONF_THREAD_NETWORK,
+        )
+    )
+
+
+def _network_names(networks: list[Any] | None) -> list[str]:
+    """Return the usable, distinct Thread network names, sorted."""
+    names = {clean_network(getattr(n, "name", None)) for n in networks or ()}
+    return sorted(n for n in names if n is not None)
+
+
+def _scope_in_use(hass: HomeAssistant, network: str | None, entry_id: str) -> bool:
+    """Return True when another entry already has this Thread network scope."""
+    return network is not None and any(
+        entry_scope(e) == network for e in other_entries(hass, entry_id)
+    )
+
+
 # Prefilled from the entry; the password never is.
 RECONFIGURE_SUGGESTED = (CONF_HOST, CONF_PORT, CONF_USERNAME, CONF_SITE)
 
@@ -160,16 +210,29 @@ FINGERPRINT_SCHEMA = probatio.Schema(
 
 async def _async_validate(
     hass: HomeAssistant, data: Mapping[str, Any]
-) -> UnifiControllerInfo:
-    """Log in, read controller info and the Thread client list."""
+) -> tuple[UnifiControllerInfo, list[str] | None]:
+    """Log in, read controller info, the Thread clients and Thread networks.
+
+    The Thread network names fill the scope choice; None when they could not
+    be read (a missing permission is not a setup error).
+    """
     client = async_create_unifi_client(hass, data)
     try:
         await client.async_login()
         info = await client.async_get_controller_info()
         await client.async_list_thread_clients()
+        try:
+            names: list[str] | None = _network_names(
+                await client.async_list_thread_networks()
+            )
+        except UnifiCertificateChanged:
+            raise
+        except UnifiError as err:
+            _LOGGER.debug("Thread networks not readable: %s", type(err).__name__)
+            names = None
     finally:
         await client.async_close()
-    return info
+    return info, names
 
 
 def _error_key(err: BaseException) -> str:
@@ -204,6 +267,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         """Initialize flow state."""
         self._pending: dict[str, Any] = {}
         self._fingerprint: str | None = None
+        self._networks: list[str] = []
 
     @staticmethod
     @callback
@@ -255,7 +319,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
                 try:
-                    info = await _async_validate(self.hass, data)
+                    info, names = await _async_validate(self.hass, data)
                 except Exception as err:  # noqa: BLE001 - shown as a form error
                     key = _error_key(err)
                     return self.async_show_form(
@@ -277,9 +341,20 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                         ),
                         errors={"base": key},
                     )
-                await self.async_set_unique_id(info.controller_id)
+                site = str(data.get(CONF_SITE, DEFAULT_SITE))
+                if self._console_site_taken(info.controller_id, site, None):
+                    return self.async_abort(reason="already_configured")
+                await self.async_set_unique_id(
+                    unique_id_for(
+                        info.controller_id,
+                        site,
+                        (e.unique_id for e in self._async_current_entries()),
+                    )
+                )
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title="UniFi Matter Sync", data=data)
+                self._pending = data
+                self._networks = names or []
+                return await self.async_step_scope()
         return self.async_show_form(
             step_id="fingerprint",
             data_schema=FINGERPRINT_SCHEMA,
@@ -289,6 +364,69 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 "host": str(self._pending.get(CONF_HOST, "")),
             },
         )
+
+    @staticmethod
+    def _other_console(entry: ConfigEntry, controller_id: str) -> bool:
+        """Return True when the console answering is not the entry's console.
+
+        A different console never takes over an entry, its mappings and add
+        records (reauth and reconfigure); that needs a new entry.
+        """
+        return console_site(entry)[0] != controller_id
+
+    def _console_site_taken(
+        self, console: str, site: str, entry_id: str | None
+    ) -> bool:
+        """Return True when another entry has this console and site."""
+        return any(
+            console_site(e) == (console, site)
+            for e in self._async_current_entries(include_ignore=False)
+            if e.entry_id != entry_id
+        )
+
+    async def async_step_scope(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the Thread network this entry is responsible for (issue 16)."""
+        names = self._networks
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            choice = str(user_input.get(CONF_THREAD_NETWORK, THREAD_NETWORK_ALL))
+            network = None if choice == THREAD_NETWORK_ALL else clean_network(choice)
+            if choice != THREAD_NETWORK_ALL and network not in names:
+                errors[CONF_THREAD_NETWORK] = "thread_network_unknown"
+            elif _scope_in_use(self.hass, network, ""):
+                errors[CONF_THREAD_NETWORK] = "thread_network_in_use"
+            else:
+                return self._async_create(network)
+        if len(names) == 1:
+            default = names[0]
+        elif not names:
+            default = THREAD_NETWORK_ALL
+        else:
+            default = None
+        key = (
+            probatio.Required(CONF_THREAD_NETWORK, default=default)
+            if default is not None
+            else probatio.Required(CONF_THREAD_NETWORK)
+        )
+        return self.async_show_form(
+            step_id="scope",
+            data_schema=probatio.Schema({key: _scope_selector(names)}),
+            errors=errors,
+            description_placeholders={"count": str(len(names))},
+        )
+
+    def _async_create(self, network: str | None) -> ConfigFlowResult:
+        """Create the entry; a second entry carries its own ids and names."""
+        data: dict[str, Any] = {**self._pending, CONF_THREAD_NETWORK: network}
+        label: str | None = None
+        if self._async_current_entries(include_ignore=False):
+            label = new_entry_label(
+                network, str(data.get(CONF_SITE, DEFAULT_SITE)).strip()
+            )
+            data[CONF_ENTRY_LABEL] = label
+        return self.async_create_entry(title=new_entry_title(label), data=data)
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
@@ -363,7 +501,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
         try:
-            info = await _async_validate(self.hass, data)
+            info, _ = await _async_validate(self.hass, data)
         except Exception as err:  # noqa: BLE001 - shown as a form error
             return self.async_show_form(
                 step_id="reauth_confirm",
@@ -379,8 +517,8 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 errors={"base": _error_key(err)},
             )
-        await self.async_set_unique_id(info.controller_id)
-        self._abort_if_unique_id_mismatch(reason="wrong_controller")
+        if self._other_console(entry, info.controller_id):
+            return self.async_abort(reason="wrong_controller")
         # The entry has an update listener (options), so Home Assistant 2026.10
         # deprecates async_update_reload_and_abort here (an error from
         # 2026.12). Update, schedule the reload and abort, as reconfigure does.
@@ -400,6 +538,11 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
+            choice = str(
+                user_input.get(
+                    CONF_THREAD_NETWORK, entry_scope(entry) or THREAD_NETWORK_ALL
+                )
+            )
             data = {
                 **entry.data,
                 CONF_HOST: str(user_input[CONF_HOST]).strip(),
@@ -407,6 +550,9 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_USERNAME: user_input[CONF_USERNAME],
                 CONF_PASSWORD: user_input[CONF_PASSWORD],
                 CONF_SITE: user_input[CONF_SITE],
+                CONF_THREAD_NETWORK: None
+                if choice == THREAD_NETWORK_ALL
+                else clean_network(choice),
             }
             try:
                 fingerprint = await async_fetch_fingerprint(
@@ -430,15 +576,40 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
     def _show_reconfigure_form(
         self, values: Mapping[str, Any], errors: dict[str, str]
     ) -> ConfigFlowResult:
-        """Show the reconfigure form; the password is never filled in."""
+        """Show the reconfigure form; the password is never filled in.
+
+        The Thread network choice lists the networks of the last health poll
+        and the current scope; another name can be typed and is checked
+        against UniFi's live list after the login.
+        """
+        entry = self._get_reconfigure_entry()
+        current = clean_network(values.get(CONF_THREAD_NETWORK))
+        names = set(self._known_networks(entry))
+        if current is not None:
+            names.add(current)
+        schema = RECONFIGURE_SCHEMA.extend(
+            {
+                probatio.Optional(
+                    CONF_THREAD_NETWORK, default=current or THREAD_NETWORK_ALL
+                ): _scope_selector(sorted(names), custom=True)
+            }
+        )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                RECONFIGURE_SCHEMA,
+                schema,
                 {k: v for k, v in values.items() if k in RECONFIGURE_SUGGESTED},
             ),
             errors=errors,
         )
+
+    @staticmethod
+    def _known_networks(entry: ConfigEntry) -> list[str]:
+        """Return the Thread network names of the entry's last health poll."""
+        if entry.state is not ConfigEntryState.LOADED:
+            return []
+        data = getattr(getattr(entry.runtime_data, "health", None), "data", None)
+        return _network_names(list(getattr(data, "networks", None) or ()))
 
     async def async_step_reconfigure_fingerprint(
         self, user_input: dict[str, Any] | None = None
@@ -480,13 +651,34 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
         try:
-            info = await _async_validate(self.hass, data)
+            info, names = await _async_validate(self.hass, data)
         except Exception as err:  # noqa: BLE001 - shown as a form error
             return self._show_reconfigure_form(data, {"base": _error_key(err)})
-        await self.async_set_unique_id(info.controller_id)
         # The same check as reauth: a different console never takes over the
         # entry, its mappings and add records. That needs a new entry.
-        self._abort_if_unique_id_mismatch(reason="wrong_controller")
+        console = console_site(entry)[0]
+        if self._other_console(entry, info.controller_id):
+            return self.async_abort(reason="wrong_controller")
+        site = str(data.get(CONF_SITE, DEFAULT_SITE))
+        if self._console_site_taken(console, site, entry.entry_id):
+            return self.async_abort(reason="already_configured")
+        network = clean_network(data.get(CONF_THREAD_NETWORK))
+        error = None
+        # A new scope must be one UniFi lists now; an unchanged one is kept
+        # even when the list could not be read.
+        if (
+            network is not None
+            and network != entry_scope(entry)
+            and (names is None or network not in names)
+        ):
+            error = "thread_network_unknown"
+        if error is None and _scope_in_use(self.hass, network, entry.entry_id):
+            error = "thread_network_in_use"
+        if error is not None:
+            return self._show_reconfigure_form(data, {CONF_THREAD_NETWORK: error})
+        # The unique id is kept, also when the site changed: console_site
+        # reads the site from the data, so the duplicate check above stays
+        # right and an existing entry's unique id never changes.
         # The entry has an update listener (options), so the reload is
         # scheduled here instead of by async_update_reload_and_abort. The
         # options and the store (keyed by entry id) are kept as they are.
@@ -568,14 +760,22 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                     if options.get(OPT_WRITE_HISTORY):
                         # Re-armed after a store reset: history starts again.
                         await runtime.store.async_mark_write_history()
-                    ir.async_delete_issue(self.hass, DOMAIN, ISSUE_WRITE_UNSUPPORTED)
+                    ir.async_delete_issue(
+                        self.hass,
+                        DOMAIN,
+                        entry_ids(self.config_entry).issue(ISSUE_WRITE_UNSUPPORTED),
+                    )
                 if paused and user_input.get(OPT_AUTO_SYNC):
                     # The form showed auto sync off while adds were paused, so
                     # saving it on again is the explicit request to resume.
                     # Saving it off (or any other change) keeps the pause and
                     # its repair issue.
                     await runtime.store.async_clear_auto_pause()
-                    ir.async_delete_issue(self.hass, DOMAIN, ISSUE_AUTO_SYNC_PAUSED)
+                    ir.async_delete_issue(
+                        self.hass,
+                        DOMAIN,
+                        entry_ids(self.config_entry).issue(ISSUE_AUTO_SYNC_PAUSED),
+                    )
                 # Both clears are per device: other devices stay blocked.
                 pending_keys = [str(k) for k in user_input.get(OPT_CLEAR_PENDING, [])]
                 if pending_keys:

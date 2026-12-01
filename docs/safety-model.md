@@ -78,6 +78,22 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
   only while the Network application uptime (from the sysinfo response that
   is already read) is at least 15 minutes. Manual runs are not debounced.
   See [Automatic sync](automatic-sync.md#debounce-one-report-is-not-enough).
+- **One entry per Thread network.** Home Assistant has one Matter fabric
+  for every console, so a device one console does not list may be on another
+  console's Thread network. With more than one entry, an entry only judges
+  devices that report its own Thread network name (its scope); devices of
+  another network are ignored, and a missing or stale verdict about a device
+  of unknown owner (no network name, no scope, or a scope two entries share)
+  is shown as skipped and never acted on. An entry without its own scope is
+  report only: the `sync` action refuses writes, the automatic sync only
+  reports and a repair issue says why. The check is repeated right before a
+  window would be opened. See
+  [More than one UniFi console or site](multiple-consoles.md).
+- **One write at a time across entries.** A write run, a share code and a
+  stale fabric removal of any entry hold one lock for the whole Home
+  Assistant process; a second one is refused (an automatic run skips). Each
+  entry keeps its own debounce, its own one add per run and its own store,
+  write latch and pause.
 - **Fails closed.** If the Matter integration or its client is not reachable,
   a repair issue is raised and nothing else happens.
 - **Unknown evidence never opens a window.** Right before a commissioning

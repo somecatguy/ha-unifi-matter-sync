@@ -25,16 +25,17 @@ from . import matter_source
 from .const import (
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
+    GUIDE_NOTIFICATION_ID,
     OPT_SLEEPY_MODELS,
     SHARE_TIMEOUT_DEFAULT,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
 from .display import display_name, plain_text
 from .models import MatchResult, MatchState, MatchStrength, SkipReason
+from .scope import Ownership
 from .unifi.api import UnifiError
 
 SERVICE_GUIDE_SLEEPY_DEVICE = "guide_sleepy_device"
-GUIDE_NOTIFICATION_ID = "unifi_matter_sync_sleepy_guide"
 DOCS_URL = (
     "https://github.com/somecatguy/ha-unifi-matter-sync/blob/main/docs/"
     "sleepy-devices.md"
@@ -55,11 +56,19 @@ REASON_PENDING = "pending_attempt"
 REASON_STORED_MAPPING = "stored_mapping"
 REASON_THREAD = "thread_not_confirmed"
 REASON_FABRICS_FULL = "fabrics_full"
+# More than one entry (issue 16): this entry is not the one responsible for
+# the device's Thread network, so its absence here proves nothing.
+REASON_SCOPE = "thread_scope"
 
 _REASON_MESSAGES: dict[str, str] = {
     REASON_NOT_SLEEPY: (
         "This device is not treated as sleepy. Use the report and write mode "
         "(unifi_matter_sync.sync) for it instead of this guide."
+    ),
+    REASON_SCOPE: (
+        "This entry is not responsible for the device: it is on another "
+        "Thread network, or more than one UniFi entry could own it. Call the "
+        "guide with the entry whose Thread network the device is on."
     ),
     REASON_NOT_EVALUATED: (
         "The report did not evaluate this device, so its absence from UniFi "
@@ -316,7 +325,9 @@ async def async_guide(
             translation_domain=DOMAIN, translation_key="device_not_matter"
         )
     name = display_name(node.name)
-    if not node.is_sleepy:
+    if sync_manager.ownership(node) is not Ownership.IN:
+        guide = _refuse(name, REASON_SCOPE)
+    elif not node.is_sleepy:
         guide = _refuse(name, REASON_NOT_SLEEPY)
     else:
         try:
@@ -337,12 +348,15 @@ async def async_guide(
             )
             block = sync_manager.record_block(result.node) if result else None
             guide = evaluate(result, name, block)
+    ids = sync_manager.ids
     persistent_notification.async_create(
         hass,
         render(guide),
-        title=f"UniFi Matter Sync: add {name} by hand"
-        if guide.eligible
-        else f"UniFi Matter Sync: no guide for {name}",
-        notification_id=GUIDE_NOTIFICATION_ID,
+        title=ids.notification_title(
+            f"UniFi Matter Sync: add {name} by hand"
+            if guide.eligible
+            else f"UniFi Matter Sync: no guide for {name}"
+        ),
+        notification_id=ids.notification(GUIDE_NOTIFICATION_ID),
     )
     return guide
