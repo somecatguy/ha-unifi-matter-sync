@@ -37,6 +37,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.translation import async_get_translations
 import probatio
 
 from . import matter_source
@@ -583,7 +584,9 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         against UniFi's live list after the login.
         """
         entry = self._get_reconfigure_entry()
-        current = clean_network(values.get(CONF_THREAD_NETWORK))
+        raw = values.get(CONF_THREAD_NETWORK)
+        # The form's own "no scope" choice is not a network name.
+        current = None if raw == THREAD_NETWORK_ALL else clean_network(raw)
         names = set(self._known_networks(entry))
         if current is not None:
             names.add(current)
@@ -682,7 +685,22 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         # The entry has an update listener (options), so the reload is
         # scheduled here instead of by async_update_reload_and_abort. The
         # options and the store (keyed by entry id) are kept as they are.
-        self.hass.config_entries.async_update_entry(entry, data=data)
+        title = entry.title
+        old_label = entry.data.get(CONF_ENTRY_LABEL)
+        old_site = console_site(entry)[1].strip()
+        if (
+            isinstance(old_label, str)
+            and old_label
+            and (network != entry_scope(entry) or site != old_site)
+            and old_label == new_entry_label(entry_scope(entry), old_site)
+        ):
+            # The label was derived from the old scope or site (never a
+            # custom one), so it follows the change. An entry without a
+            # label keeps its legacy ids and names.
+            label = new_entry_label(network, site.strip())
+            data[CONF_ENTRY_LABEL] = label
+            title = new_entry_title(label)
+        self.hass.config_entries.async_update_entry(entry, data=data, title=title)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_abort(reason="reconfigure_successful")
 
@@ -818,14 +836,15 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 data.pop(OPT_UNTESTED_WRITE_VERSION, None)
             return self.async_create_entry(data=data)
         nodes = await self._async_nodes()
+        notices: list[str] = []
         if runtime is None:
             # The clears change the store of a loaded entry only, so they
             # are not offered instead of being dropped silently.
-            errors["base"] = "clears_need_loaded_entry"
+            notices.append("clears_need_loaded_entry")
         elif nodes is None:
             # Still editable without Matter (for example to switch writes or
             # automatic sync off); devices are listed by node id only.
-            errors["base"] = "matter_devices_unavailable"
+            notices.append("matter_devices_unavailable")
         nodes = nodes or []
         ignored = list(options.get(OPT_IGNORED_DEVICES, []))
         sleepy = list(options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS))
@@ -921,8 +940,21 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 }
             )
         return self.async_show_form(
-            step_id="settings", data_schema=schema, errors=errors
+            step_id="settings",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"notice": await self._async_notice(notices)},
         )
+
+    async def _async_notice(self, keys: list[str]) -> str:
+        """Return the translated notes for the form description (not errors)."""
+        if not keys:
+            return ""
+        texts = await async_get_translations(
+            self.hass, self.hass.config.language, "options", [DOMAIN]
+        )
+        prefix = f"component.{DOMAIN}.options.error."
+        return "\n\n".join(texts.get(f"{prefix}{key}", key) for key in keys) + "\n\n"
 
     @staticmethod
     async def _async_active_client_ids(

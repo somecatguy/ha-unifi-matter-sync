@@ -273,7 +273,7 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"{DOMAIN}_thread_health",
+            name=f"{DOMAIN} {entry.entry_id} thread_health",
             update_interval=timedelta(minutes=minutes) if enabled else None,
             always_update=False,
         )
