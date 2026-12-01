@@ -17,7 +17,10 @@ The integration serves a Lovelace card named
 `unifi-matter-sync-topology-card` and loads it in the frontend by itself.
 There is nothing extra to install from HACS and no dashboard resource to add:
 after the integration is set up (and the browser page reloaded once), the card
-is available. It also shows up in the card picker as **Thread mesh topology**.
+is available. It also shows up in the card picker as **Thread mesh topology**,
+with a preview (sample data until a topology sensor exists) and a visual
+editor: pick the Thread network sensor from a list that only holds sensors with
+a topology, set a title and switch compact mode. YAML still works.
 
 Minimal YAML (in a dashboard, add a card and choose Manual):
 
@@ -39,6 +42,7 @@ compact: false
 | `entity` | `sensor.thread_network_channel` | The Thread network sensor named Channel. Change it if your entity id differs. With more than one UniFi entry, each entry has its own Channel sensor (an entry added next to another one is named after its Thread network, for example `sensor.thread_network_home_channel`): use one card per entry. |
 | `title` | none | Card header text. Without it the card has no header. |
 | `compact` | `false` | Smaller boxes with the name and signal on one line. |
+| `demo` | `false` | Set by the card picker when no topology sensor exists yet: shows sample data while the entity is missing. Remove it once the sensor exists. |
 
 What the card draws:
 
@@ -50,28 +54,43 @@ What the card draws:
   down graph would shrink to unreadable text.
 - Each device is a rounded box with its name and its signal in dBm. The box
   colour follows the signal: green for strong (-65 dBm or better), amber for
-  fair (down to -80 dBm), red for weak (below -80 dBm) and grey when UniFi
-  reports no signal. Border routers use the theme's primary colour.
-- Offline devices have a dashed red outline and the word offline.
+  fair (-66 down to -80 dBm), red for weak (below -80 dBm) and grey when UniFi
+  reports no signal. Border routers use the theme's primary colour. Colour is
+  never the only signal: weak devices carry a bold `!`, and the legend
+  spells out every threshold.
+- Offline devices are drawn differently from weak ones: a muted box with a
+  dashed grey outline, a bold `offline` in the status line and a `x` marker.
+  They do not use the red of weak devices.
 - Long names wrap over up to two lines inside the box (the box grows taller)
-  and are cut with `...` only beyond that. Hover a box for a tooltip with the
-  full name and signal.
+  and are cut with `...` only beyond that. In a browser the name is also
+  squeezed to the box when its real glyph width is larger than expected.
+  Hover a box for a tooltip with the full name and signal. Each box can also
+  be focused with the keyboard or tapped: the full description then shows
+  under the drawing, so touch and keyboard users do not depend on hover.
 - When several devices in the same Thread network share a name, such as
   identical bulbs, the card appends ` #1`, ` #2` and so on, in the order of
   the `topology_nodes` list, so they can be told apart.
 - Devices whose parent is not known are grouped under a dashed
   `Parent unknown` box at the end of their network.
-- A short summary line (devices, networks, offline count) and a colour legend.
+- A short summary line (devices, networks, offline count) and a legend.
+- Text follows the Home Assistant language (English and Swedish, English for
+  other languages), with proper singular and plural forms.
 - Theme colours come from Home Assistant's CSS variables, so the card follows
   light and dark themes.
 
 Accessibility: the drawing is an image with a text title for screen readers,
 and the same tree is always present as a nested text list. The **Show list**
-button (keyboard reachable) switches the card to that list for everyone.
+button (keyboard reachable) switches the card to that list, under a visible
+heading, for everyone. The button names the view it switches to and the choice
+is remembered in the browser. Meta text is 12 px and uses the primary text
+colour of the theme for contrast.
 
-The card shows a short message instead of a drawing when the entity does not
-exist, when the sensor is unavailable, before the first Thread health poll,
-or when there is nothing to draw.
+The card shows `Loading...` until Home Assistant has sent its states. It shows
+a short message instead of a drawing when the entity does not exist (with a
+hint to pick the Thread network Channel sensor), when the sensor is
+unavailable (with where to turn on Thread health polling: Settings, Devices
+and services, UniFi Matter Sync, Configure), before the first Thread health
+poll, or when there is nothing to draw.
 
 Safety and limits: the card treats every name as untrusted text. It builds
 the drawing from SVG elements and text nodes only (never HTML), wraps and shortens
