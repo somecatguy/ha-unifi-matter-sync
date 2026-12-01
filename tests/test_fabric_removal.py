@@ -42,9 +42,13 @@ from custom_components.unifi_matter_sync import (
 from custom_components.unifi_matter_sync.const import (
     CONF_WRITE_MODE,
     DOMAIN,
+    EVENT_FABRIC_REMOVED,
     OPT_ALLOW_FABRIC_REMOVAL,
     OPT_ALLOW_UNTESTED_VERSION,
+    OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_AUTO_SYNC,
+    OPT_ONLY_UNIFI_CONSOLE,
+    OPT_UNTESTED_WRITE_VERSION,
     WRITE_MODE_API,
 )
 from custom_components.unifi_matter_sync.fabric_removal import (
@@ -57,9 +61,11 @@ from custom_components.unifi_matter_sync.matter_source import (
     FabricTable,
     parse_fabric_entries,
 )
+from custom_components.unifi_matter_sync.scope import Ownership
 from custom_components.unifi_matter_sync.store import PendingAttempt
 from custom_components.unifi_matter_sync.unifi import endpoints
 from custom_components.unifi_matter_sync.unifi.api import (
+    MatterNode,
     UnifiAuthError,
     UnifiCertificateChanged,
     UnifiConnectionError,
@@ -224,10 +230,27 @@ async def enabled(
     hass: HomeAssistant,
     stale_device: str,
     setup_integration: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
 ) -> MockConfigEntry:
     """The integration with the option on and one report run (fabric bound)."""
+    # A healthy console lists a node per Thread client.
+    fake_unifi.matter_nodes = [
+        MatterNode(
+            node_id=2000000,
+            client_id=None,
+            status="FAILED",
+            error_code=None,
+            created_at=1700000000000,
+            finished_at=None,
+        )
+    ]
     hass.config_entries.async_update_entry(
-        setup_integration, options={OPT_ALLOW_FABRIC_REMOVAL: True}
+        setup_integration,
+        options={
+            OPT_ALLOW_FABRIC_REMOVAL: True,
+            OPT_ONLY_UNIFI_CONSOLE: True,
+            CONF_WRITE_MODE: WRITE_MODE_API,
+        },
     )
     await hass.async_block_till_done()
     await hass.services.async_call(
@@ -614,7 +637,7 @@ async def test_success_removes_only_unifis_fabric_and_verifies(
     for record in caplog.records:
         assert UNIFI_INDEX not in (record.args or ()), record.getMessage()
         assert HA_INDEX not in (record.args or ()), record.getMessage()
-    assert "Stale UniFi fabric removal: removed" in caplog.text
+    assert "Stale UniFi fabric removal on device Stale plug x" in caplog.text
     # The next manual report sees the device as missing (cache forgotten).
     report = await hass.services.async_call(
         DOMAIN, "sync", {}, blocking=True, return_response=True
@@ -908,18 +931,248 @@ async def test_refuses_on_untested_version_unless_allowed(
         hass,
         "remove_fabric_untested_version",
         device_id=stale_device,
-        dry_run=False,
-        confirm=True,
+        dry_run=True,
+        confirm=False,
     )
     assert err.translation_placeholders == {"version": "99.0.1"}
     _nothing_sent(fake_matter_client)
     hass.config_entries.async_update_entry(
         enabled,
-        options={OPT_ALLOW_FABRIC_REMOVAL: True, OPT_ALLOW_UNTESTED_VERSION: True},
+        options={
+            OPT_ALLOW_FABRIC_REMOVAL: True,
+            OPT_ONLY_UNIFI_CONSOLE: True,
+            CONF_WRITE_MODE: WRITE_MODE_API,
+            OPT_ALLOW_UNTESTED_VERSION: True,
+        },
     )
     await hass.async_block_till_done()
+    # The read tier flag lets the dry run through ...
     response = await _remove(hass, device_id=stale_device, confirm=False)
     assert response["result"] == "would_remove"
+    # ... but not a real removal (issue 98): that needs the write toggle.
+    await _refused(
+        hass,
+        "remove_fabric_untested_version_write",
+        device_id=stale_device,
+        dry_run=False,
+        confirm=True,
+    )
+    _nothing_sent(fake_matter_client)
+    hass.config_entries.async_update_entry(
+        enabled,
+        options={
+            **enabled.options,
+            OPT_ALLOW_UNTESTED_VERSION_WRITE: True,
+            OPT_UNTESTED_WRITE_VERSION: "99.0.1",
+        },
+    )
+    await hass.async_block_till_done()
+    response = await _remove(hass, device_id=stale_device, dry_run=False, confirm=True)
+    assert response["result"] == "removed"
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_refuses_without_the_only_console_confirmation(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_matter_client: RemovalMatterClient,
+    dry_run: bool,
+) -> None:
+    """Issue 115: a second, non entry UniFi console looks the same."""
+    hass.config_entries.async_update_entry(
+        enabled,
+        options={OPT_ALLOW_FABRIC_REMOVAL: True, CONF_WRITE_MODE: WRITE_MODE_API},
+    )
+    await hass.async_block_till_done()
+    await _refused(
+        hass,
+        "remove_fabric_only_console_unconfirmed",
+        device_id=stale_device,
+        dry_run=dry_run,
+        confirm=True,
+    )
+    _nothing_sent(fake_matter_client)
+
+
+async def test_refuses_when_another_entry_exists(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_matter_client: RemovalMatterClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = MockConfigEntry(domain=DOMAIN, data={}, entry_id="other-entry")
+    other.add_to_hass(hass)
+    # Scope alone would refuse first; force the device in scope.
+    manager = enabled.runtime_data.sync_manager
+    monkeypatch.setattr(manager, "ownership", lambda node: Ownership.IN)
+    await _refused(
+        hass,
+        "remove_fabric_several_entries",
+        config_entry_id=enabled.entry_id,
+        device_id=stale_device,
+        dry_run=True,
+        confirm=False,
+    )
+    _nothing_sent(fake_matter_client)
+
+
+async def test_untested_write_toggle_bound_to_another_version_refuses(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: RemovalMatterClient,
+) -> None:
+    fake_unifi.version = "99.0.2"
+    hass.config_entries.async_update_entry(
+        enabled,
+        options={
+            **enabled.options,
+            OPT_ALLOW_UNTESTED_VERSION_WRITE: True,
+            OPT_UNTESTED_WRITE_VERSION: "99.0.1",
+        },
+    )
+    await hass.async_block_till_done()
+    await _refused(
+        hass,
+        "remove_fabric_untested_version_write",
+        device_id=stale_device,
+        dry_run=False,
+        confirm=True,
+    )
+    _nothing_sent(fake_matter_client)
+
+
+async def test_removal_refused_when_write_mode_is_not_api(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_matter_client: RemovalMatterClient,
+) -> None:
+    hass.config_entries.async_update_entry(
+        enabled,
+        options={OPT_ALLOW_FABRIC_REMOVAL: True, OPT_ONLY_UNIFI_CONSOLE: True},
+    )
+    await hass.async_block_till_done()
+    await _refused(
+        hass,
+        "write_mode_not_enabled",
+        device_id=stale_device,
+        dry_run=False,
+        confirm=True,
+    )
+    _nothing_sent(fake_matter_client)
+    # A dry run changes nothing and stays allowed.
+    response = await _remove(hass, device_id=stale_device, confirm=False)
+    assert response["result"] == "would_remove"
+
+
+async def test_removal_refused_when_write_is_latched(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_matter_client: RemovalMatterClient,
+) -> None:
+    await enabled.runtime_data.store.async_latch_write("fabric_changed", "11.0.104")
+    await _refused(
+        hass,
+        "write_latched",
+        device_id=stale_device,
+        dry_run=False,
+        confirm=True,
+    )
+    _nothing_sent(fake_matter_client)
+    response = await _remove(hass, device_id=stale_device, confirm=False)
+    assert response["result"] == "would_remove"
+
+
+@pytest.mark.parametrize("uptime", ["restarted", "unknown"])
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_refuses_when_console_just_restarted_or_uptime_unknown(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: RemovalMatterClient,
+    uptime: str,
+    dry_run: bool,
+) -> None:
+    fake_unifi.started_at = sync.dt_util.utcnow() if uptime == "restarted" else None
+    await _refused(
+        hass,
+        "remove_fabric_console_unsettled",
+        device_id=stale_device,
+        dry_run=dry_run,
+        confirm=True,
+    )
+    _nothing_sent(fake_matter_client)
+
+
+async def test_removal_allowed_once_console_has_settled(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_unifi: FakeUnifiClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    fake_unifi.started_at = sync.dt_util.utcnow()
+    await _refused(
+        hass, "remove_fabric_console_unsettled", device_id=stale_device, confirm=False
+    )
+    freezer.tick(timedelta(minutes=16))
+    response = await _remove(hass, device_id=stale_device, confirm=False)
+    assert response["result"] == "would_remove"
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_refuses_empty_node_list_while_clients_are_listed(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: RemovalMatterClient,
+    dry_run: bool,
+) -> None:
+    assert fake_unifi.clients
+    fake_unifi.matter_nodes = []
+    await _refused(
+        hass,
+        "remove_fabric_node_list_empty",
+        device_id=stale_device,
+        dry_run=dry_run,
+        confirm=True,
+    )
+    _nothing_sent(fake_matter_client)
+
+
+async def test_removal_leaves_a_durable_record_without_ids(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_matter_client: RemovalMatterClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    events: list[Any] = []
+    hass.bus.async_listen(EVENT_FABRIC_REMOVED, events.append)
+    await _remove(hass, device_id=stale_device, confirm=False)
+    await hass.async_block_till_done()
+    assert events == []  # a dry run changes nothing and records nothing
+    caplog.set_level(logging.DEBUG)
+    await _remove(hass, device_id=stale_device, dry_run=False, confirm=True)
+    await hass.async_block_till_done()
+    (event,) = events
+    assert event.data == {
+        "entry_id": enabled.entry_id,
+        "device": "Stale plug x",
+        "result": "removed",
+        "error": None,
+    }
+    assert _leaks(str(event.data)) == []
+    assert "Stale plug x" in caplog.text
+    assert enabled.entry_id in caplog.text
+    assert _leaks(caplog.text) == []
 
 
 async def test_refuses_with_pending_attempt(
@@ -1239,6 +1492,7 @@ async def test_reports_write_runs_and_autosync_never_remove(
         enabled,
         options={
             OPT_ALLOW_FABRIC_REMOVAL: True,
+            OPT_ONLY_UNIFI_CONSOLE: True,
             CONF_WRITE_MODE: WRITE_MODE_API,
             OPT_AUTO_SYNC: True,
         },

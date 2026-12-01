@@ -67,6 +67,7 @@ async def test_diagnostics_redacted(
     ):
         assert secret not in text, secret
     assert diag["entry"]["data"]["password"] == "**REDACTED**"
+    assert diag["entry"]["data"]["site"] == "**REDACTED**"
     assert diag["report"]["results"][0]["node_id"] == "**REDACTED**"
     assert diag["report"]["only_in_unifi"][0]["ipv6_addresses"] == "**REDACTED**"
     assert diag["stored_mapping_count"] == 1
@@ -133,6 +134,7 @@ async def test_diagnostics_redacts_notify_target(
 # one is redacted, and that dropping one from TO_REDACT is detected.
 SENSITIVE_KEYS = (
     "host",
+    "site",
     "username",
     "password",
     "fingerprint",

@@ -22,6 +22,7 @@ from .const import (
     AUTO_SYNC_INTERVAL_DEFAULT,
     CONF_ENTRY_LABEL,
     CONF_FINGERPRINT,
+    CONF_SITE,
     CONF_THREAD_NETWORK,
     CONF_WRITE_MODE,
     CONSOLE_MIN_UPTIME,
@@ -51,6 +52,8 @@ TO_REDACT = {
     CONF_USERNAME,
     CONF_PASSWORD,
     CONF_FINGERPRINT,
+    # The site name is often a user chosen place or customer name.
+    CONF_SITE,
     # Thread network names are labels the user chose: kept out as well.
     CONF_THREAD_NETWORK,
     CONF_ENTRY_LABEL,

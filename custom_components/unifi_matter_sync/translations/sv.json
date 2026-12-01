@@ -140,6 +140,7 @@
           "clear_pending": "Rensa väntande tilläggsförsök för dessa enheter",
           "allow_untested_version_write": "Tillåt skrivning på en otestad UniFi Network-version",
           "allow_fabric_removal": "Tillåt borttagning av inaktuella UniFi-nätverksstrukturer",
+          "fabric_removal_only_console": "Detta är min enda UniFi-konsol",
           "clear_add_records": "Rensa tilläggsposter för dessa enheter",
           "auto_sync": "Automatisk synkronisering",
           "auto_sync_interval": "Intervall för automatisk synkronisering",
@@ -155,6 +156,7 @@
           "clear_pending": "Ett misslyckat tillägg blockerar enheten i 30 minuter, och ett tillägg med okänt resultat blockerar den tills en senare körning hittar den i UniFi. Välj bara enheter du har kontrollerat i UniFi-gränssnittet. Övriga enheter förblir blockerade.",
           "allow_untested_version_write": "Låter skrivläget lägga till enheter på en otestad version. Inställningen binds till den första otestade versionen den används på och stängs av av sig själv när den upptäckta versionen ändras. Av som standard.",
           "allow_fabric_removal": "Av som standard. Låter åtgärden remove_stale_fabric ta bort UniFis nätverksstruktur (tillverkar-id 5587) från en namngiven enhet som en ny kontroll hittar i tillståndet stale_unifi_fabric. Den körs aldrig automatiskt. Det här är den enda funktionen som ändrar en enhet. En borttagen nätverksstruktur kan inte återställas: UniFi måste lägga till enheten igen.",
+          "fabric_removal_only_console": "Av som standard. Krävs utöver 'Tillåt borttagning av inaktuella UniFi-nätverksstrukturer'. Bekräftar att ingen annan UniFi-konsol (inte heller en som inte är inlagd i Home Assistant) styr dina Matter-enheter, eftersom en enhet inte visar vilken konsol som äger en UniFi-nätverksstruktur. Om en annan konsols nätverksstruktur tas bort förlorar den konsolen enheten.",
           "auto_sync": "Av som standard. När den är på körs en synkronisering 5 minuter efter att den slagits på eller efter att Home Assistant startat, och sedan med det valda intervallet. Med skrivläget api lägger den till högst en bekräftad saknad enhet per körning, annars körs bara rapporten. Efter ett misslyckat automatiskt tillägg pausar automatiska tillägg sig själva och ett reparationsärende förklarar varför. Rapporter fortsätter att köras. Under pausen visas den här inställningen som av: slå på den igen och spara för att återuppta. Om du sparar den som av behålls pausen (och automatisk synkronisering stängs av).",
           "auto_sync_interval": "Hur ofta den automatiska synkroniseringen körs. Används bara när automatisk synkronisering är på.",
           "clear_add_records": "En enhet som lagts till av den här integrationen, eller som har en sparad koppling, läggs aldrig till automatiskt igen. Välj bara enheter du har kontrollerat i UniFi-gränssnittet. Kopplingar vars UniFi-klient fortfarande listas behålls. UniFi listar oftast enheter som lagts till på det här sättet som Node N, så en rensad enhet matchas inte på namn igen. Koppla den manuellt om den fortfarande finns i UniFi.",
@@ -437,6 +439,21 @@
     },
     "remove_fabric_untested_version": {
       "message": "UniFi Network {version} är otestad. Slå först på 'Tillåt rapporter på en otestad UniFi Network-version'. Inget har ändrats."
+    },
+    "remove_fabric_only_console_unconfirmed": {
+      "message": "En enhets nätverksstrukturtabell visar inte vilken UniFi-konsol som äger en UniFi-nätverksstruktur. Slå på 'Detta är min enda UniFi-konsol' i integrationens inställningar för att bekräfta att ingen annan konsol styr dina enheter. Inget har ändrats."
+    },
+    "remove_fabric_several_entries": {
+      "message": "Mer än en UniFi Matter Sync-post finns, så UniFi-nätverksstrukturen kan tillhöra den andra konsolen. Borttagning tillåts bara med en enda post. Inget har ändrats."
+    },
+    "remove_fabric_untested_version_write": {
+      "message": "Skrivningar på UniFi Network {version} kräver 'Tillåt skrivningar på en otestad UniFi Network-version' i integrationens inställningar, som för alla andra skrivningar. Inget har ändrats."
+    },
+    "remove_fabric_console_unsettled": {
+      "message": "UniFi Network-applikationen har nyss startat eller så är drifttiden okänd. Vänta minst 15 minuter efter att den är igång och försök igen. Inget har ändrats."
+    },
+    "remove_fabric_node_list_empty": {
+      "message": "UniFi listar Thread-klienter men inga Matter-noder, vilket ser ut som en delvis inläst applikation. Vänta och försök igen. Inget har ändrats."
     },
     "remove_fabric_unifi_unreadable": {
       "message": "UniFis klientlista eller lista över Matter-noder kunde inte läsas, så det är inte bevisat att UniFi har tappat den här enheten. Inget har ändrats."

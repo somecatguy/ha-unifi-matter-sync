@@ -101,8 +101,9 @@ def verify_removed(after: FabricTable | None, own_index: int) -> RemovalResult:
 RESULT_MESSAGES: dict[RemovalResult, str] = {
     RemovalResult.WOULD_REMOVE: (
         "Dry run: this device would have UniFi's stale fabric (vendor id "
-        "5587) removed. Nothing was sent. Call again with dry_run false and "
-        "confirm true to remove it."
+        "5587) removed. Nothing was sent. This assumes your only UniFi console "
+        "is the one in this entry: a fabric of a second console looks the same. "
+        "Call again with dry_run false and confirm true to remove it."
     ),
     RemovalResult.REMOVED: (
         "UniFi's stale fabric was removed from the device; a fresh read of "
