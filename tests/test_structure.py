@@ -52,7 +52,10 @@ def test_service_device_name_is_translated() -> None:
 
     from custom_components.unifi_matter_sync.entity import service_device_info
 
-    info = service_device_info(SimpleNamespace(entry_id="e1"))  # type: ignore[arg-type]
+    # Issue 16: the helper reads the entry data (an entry with a label is
+    # named after it); an entry without one keeps the original name.
+    entry = SimpleNamespace(entry_id="e1", data={}, title="UniFi Matter Sync")
+    info = service_device_info(entry)  # type: ignore[arg-type]
     assert "name" not in info
     assert info["translation_key"] == "service"
     strings = json.loads((COMPONENT / "strings.json").read_text())

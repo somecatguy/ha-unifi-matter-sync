@@ -1,5 +1,10 @@
 sync:
   fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_matter_sync
     dry_run:
       required: false
       default: true
@@ -27,6 +32,11 @@ sync:
 
 generate_share_code:
   fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_matter_sync
     device_id:
       required: true
       selector:
@@ -39,10 +49,20 @@ generate_share_code:
         boolean:
 
 doctor:
-  fields: {}
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_matter_sync
 
 guide_sleepy_device:
   fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_matter_sync
     device_id:
       required: true
       selector:
@@ -51,6 +71,11 @@ guide_sleepy_device:
 
 remove_stale_fabric:
   fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_matter_sync
     device_id:
       required: true
       selector:

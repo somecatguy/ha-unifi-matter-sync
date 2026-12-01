@@ -281,7 +281,8 @@ def test_pause_issue_id_matches_the_description() -> None:
     assert "Automatic adds paused" in text
     strings_json = json.loads((COMPONENT / "strings.json").read_text())
     title = strings_json["issues"][ISSUE_AUTO_SYNC_PAUSED]["title"]
-    assert title == "Automatic adds paused"
+    # Issue 16: the title names the entry.
+    assert title == "Automatic adds paused ({entry})"
 
 
 def test_hacs_and_hassfest_are_unaffected() -> None:

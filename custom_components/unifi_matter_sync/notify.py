@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from .const import NOTIFICATION_ID
 from .display import display_name, plain_text
 from .models import MatchResult, MatchState, MatchStrength, SyncReport
+from .scope import LEGACY_IDS, EntryIds
 
 TITLE = "UniFi Matter Sync report"
 
@@ -52,6 +53,12 @@ def render_report(report: SyncReport) -> str:
         f"stale UniFi fabric: {report.count(MatchState.STALE_UNIFI_FABRIC)}, "
         f"skipped: {report.count(MatchState.SKIPPED)}."
     )
+    if report.out_of_scope:
+        lines.append("")
+        lines.append(
+            "Matter nodes of another Thread network, not compared: "
+            f"{report.out_of_scope}."
+        )
     if report.ipv6_evidence is not None:
         lines.append("")
         lines.append(f"{report.ipv6_evidence.summary()}.")
@@ -94,8 +101,13 @@ def render_report(report: SyncReport) -> str:
     return "\n".join(lines)
 
 
-def async_publish_report(hass: HomeAssistant, report: SyncReport) -> None:
-    """Create or update the single report notification."""
+def async_publish_report(
+    hass: HomeAssistant, report: SyncReport, ids: EntryIds = LEGACY_IDS
+) -> None:
+    """Create or update the entry's report notification."""
     persistent_notification.async_create(
-        hass, render_report(report), title=TITLE, notification_id=NOTIFICATION_ID
+        hass,
+        render_report(report),
+        title=ids.notification_title(TITLE),
+        notification_id=ids.notification(NOTIFICATION_ID),
     )

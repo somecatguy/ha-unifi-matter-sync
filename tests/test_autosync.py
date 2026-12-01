@@ -414,7 +414,12 @@ async def test_each_failure_pauses_adds_and_reports_keep_running(
     assert store.auto_pause == {"reason": reason, "code": code}
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_AUTO_SYNC_PAUSED)
     assert issue is not None
-    assert issue.translation_placeholders == {"reason": reason, "code": code or "none"}
+    # Issue 16: every entry specific issue names its entry.
+    assert issue.translation_placeholders == {
+        "reason": reason,
+        "code": code or "none",
+        "entry": "UniFi Matter Sync",
+    }
     note = pn._async_get_or_create_notifications(hass)[AUTO_NOTIFICATION_ID]
     assert note["message"].startswith(
         f"Globe lamp: {reason}" + (f" ({code})" if code else "")
@@ -500,6 +505,7 @@ async def test_saving_off_while_paused_keeps_the_pause(
     assert issue.translation_placeholders == {
         "reason": "failed",
         "code": "COMMISSIONING_REJECTED",
+        "entry": "UniFi Matter Sync",
     }
     assert api_auto.options[OPT_AUTO_SYNC] is False
     assert api_auto.options[OPT_HEALTH_INTERVAL] == 10

@@ -646,6 +646,7 @@ async def test_latch_degrades_to_guidance_and_blocks_writes(
     assert issue.translation_placeholders == {
         "reason": "http_405",
         "version": "11.0.104",
+        "entry": "UniFi Matter Sync",
     }
     store = api_entry.runtime_data.store
     assert store.write_latch == {"reason": "http_405", "version": "11.0.104"}

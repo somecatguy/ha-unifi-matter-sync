@@ -65,6 +65,7 @@ from .const import (
     TEST_NODE_ID_MIN,
 )
 from .models import HaMatterNode
+from .scope import clean_network
 from .unifi.api import MatterShareCode, sanitize_error_code
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,6 +81,9 @@ _POWER_SOURCE_CLUSTER = 47
 _POWER_SOURCE_BATTERY_BIT = 0x02
 _ICD_MANAGEMENT_CLUSTER = 70
 _FEATURE_MAP_ATTRIBUTE = 65532
+# Thread Network Diagnostics NetworkName: which Thread network the node is
+# on, used only to tell which config entry is responsible for it.
+_THREAD_NETWORK_NAME = "0/53/2"
 _SUPPORTED_FABRICS = "0/62/2"
 _COMMISSIONED_FABRICS = "0/62/3"
 # GeneralDiagnostics NetworkInterfaces. Struct field ids: 6 IPv6Addresses
@@ -268,6 +272,10 @@ class MatterPreflight:
     ipv6_nodes: int = 0
     unavailable: int = 0
     fabric: str | None = field(default=None, repr=False)
+    # Thread nodes per reported Thread network name, and how many report
+    # none. Used by the doctor for counts only; names are never shown.
+    networks: Mapping[str, int] = field(default_factory=dict, repr=False)
+    no_network: int = 0
 
 
 def preflight(hass: HomeAssistant) -> MatterPreflight:
@@ -285,7 +293,8 @@ def preflight(hass: HomeAssistant) -> MatterPreflight:
         raw_nodes = list(client.get_nodes())
     except Exception:  # noqa: BLE001 - unverified client API, unknown
         return MatterPreflight(loaded=loaded, client=True, readable=False)
-    thread = ipv6_count = unavailable = 0
+    thread = ipv6_count = unavailable = no_network = 0
+    networks: dict[str, int] = {}
     node_ids: list[int] = []
     for raw in raw_nodes:
         node_id = getattr(raw, "node_id", None)
@@ -300,6 +309,10 @@ def preflight(hass: HomeAssistant) -> MatterPreflight:
         ):
             continue
         thread += 1
+        if (network := thread_network_name(attributes)) is None:
+            no_network += 1
+        else:
+            networks[network] = networks.get(network, 0) + 1
         if not bool(getattr(raw, "available", False)):
             unavailable += 1
         if parse_network_interfaces(
@@ -314,6 +327,8 @@ def preflight(hass: HomeAssistant) -> MatterPreflight:
         ipv6_nodes=ipv6_count,
         unavailable=unavailable,
         fabric=_fabric_of(hass, client, node_ids),
+        networks=networks,
+        no_network=no_network,
     )
 
 
@@ -942,9 +957,15 @@ async def async_get_nodes(
                 ),
                 unifi_fabric=unifi_fabric,
                 fabric_count=fabric_count,
+                thread_network=thread_network_name(attributes),
             )
         )
     return nodes
+
+
+def thread_network_name(attributes: Mapping[str, Any]) -> str | None:
+    """Return the cached Thread network name of a node, None when unknown."""
+    return clean_network(attributes.get(_THREAD_NETWORK_NAME))
 
 
 def _opt_int(value: Any) -> int | None:

@@ -97,6 +97,7 @@ async def test_setup_recreates_the_pause_issue_from_the_store(
     assert issue.translation_placeholders == {
         "reason": "failed",
         "code": "COMMISSIONING_REJECTED",
+        "entry": "UniFi Matter Sync",
     }
     assert registry.async_get_issue(DOMAIN, ISSUE_WRITE_UNSUPPORTED) is None
 
@@ -112,7 +113,11 @@ async def test_setup_pause_without_code_uses_none(
     await _setup(hass, config_entry, fake_unifi)
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_AUTO_SYNC_PAUSED)
     assert issue is not None
-    assert issue.translation_placeholders == {"reason": "timeout", "code": "none"}
+    assert issue.translation_placeholders == {
+        "reason": "timeout",
+        "code": "none",
+        "entry": "UniFi Matter Sync",
+    }
 
 
 async def test_setup_recreates_the_latch_issue_from_the_store(
@@ -134,6 +139,7 @@ async def test_setup_recreates_the_latch_issue_from_the_store(
     assert issue.translation_placeholders == {
         "reason": "http_403",
         "version": "11.0.104",
+        "entry": "UniFi Matter Sync",
     }
     assert registry.async_get_issue(DOMAIN, ISSUE_AUTO_SYNC_PAUSED) is None
 

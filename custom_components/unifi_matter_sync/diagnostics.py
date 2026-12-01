@@ -20,7 +20,9 @@ from .const import (
     AUTO_ADD_MIN_RUNS,
     AUTO_ADD_MIN_SPAN,
     AUTO_SYNC_INTERVAL_DEFAULT,
+    CONF_ENTRY_LABEL,
     CONF_FINGERPRINT,
+    CONF_THREAD_NETWORK,
     CONF_WRITE_MODE,
     CONSOLE_MIN_UPTIME,
     DOMAIN,
@@ -42,12 +44,16 @@ from .const import (
 from .coordinator import UnifiMatterSyncConfigEntry
 from .health import ThreadHealthCoordinator
 from .models import MatchState
+from .scope import other_entries
 
 TO_REDACT = {
     CONF_HOST,
     CONF_USERNAME,
     CONF_PASSWORD,
     CONF_FINGERPRINT,
+    # Thread network names are labels the user chose: kept out as well.
+    CONF_THREAD_NETWORK,
+    CONF_ENTRY_LABEL,
     OPT_MANUAL_MAPPINGS,
     OPT_IGNORED_DEVICES,
     OPT_NOTIFY_SERVICE,
@@ -283,6 +289,17 @@ async def async_get_config_entry_diagnostics(
                 "pause": dict(pause) if (pause := data.store.auto_pause) else None,
             },
             "thread_health": _health_counts(data.health),
+            # Issue 16: booleans, counts and keywords only, never a name.
+            "scope": {
+                "thread_network_set": (view := data.sync_manager.scope()).own
+                is not None,
+                "other_entries": len(other_entries(hass, entry.entry_id)),
+                "ids_carry_entry": not data.sync_manager.ids.legacy,
+                "write_block": view.write_block(),
+                "out_of_scope_last_report": report.out_of_scope
+                if report is not None
+                else None,
+            },
         },
         TO_REDACT,
     )

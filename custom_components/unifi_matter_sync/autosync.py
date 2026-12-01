@@ -102,6 +102,9 @@ ADDS_OFF_AUTO_SYNC = "auto_sync_off"
 ADDS_OFF_REPORT_ONLY = "report_only"
 ADDS_OFF_LATCHED = "write_latched"
 ADDS_OFF_PAUSED = "adds_paused"
+# More than one entry and this one has no Thread network scope of its own
+# (issue 16): unknown scope means unknown evidence, so nothing is added.
+ADDS_OFF_SCOPE = "thread_scope"
 # At most this many devices are explained on the sensor; the rest are counted.
 MAX_EXPLAINED_DEVICES = 20
 # Write run outcomes that mean the device was skipped, and the reason keyword.
@@ -369,6 +372,8 @@ class AutoSync:
             return ADDS_OFF_REPORT_ONLY
         if not data.sync_manager.write_enabled:
             return ADDS_OFF_LATCHED
+        if data.sync_manager.scope_write_block() is not None:
+            return ADDS_OFF_SCOPE
         if data.store.auto_pause is not None:
             return ADDS_OFF_PAUSED
         return None
@@ -414,7 +419,9 @@ class AutoSync:
 
     def _reauth(self, reason: str) -> None:
         if reason == "certificate_changed":
-            async_create_certificate_issue(self._hass)
+            async_create_certificate_issue(
+                self._hass, self._entry.runtime_data.sync_manager.ids
+            )
         self._entry.async_start_reauth(self._hass)
 
     async def _async_after_apply(self, applied: ApplyReport) -> str:
@@ -439,7 +446,9 @@ class AutoSync:
 
     async def _async_pause(self, reason: str, code: str | None) -> None:
         await self._entry.runtime_data.store.async_pause_auto(reason, code)
-        async_create_auto_paused_issue(self._hass, reason, code)
+        async_create_auto_paused_issue(
+            self._hass, reason, code, self._entry.runtime_data.sync_manager.ids
+        )
         _LOGGER.warning("Automatic adds paused: %s", reason)
 
     def _notify_add(self, name: str, outcome: ApplyOutcome, code: str | None) -> None:
@@ -451,8 +460,12 @@ class AutoSync:
                 ". Automatic adds are paused; see the repair issue. Reports keep "
                 "running."
             )
+        ids = self._entry.runtime_data.sync_manager.ids
         persistent_notification.async_create(
-            self._hass, text, title=AUTO_TITLE, notification_id=AUTO_NOTIFICATION_ID
+            self._hass,
+            text,
+            title=ids.notification_title(AUTO_TITLE),
+            notification_id=ids.notification(AUTO_NOTIFICATION_ID),
         )
 
     def _finish(

@@ -394,7 +394,7 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
             networks = await self._async_networks()
             outcome = await self._sync_manager.async_match_for_health(clients)
         except UnifiCertificateChanged as err:
-            async_create_certificate_issue(self.hass)
+            async_create_certificate_issue(self.hass, self._sync_manager.ids)
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="certificate_changed"
             ) from err
@@ -415,6 +415,15 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         if self._failures:
             self._failures = 0
             self.update_interval = self._interval
+        own = self._sync_manager.scope().own
+        if own is not None:
+            # Issue 16: the network sensors and the topology show the entry's
+            # own Thread network only. A client without a network name stays.
+            if networks is not None:
+                networks = tuple(n for n in networks if n.name == own)
+            clients = [
+                c for c in clients if c.network_name is None or c.network_name == own
+            ]
         data = build_health_data(outcome, clients, networks)
         return replace(data, stale_keys=self._stale_keys(frozenset(data.devices)))
 

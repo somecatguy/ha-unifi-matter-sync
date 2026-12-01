@@ -20,6 +20,7 @@ from .const import (
     AUTO_NOTIFICATION_ID,
     DOCTOR_NOTIFICATION_ID,
     DOMAIN,
+    GUIDE_NOTIFICATION_ID,
     ISSUE_CERTIFICATE_CHANGED,
     LATCH_STORE_RESET,
     NOTIFICATION_ID,
@@ -34,9 +35,11 @@ from .events import MissingTracker
 from .health import ThreadHealthCoordinator
 from .issues import (
     async_create_certificate_issue,
-    async_delete_all_issues,
+    async_delete_entry_issues,
+    async_sync_scope_issue,
     async_sync_state_issues,
 )
+from .scope import entry_ids, other_entries, scope_view
 from .services import async_setup_services
 from .store import MappingStore
 from .sync import SyncManager
@@ -62,13 +65,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(
     hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry
 ) -> bool:
-    """Set up from a config entry. Only logs in; no report runs at startup."""
+    """Set up from a config entry. Only logs in; no report runs at startup.
+
+    Every repair issue and notification it touches is this entry's own
+    (scope.EntryIds): a setup or reload never deletes another entry's.
+    """
+    ids = entry_ids(entry)
     client = async_create_unifi_client(hass, entry.data)
     try:
         await client.async_login()
     except UnifiCertificateChanged as err:
         await client.async_close()
-        async_create_certificate_issue(hass)
+        async_create_certificate_issue(hass, ids)
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="certificate_changed"
         ) from err
@@ -82,7 +90,7 @@ async def async_setup_entry(
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="cannot_connect"
         ) from err
-    ir.async_delete_issue(hass, DOMAIN, ISSUE_CERTIFICATE_CHANGED)
+    ir.async_delete_issue(hass, DOMAIN, ids.issue(ISSUE_CERTIFICATE_CHANGED))
 
     store = MappingStore(hass, entry.entry_id)
     await store.async_load()
@@ -97,7 +105,9 @@ async def async_setup_entry(
         entry.options,
         entry_data=entry.data,
         options_updater=_update_options,
-        tracker=MissingTracker(hass, entry.entry_id, store, lambda: entry.options),
+        tracker=MissingTracker(hass, entry.entry_id, store, lambda: entry.options, ids),
+        ids=ids,
+        scope=lambda: scope_view(hass, entry),
     )
     if (
         entry.options.get(OPT_WRITE_HISTORY)
@@ -109,7 +119,10 @@ async def async_setup_entry(
         await sync_manager.async_latch(LATCH_STORE_RESET, None)
     # The pause and the latch survive restarts in the store, their repair
     # issues do not: recreate (or delete) them from the stored state.
-    async_sync_state_issues(hass, store.auto_pause, store.write_latch)
+    async_sync_state_issues(hass, store.auto_pause, store.write_latch, ids)
+    # More than one entry: an entry without its own Thread network scope is
+    # report only, and says so right away (issue 16).
+    async_sync_scope_issue(hass, scope_view(hass, entry).write_block(), ids)
     coordinator = UnifiMatterSyncCoordinator(hass, entry, sync_manager)
     auto_sync = AutoSync(hass, entry)
     health = ThreadHealthCoordinator(hass, entry, client, sync_manager)
@@ -162,15 +175,21 @@ async def async_unload_entry(
 async def async_remove_entry(
     hass: HomeAssistant, entry: UnifiMatterSyncConfigEntry
 ) -> None:
-    """Remove what the entry left behind: storage, repairs and notifications.
+    """Remove what this entry left behind: storage, repairs and notifications.
 
-    Nothing is changed in UniFi or Matter: devices added to UniFi stay there.
+    Only this entry's own store, repair issues and notifications go; another
+    entry's stay (issue 16). Nothing is changed in UniFi or Matter: devices
+    added to UniFi stay there.
     """
+    ids = entry_ids(entry)
     await MappingStore(hass, entry.entry_id).async_remove()
-    async_delete_all_issues(hass)
+    async_delete_entry_issues(
+        hass, ids, last_entry=not other_entries(hass, entry.entry_id)
+    )
     for notification_id in (
         NOTIFICATION_ID,
         AUTO_NOTIFICATION_ID,
         DOCTOR_NOTIFICATION_ID,
+        GUIDE_NOTIFICATION_ID,
     ):
-        persistent_notification.async_dismiss(hass, notification_id)
+        persistent_notification.async_dismiss(hass, ids.notification(notification_id))

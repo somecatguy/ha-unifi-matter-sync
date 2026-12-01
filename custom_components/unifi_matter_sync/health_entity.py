@@ -27,6 +27,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import UnifiMatterSyncConfigEntry
+from .entity import device_name_keys
 from .health import DeviceHealth, ThreadHealthCoordinator
 from .unifi.api import ThreadNetwork
 
@@ -38,10 +39,14 @@ type DeviceEntityFactory = Callable[
 
 def thread_network_device_info(entry: UnifiMatterSyncConfigEntry) -> DeviceInfo:
     """Return the 'Thread network' device owned by this config entry."""
-    return DeviceInfo(
+    key, placeholders = device_name_keys(entry, "thread_network")
+    info = DeviceInfo(
         identifiers={(DOMAIN, f"{entry.entry_id}_thread_network")},
-        translation_key="thread_network",
+        translation_key=key,
     )
+    if placeholders is not None:
+        info["translation_placeholders"] = placeholders
+    return info
 
 
 def _device_entries(

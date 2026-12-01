@@ -49,6 +49,7 @@ from .const import (
     WRITE_MODE_REPORT_ONLY,
 )
 from .models import SyncReport
+from .scope import SCOPE_REQUIRED, SCOPE_SHARED, entry_ids, scope_view
 from .store import MappingStore
 from .unifi.api import (
     UnifiAuthError,
@@ -101,6 +102,7 @@ CHECKS: Final[dict[str, str]] = {
     "client_list": "UniFi Thread client list",
     "matter_node_list": "UniFi Matter node list",
     "thread_networks": "UniFi Thread networks",
+    "thread_scope": "Thread network scope",
     "unifi_role": "UniFi role",
     "write_mode": "Write mode",
     "automatic_sync": "Automatic sync",
@@ -205,6 +207,9 @@ class _Doctor:
         self._loaded = entry.state is ConfigEntryState.LOADED
         self._write_mode = _write_mode(entry)
         self._deadline = 0.0
+        # Filled by the Matter and UniFi checks for the scope check.
+        self._matter: matter_source.MatterPreflight | None = None
+        self._unifi_networks: frozenset[str] | None = None
 
     def _add(
         self,
@@ -229,6 +234,7 @@ class _Doctor:
         self._check_integration()
         self._check_matter()
         await self._check_unifi()
+        self._check_scope()
         self._check_settings()
         self._check_stale_fabric()
         return [self._checks[key] for key in CHECKS if key in self._checks]
@@ -252,6 +258,7 @@ class _Doctor:
 
     def _check_matter(self) -> None:
         matter = matter_source.preflight(self._hass)
+        self._matter = matter
         if not matter.readable:
             detail = (
                 "The Matter client did not list its nodes."
@@ -542,6 +549,7 @@ class _Doctor:
         if isinstance(err, UnifiCertificateChanged):
             return self._stop_on_certificate()
         if networks is not None:
+            self._unifi_networks = frozenset(n.name for n in networks)
             routers = sum(n.border_routers_online for n in networks)
             self._add(
                 "thread_networks",
@@ -630,6 +638,69 @@ class _Doctor:
                 "Nothing to do for report only mode.",
                 "unifi-account-permissions.md#permissions-by-mode",
             )
+
+    # ------------------------------------------------------------------ scope
+
+    def _check_scope(self) -> None:
+        """Report the entry's Thread network scope (issue 16). Counts only."""
+        view = scope_view(self._hass, self._entry)
+        block = view.write_block()
+        hint = (
+            "Open the integration, choose Reconfigure and pick this entry's "
+            "own Thread network."
+        )
+        docs = "multiple-consoles.md"
+        if block == SCOPE_REQUIRED:
+            self._add(
+                "thread_scope",
+                CheckStatus.PROBLEM,
+                "More than one UniFi entry is set up and this one has no Thread "
+                "network scope: missing devices are not reported and nothing "
+                "is added by this entry.",
+                hint,
+                docs,
+            )
+            return
+        if block == SCOPE_SHARED:
+            self._add(
+                "thread_scope",
+                CheckStatus.PROBLEM,
+                "Another UniFi entry has the same Thread network scope: devices "
+                "on that network are not reported missing or added by either.",
+                hint,
+                docs,
+            )
+            return
+        if view.own is None:
+            self._add(
+                "thread_scope",
+                CheckStatus.OK,
+                "One UniFi entry without a scope: every Matter Thread node is "
+                "compared.",
+            )
+            return
+        matter = self._matter
+        counts = (
+            f" {matter.networks.get(view.own, 0)} Matter Thread node(s) report "
+            f"it, {matter.no_network} report no Thread network name."
+            if matter is not None and matter.readable
+            else ""
+        )
+        if self._unifi_networks is not None and view.own not in self._unifi_networks:
+            self._add(
+                "thread_scope",
+                CheckStatus.WARNING,
+                "UniFi does not list the Thread network this entry is scoped "
+                "to." + counts,
+                hint,
+                docs,
+            )
+            return
+        self._add(
+            "thread_scope",
+            CheckStatus.OK,
+            "Scoped to one Thread network." + counts,
+        )
 
     # --------------------------------------------------------------- settings
 
@@ -739,10 +810,15 @@ class _Doctor:
 
 
 def _entry(hass: HomeAssistant) -> ConfigEntry:
+    """Return the only entry; refuse when there is none or several."""
     entries = hass.config_entries.async_entries(DOMAIN)
     if not entries:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="not_loaded"
+        )
+    if len(entries) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="entry_ambiguous"
         )
     return entries[0]
 
@@ -763,11 +839,12 @@ async def async_run_doctor(
         )
     async with lock:
         checks = await _Doctor(hass, entry).async_run()
+    ids = entry_ids(entry)
     persistent_notification.async_create(
         hass,
         render(checks),
-        title=NOTIFICATION_TITLE,
-        notification_id=DOCTOR_NOTIFICATION_ID,
+        title=ids.notification_title(NOTIFICATION_TITLE),
+        notification_id=ids.notification(DOCTOR_NOTIFICATION_ID),
     )
     counts: Mapping[str, int] = summarize(checks)["counts"]
     _LOGGER.debug(
