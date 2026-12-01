@@ -132,6 +132,7 @@
       },
       "settings": {
         "title": "Inställningar",
+        "description": "{notice}Ändra hur rapporter och skrivningar fungerar för den här konsolen.",
         "data": {
           "write_mode": "Skrivläge",
           "ignored_devices": "Ignorerade enheter",
@@ -336,6 +337,9 @@
     }
   },
   "exceptions": {
+    "update_failed": {
+      "message": "Uppdateringen misslyckades: {error}"
+    },
     "matter_unavailable": {
       "message": "Matter-integrationen eller dess klient är inte tillgänglig."
     },

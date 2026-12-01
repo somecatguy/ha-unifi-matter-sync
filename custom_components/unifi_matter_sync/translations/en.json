@@ -132,6 +132,7 @@
       },
       "settings": {
         "title": "Settings",
+        "description": "{notice}Change how reports and writes behave for this console.",
         "data": {
           "write_mode": "Write mode",
           "ignored_devices": "Ignored devices",
@@ -336,6 +337,9 @@
     }
   },
   "exceptions": {
+    "update_failed": {
+      "message": "The update failed: {error}"
+    },
     "matter_unavailable": {
       "message": "The Matter integration or its client is not available."
     },
