@@ -41,6 +41,7 @@ def test_protocol_methods_are_exactly_the_contract() -> None:
         "async_list_thread_networks",
         "async_probe_write_support",
         "async_add_matter_device",
+        "async_set_matter_node_name",
         "async_close",
     }
     names = {n for n in _public_methods(UnifiClientProtocol) if not n.startswith("_")}
@@ -60,6 +61,7 @@ def test_no_destructive_names_anywhere_in_unifi_package() -> None:
 
 def test_endpoint_allowlist_is_exact() -> None:
     nodes = "/proxy/network/v2/api/site/{site}/matter/nodes"
+    node = nodes + "/{node_id}"
     assert {
         ("POST", "/api/auth/login"),
         ("GET", "/proxy/network/api/s/{site}/stat/sysinfo"),
@@ -71,17 +73,31 @@ def test_endpoint_allowlist_is_exact() -> None:
         ("GET", nodes),
         ("GET", "/proxy/network/v2/api/site/{site}/thread-networks"),
         ("POST", nodes),
+        ("PUT", node),
     } == endpoints.ALLOWED_REQUESTS
-    # Exactly two mutating requests: the login and the single Matter add.
+    # Exactly three mutating requests: the login, the single Matter add and
+    # the single name PUT of one node.
     assert {
         ("POST", endpoints.LOGIN),
         ("POST", nodes),
+        ("PUT", node),
     } == endpoints.MUTATING_REQUESTS
     for method, path in endpoints.ALLOWED_REQUESTS:
         assert method == "GET" or (method, path) in endpoints.MUTATING_REQUESTS
-    # DELETE, PUT and PATCH cannot be expressed at all.
-    assert frozenset({"GET", "POST"}) == endpoints.ALLOWED_METHODS
+    # DELETE and PATCH cannot be expressed at all, and PUT only for the one
+    # node path.
+    assert frozenset({"GET", "POST", "PUT"}) == endpoints.ALLOWED_METHODS
     assert {m for m, _ in endpoints.ALLOWED_REQUESTS} <= endpoints.ALLOWED_METHODS
+    assert [p for m, p in endpoints.ALLOWED_REQUESTS if m == "PUT"] == [node]
+    assert [m for m, p in endpoints.ALLOWED_REQUESTS if p == node] == ["PUT"]
+
+
+def test_exactly_one_name_write_method() -> None:
+    # The one rename. Its name avoids the forbidden words on purpose, so this
+    # test (not the word list) is what keeps it to one method.
+    for cls in (UnifiClientProtocol, UnifiClient, FakeUnifiClient):
+        writers = [n for n in _public_methods(cls) if "node_name" in n]
+        assert writers == ["async_set_matter_node_name"], cls
 
 
 def test_client_source_has_no_write_verbs() -> None:

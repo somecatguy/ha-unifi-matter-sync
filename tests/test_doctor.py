@@ -373,8 +373,8 @@ def test_mutation_leak_is_caught() -> None:
 
 
 def test_allowlist_is_unchanged() -> None:
-    assert {m for m, _ in ALLOWED_REQUESTS} == {"GET", "POST"}
-    assert len(ALLOWED_REQUESTS) == 6
+    assert {m for m, _ in ALLOWED_REQUESTS} == {"GET", "POST", "PUT"}
+    assert len(ALLOWED_REQUESTS) == 7
 
 
 async def test_mutation_untested_version_gate(

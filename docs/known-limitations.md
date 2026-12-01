@@ -94,9 +94,18 @@ what is unverified and what is known not to work.
   shape of the command's answer, and how long a device takes to drop the
   fabric. Any of these failing makes the action refuse or report `unknown`,
   never remove another fabric.
-- UniFi has no known rename endpoint, so UniFi picks the name of an added
-  device. Rename it in the UniFi UI if you like; matching keeps working
-  through the stored mapping.
+- UniFi picks the name of an added device (an add request sends no name).
+  The opt in `sync_names` action ([Name sync](name-sync.md)) can copy the
+  Home Assistant name afterwards. **Name sync is verified only against
+  fakes.** The request is the maintainer's capture from the UniFi UI, but
+  not verified by the integration on a console: UniFi's response body and
+  status, the lowest account role, the maximum name length and allowed
+  characters (64 characters is a conservative guess), what an empty name
+  does, whether the Thread client list shows the new name and whether
+  `name` or `display_name` of the node list reflects it are all unknown.
+  After a change the integration reads the node list and says whether the
+  name changed; it never retries. Wi-Fi clients and areas are not synced. With name sync on, Home Assistant
+  overwrites names you set in UniFi.
 - **Console uptime** for the automatic add debounce is the `uptime` field of
   `stat/sysinfo`. That it exists on Network 11.0.104 and restarts with the
   Network application (and not only with the console) is not verified live.

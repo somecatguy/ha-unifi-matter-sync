@@ -20,12 +20,14 @@ refused by the client itself.
 | `GET /proxy/network/v2/api/site/{site}/thread-networks` | Thread network name, channel, device count and border routers for the Thread health sensors. Sent every health interval (default 5 minutes) while Thread health polling is on, which it is by default, see [Thread health](thread-health.md) | Report only and write mode |
 | `GET /proxy/network/v2/api/site/{site}/matter/nodes` | Presence evidence for every report (optional, see [UniFi nodes without a live client](matching.md#unifi-nodes-without-a-live-client)); in write mode also check for an add in progress and follow the add | Report only (optional) and write mode |
 | `POST /proxy/network/v2/api/site/{site}/matter/nodes` | Add exactly one device with a pairing code | Write mode only |
+| `PUT /proxy/network/v2/api/site/{site}/matter/nodes/{node_id}` | Set the name of one Matter node, body exactly `{"name": <text>}`. Only the opt in [Name sync](name-sync.md), one request per node, never retried | Write mode and the name sync option. The lowest role is not verified; Site Admin is assumed |
 
 A test compares this table with the client's request allowlist, so a request
 cannot be added to the code without being listed here.
 
-The integration never deletes, renames or edits anything in UniFi. It does not
-touch firewall rules, networks, other administrators or any setting.
+The integration never deletes anything in UniFi. Its only edit is the opt in
+name of one Matter node (the `PUT` above, off by default). It does not touch
+firewall rules, networks, other administrators or any setting.
 
 ## Permissions by mode
 

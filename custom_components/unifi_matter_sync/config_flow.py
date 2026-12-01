@@ -72,6 +72,7 @@ from .const import (
     OPT_HEALTH_POLLING,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
+    OPT_NAME_SYNC,
     OPT_NOTIFY_SERVICE,
     OPT_ONLY_UNIFI_CONSOLE,
     OPT_SLEEPY_MODELS,
@@ -875,6 +876,8 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             risks.append("risk_fabric_removal")
         if flat.get(OPT_ONLY_UNIFI_CONSOLE) and not options.get(OPT_ONLY_UNIFI_CONSOLE):
             risks.append("risk_only_console")
+        if flat.get(OPT_NAME_SYNC) and not options.get(OPT_NAME_SYNC):
+            risks.append("risk_name_sync")
         return risks
 
     async def async_step_confirm_risky(
@@ -959,6 +962,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             ),
             OPT_ALLOW_FABRIC_REMOVAL: bool(flat.get(OPT_ALLOW_FABRIC_REMOVAL, False)),
             OPT_ONLY_UNIFI_CONSOLE: bool(flat.get(OPT_ONLY_UNIFI_CONSOLE, False)),
+            OPT_NAME_SYNC: bool(flat.get(OPT_NAME_SYNC, False)),
             OPT_AUTO_SYNC: bool(flat.get(OPT_AUTO_SYNC, False)),
             OPT_AUTO_SYNC_INTERVAL: interval
             if (interval := str(flat.get(OPT_AUTO_SYNC_INTERVAL, "")))
@@ -1095,6 +1099,10 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             probatio.Optional(
                 OPT_ALLOW_UNTESTED_VERSION_WRITE,
                 default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)),
+            ): BooleanSelector(),
+            probatio.Optional(
+                OPT_NAME_SYNC,
+                default=bool(options.get(OPT_NAME_SYNC, False)),
             ): BooleanSelector(),
             probatio.Optional(
                 OPT_ALLOW_FABRIC_REMOVAL,

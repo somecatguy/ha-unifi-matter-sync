@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Iterable
+import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from http.cookies import SimpleCookie
@@ -185,6 +186,12 @@ class FakeUnifiClient:
         self.commission_without_client_id = False
         self.next_client_id = 1000100
         self.on_add: Any = None
+        # Name PUTs: (node_id, name) of every call, an exception to raise
+        # (after recording), and whether UniFi takes the name (the node list
+        # then shows it as `name`). Nothing is retried by the integration.
+        self.name_calls: list[tuple[int, str]] = []
+        self.name_exc: BaseException | None = None
+        self.name_applies = True
         self.closed = False
         # When the Network application started; the sysinfo uptime follows
         # the (frozen) clock. None means sysinfo has no uptime.
@@ -228,6 +235,17 @@ class FakeUnifiClient:
         if self.networks_exc:
             raise self.networks_exc
         return list(self.thread_networks)
+
+    async def async_set_matter_node_name(self, node_id: int, name: str) -> None:
+        self.calls.append("set_name")
+        self.name_calls.append((node_id, name))
+        if self.name_exc is not None:
+            raise self.name_exc
+        if self.name_applies:
+            self.matter_nodes = [
+                dataclasses.replace(n, name=name) if n.node_id == node_id else n
+                for n in self.matter_nodes
+            ]
 
     async def async_probe_write_support(self) -> bool:
         self.calls.append("probe")

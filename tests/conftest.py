@@ -214,6 +214,7 @@ _SETTINGS_SECTIONS = {
     "allow_untested_version_write": "advanced",
     "allow_fabric_removal": "advanced",
     "fabric_removal_only_console": "advanced",
+    "name_sync": "advanced",
 }
 
 

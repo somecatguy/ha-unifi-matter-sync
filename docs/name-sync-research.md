@@ -8,20 +8,47 @@ needed before it can be built. Tracked in
 
 ## Verdict
 
-**Not buildable yet.** No source documents a UniFi Network 11 request that
-renames a Thread client or a Matter node in a way that is both documented and
-consistent with what this integration already knows. Nothing was implemented
-and no endpoint was guessed. The client still cannot send PUT, PATCH or DELETE,
-and the contract test still forbids any rename method.
+**Buildable, and built as an opt in feature.** The maintainer captured one
+rename from the UniFi Network 11 UI (2026-12-01): `PUT
+/proxy/network/v2/api/site/{site}/matter/nodes/{node_id}` with the JSON body
+exactly `{"name": "<new name>"}`, where `node_id` is the `node_id` of
+`GET .../matter/nodes` (example `1000011`). That is the only verified
+rename. It is implemented as the `sync_names` action, described in
+[Name sync](name-sync.md). The earlier verdict below (no source documents
+a rename) was true for public sources; it was settled by that capture.
 
-The closest lead is a route named in a community project that decompiled the
-Network Application package: `PUT /api/site/{siteName}/matter/nodes/{nodeId}`,
-summarised by the vendor as "Update settings for a Matter device". Its request
-body, its identifier, its role requirement and whether it changes the name at
-all are not known. That is not enough to send a write to someone's console.
+Still **not verified**, and treated defensively in the code:
 
-Research date: 2026-12-01. Only public sources and this repository were used.
-No console was queried and no private capture was used.
+- the response status and body of the PUT (any 2xx counts as accepted, and the
+  result is judged by reading the node list afterwards);
+- the lowest account role (403, 404 and 405 are reported as a refusal and the
+  feature stays off until reload);
+- the maximum name length and the allowed characters (the client accepts at
+  most 64 characters, trimmed, without control characters, a conservative
+  guess, never truncating);
+- what an empty name does (the client never sends one);
+- whether `clients/active` shows the new name;
+- whether `name` or `display_name` of the node list reflects it (both are
+  read, either one counts);
+- whether the route and body are the same on Network versions other than
+  11.0.104.
+
+Still unknown and **not built**: any rename of a Thread client in
+`clients/active` (no request known), and areas (no UniFi field known).
+
+Research date of the original note: 2026-12-01. Only public sources and this
+repository were used for it. The text below is kept as the record of what
+was checked before the capture.
+
+The original verdict, kept for the record: not buildable. No source
+documented a UniFi Network 11 request that renames a Thread client or a
+Matter node in a way that is both documented and consistent with what this
+integration already knows. The closest lead was a route named in a community
+project that decompiled the Network Application package: `PUT
+/api/site/{siteName}/matter/nodes/{nodeId}`, summarised by the vendor as
+"Update settings for a Matter device". Its request body, its identifier and
+its role requirement were not known. The capture settled the body and the
+identifier.
 
 ## What the integration already knows
 
@@ -41,9 +68,11 @@ From the code and the synthetic fixtures (shapes captured from Network
 - The add request (`POST .../matter/nodes`) sends only the manual pairing
   code. `name` is not sent, see `async_add_matter_device` in
   `custom_components/unifi_matter_sync/unifi/client.py`.
-- `unifi/endpoints.py` allows only GET and POST and exactly six requests. The
-  contract test (`tests/test_contract.py`) forbids method names containing
-  delete, remove, forget, unadopt or rename.
+- Before the capture, `unifi/endpoints.py` allowed only GET and POST and
+  exactly six requests. It now allows seven: the name PUT is the one added.
+  The contract test (`tests/test_contract.py`) still forbids method names
+  containing delete, remove, forget or unadopt, allows exactly one name
+  method and no other PUT, PATCH or DELETE.
 
 So a usable rename request would have to address a Thread client by its
 numeric id or a Matter node by `node_id`, without a MAC.
@@ -107,7 +136,11 @@ For **areas**, no source shows a UniFi field for an area, room or location
 on a Matter node or a Thread client. Area sync is out of scope until such a
 field is found.
 
-## What capture would settle it
+## What capture would settle it (the rest of it)
+
+The capture above settled the request. These steps are still the way to
+settle what is unverified (response, roles, limits, empty names, where the
+name shows up). Steps 7 and 8 need a console that can be experimented on.
 
 This needs the UniFi web UI on a console the maintainer controls, with one
 device that is safe to rename. It must not be done by the integration and the
@@ -141,25 +174,27 @@ results must be redacted before they are shared or committed.
 Until then the safe test is none: the integration must not probe a write
 route to see whether it exists.
 
-## Proposed design once the request is known
+## Design that was built from the capture
 
-Only if the capture shows a narrow, name only request (partial update, one
-node, no other fields touched):
+The capture shows a body of exactly the name, which is what the design
+needed. What was built, against what was planned:
 
 - **Off by default.** An options flow setting, with a `data_description`
-  that explains what is written and that it never overwrites a name set in
-  UniFi.
-- **Never automatic.** Only a service, `unifi_matter_sync.sync_names`,
+  that explains what is written. Changed after review by the maintainer:
+  Home Assistant is the master, so it does overwrite a name set in UniFi.
+- **Never automatic.** (Built: no schedule.) Only a service, `unifi_matter_sync.sync_names`,
   admin only, with a required `confirm` and a `dry_run` mode that returns a
   preview (device, current UniFi name, proposed name) without sending
   anything.
-- **One device per run.** Each call renames at most one device. No loops over
-  all devices.
-- **Strong matches only.** Only devices matched by a stored mapping or by an
-  exclusive IPv6 match. Name based or ambiguous matches are skipped.
-- **Never overwrite a user name.** Rename only when the UniFi name is empty or
-  equals the Matter default (`Node N` or the plain model or product name).
-  Anything else is treated as set by the user and left alone.
+- **Per run.** Changed after review: a call renames every matched device
+  whose name differs, one after the other under the write lock, and stops at
+  the first refusal or unexpected answer.
+- **Strong matches only.** Built: only devices matched by a manual mapping, a
+  stored mapping or IPv6. Name based, ambiguous and unmatched devices are
+  skipped with a reason.
+- **No protection for names set in UniFi.** Planned as "never overwrite a
+  user name"; dropped on purpose. A name that differs is replaced, and the old
+  name is logged and sent in the event so it can be restored by hand.
 - **Re-read before writing.** Read the node list right before the write and
   skip if the name changed since the preview.
 - **Exact allowlist entry.** The single new request added to
@@ -168,11 +203,16 @@ node, no other fields touched):
   match, and the row added to
   [UniFi account and permissions](unifi-account-permissions.md) and
   [Safety model](safety-model.md).
-- **No retries.** A refusal (403, 404 or 405) latches the feature off for
-  the session and raises a repair issue; any other error is reported once.
-- **Name hygiene.** Trim, cap at the length UniFi accepts, and refuse
-  control characters. Names are never logged beyond the sanitised display
-  name already used in reports.
+- **No retries.** Built: a refusal (403, 404 or 405) switches the feature off
+  until the entry is reloaded and is a translated error (no repair issue, and
+  write mode for adds is not latched); any other answer is reported once.
+- **Name hygiene.** Built: trim, refuse an empty name, control characters and
+  anything over 64 characters (a conservative guess, UniFi's limit is not
+  known; nothing is truncated). Reports and responses show names sanitised.
+  The one exception is deliberate: the old and new name of a real change are
+  written to the log (escaped, 100 characters at most) and to the
+  `unifi_matter_sync_name_synced` event, so the change can be put back by
+  hand.
 - **Areas** only if a documented field exists, under the same guards.
 - **Honest verification.** Anything tested only against fakes is stated as
   such in the docs until verified on a console.

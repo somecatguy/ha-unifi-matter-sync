@@ -1,11 +1,15 @@
-"""UniFi Network client with one guarded write: adding a Matter device.
+"""UniFi Network client with two guarded writes: add a device, name a node.
+
+The writes are adding a Matter device and setting the name of one Matter node.
 
 Safety properties:
 - TLS is always pinned to a SHA-256 certificate fingerprint. There is no
   option to disable verification.
-- Only GET and POST exist, and only the (method, path) pairs in
+- Only GET, POST and one PUT exist, and only the (method, path) pairs in
   endpoints.ALLOWED_REQUESTS can be sent. The only POSTs are the login and
-  the Matter add.
+  the Matter add. The only PUT sets the name of one node, with a digits only
+  node id in the path and a body that is exactly {"name": <str>}.
+- The name PUT is sent once and never retried, whatever the answer.
 - The add is single flight, sends exactly one POST (one more only after a
   401, which means the first was not processed) and never auto retries. A
   lost response is reconciled by diffing the node list.
@@ -57,11 +61,14 @@ from .api import (
     UnifiControllerInfo,
     UnifiError,
     UnifiInvalidSetupCode,
+    UnifiNameOutcomeUnknown,
+    UnifiNameRefused,
     UnifiRateLimited,
     UnifiSessionExpired,
     UnifiThreadClient,
     UnifiWriteUnsupported,
     clean_ext_pan_id,
+    clean_node_name,
     manual_code_tag,
     masked_code_tag,
     sanitize_error_code,
@@ -219,6 +226,8 @@ def _operation(method: str, template: str) -> str:
     """Return a fixed word for what was being sent, for logging only."""
     if template == endpoints.LOGIN:
         return "login"
+    if method == endpoints.METHOD_PUT:
+        return "name"
     return "read" if method in READ_ONLY_METHODS else "add"
 
 
@@ -364,6 +373,8 @@ def parse_matter_node(record: object) -> MatterNode:
         finished_at=_as_opt_int(record.get("finished_at")),
         device_name=_as_opt_str(record.get("device_name")),
         setup_code_tag=masked_code_tag(record.get("setup_code")),
+        name=_as_opt_str(record.get("name")),
+        display_name=_as_opt_str(record.get("display_name")),
     )
 
 
@@ -392,6 +403,16 @@ async def _read_json(resp: aiohttp.ClientResponse) -> Any:
 def _check_size(data: list[Any]) -> None:
     if len(data) > MAX_LIST_RECORDS:
         raise UnifiConnectionError("unexpected payload")
+
+
+def _node_path_segment(node_id: object) -> str:
+    """Return a node id as a digits only path segment, or raise UnifiError."""
+    if isinstance(node_id, bool) or not isinstance(node_id, int) or node_id < 0:
+        raise UnifiError("invalid node id")
+    segment = str(node_id)
+    if not (segment.isascii() and segment.isdigit()) or len(segment) > 18:
+        raise UnifiError("invalid node id")
+    return segment
 
 
 def _ascii_int(text: str) -> int | None:
@@ -572,12 +593,19 @@ class UnifiClient:
         self._failing = False
         self._non_thread_ids: frozenset[str] = frozenset()
 
-    def _url(self, template: str) -> str:
-        path = template.format(site=quote(self._site, safe=""))
+    def _url(self, template: str, node_id: str | None = None) -> str:
+        parts = {"site": quote(self._site, safe="")}
+        if node_id is not None:
+            parts["node_id"] = node_id
+        path = template.format(**parts)
         return f"https://{self._host}:{self._port}{path}"
 
     async def _send(
-        self, method: str, template: str, payload: dict[str, Any] | None = None
+        self,
+        method: str,
+        template: str,
+        payload: dict[str, Any] | None = None,
+        node_id: str | None = None,
     ) -> tuple[int, Any]:
         """Send one allowed request and return (status, parsed json or None).
 
@@ -586,15 +614,16 @@ class UnifiClient:
         is sent exactly once here. The retry never logs in, so it cannot
         count against the login throttle or the circuit breaker.
         """
-        # ALLOWED_REQUESTS only holds GET and POST pairs (a contract test checks
-        # it), so this one check also makes DELETE, PUT and PATCH impossible.
+        # ALLOWED_REQUESTS only holds GET, POST and the one name PUT (a
+        # contract test checks it), so this one check also makes DELETE, PATCH
+        # and every other PUT impossible.
         if (method, template) not in endpoints.ALLOWED_REQUESTS:
             raise UnifiError("request not allowed")
         attempts = 2 if method in READ_ONLY_METHODS else 1
         first_failure: str | None = None
         for attempt in range(1, attempts + 1):
             try:
-                result = await self._send_once(method, template, payload)
+                result = await self._send_once(method, template, payload, node_id)
             except aiohttp.ServerFingerprintMismatch:
                 # The certificate changed: never retried, never reconnected.
                 _LOGGER.warning("UniFi certificate fingerprint mismatch")
@@ -647,7 +676,11 @@ class UnifiClient:
         )
 
     async def _send_once(
-        self, method: str, template: str, payload: dict[str, Any] | None
+        self,
+        method: str,
+        template: str,
+        payload: dict[str, Any] | None,
+        node_id: str | None = None,
     ) -> tuple[int, Any]:
         """Send one request. Transport errors propagate unchanged."""
         headers: dict[str, str] = {"Accept": "application/json"}
@@ -655,7 +688,7 @@ class UnifiClient:
             headers[HEADER_CSRF] = self._csrf
         async with self._session.request(
             method,
-            self._url(template),
+            self._url(template, node_id),
             json=payload,
             headers=headers,
             ssl=self._ssl,
@@ -711,7 +744,11 @@ class UnifiClient:
         self._logged_in = True
 
     async def _request(
-        self, method: str, template: str, payload: dict[str, Any] | None = None
+        self,
+        method: str,
+        template: str,
+        payload: dict[str, Any] | None = None,
+        node_id: str | None = None,
     ) -> tuple[int, Any]:
         """Send with one re-login after a 401.
 
@@ -720,7 +757,7 @@ class UnifiClient:
         """
         if not self._logged_in:
             await self.async_login()
-        status, data = await self._send(method, template, payload)
+        status, data = await self._send(method, template, payload, node_id)
         if status == 401:
             _LOGGER.debug("UniFi session expired, logging in again")
             self._logged_in = False
@@ -730,7 +767,7 @@ class UnifiClient:
                 raise UnifiSessionExpired(
                     "session expired and login is throttled"
                 ) from err
-            status, data = await self._send(method, template, payload)
+            status, data = await self._send(method, template, payload, node_id)
             if status == 401:
                 self._logged_in = False
                 raise UnifiAuthError("session rejected after re-login")
@@ -844,6 +881,41 @@ class UnifiClient:
             raise UnifiWriteUnsupported("unexpected_response") from None
         _LOGGER.debug("UniFi returned %s matter nodes", len(nodes))
         return nodes
+
+    async def async_set_matter_node_name(self, node_id: int, name: str) -> None:
+        """Set the name of one Matter node: PUT {"name": <name>}, once.
+
+        The node id must be a plain non negative integer (it becomes a path
+        segment) and the name passes clean_node_name; both are checked before
+        anything is sent (UnifiInvalidName, UnifiError). The body is exactly
+        {"name": <name>}. A 2xx answer means accepted, whatever its body: the
+        response is not verified, so the caller reads the node list to see
+        whether the name changed. 403, 404 and 405 raise UnifiNameRefused.
+        429 raises UnifiRateLimited. Any other status and a lost response raise
+        UnifiNameOutcomeUnknown. Never retried, and not logged with the name.
+        """
+        segment = _node_path_segment(node_id)
+        clean = clean_node_name(name)
+        try:
+            status, _ = await self._request(
+                endpoints.METHOD_PUT,
+                endpoints.MATTER_NODE,
+                {"name": clean},
+                segment,
+            )
+        except _InvalidBody:
+            # A 2xx came back with a body that is not JSON: accepted.
+            _LOGGER.debug("UniFi name change answered with an unreadable body")
+            return
+        except _DeliveryUncertain as err:
+            raise UnifiNameOutcomeUnknown(type(err).__name__) from None
+        _LOGGER.debug("UniFi name change status %s", status)
+        if status in _WRITE_UNSUPPORTED_STATUSES:
+            raise UnifiNameRefused(f"http_{status}")
+        if status == 429:
+            raise UnifiRateLimited("controller rate limited the name change")
+        if not 200 <= status < 300:
+            raise UnifiNameOutcomeUnknown(f"http_{status}")
 
     async def async_probe_write_support(self) -> bool:
         """Return whether the Matter node list is readable.

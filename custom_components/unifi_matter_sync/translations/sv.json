@@ -178,18 +178,20 @@
           },
           "advanced": {
             "name": "Avancerat och riskabelt",
-            "description": "Låt dessa vara avstängda om du inte behöver dem. De två sista tillåter att en fabric tas bort från en enhet, vilket inte kan ångras.",
+            "description": "Låt dessa vara avstängda om du inte behöver dem. De två fabric-inställningarna tillåter att en fabric tas bort från en enhet, vilket inte kan ångras. Namninställningen låter åtgärden sync_names skriva över UniFi-namn med Home Assistant-namn.",
             "data": {
               "allow_untested_version": "Tillåt rapporter på en otestad UniFi Network-version",
               "allow_untested_version_write": "Tillåt skrivning på en otestad UniFi Network-version",
               "allow_fabric_removal": "Tillåt borttagning av inaktuell fabric (kan inte ångras)",
-              "fabric_removal_only_console": "Ingen annan UniFi-konsol styr mina Matter-enheter"
+              "fabric_removal_only_console": "Ingen annan UniFi-konsol styr mina Matter-enheter",
+              "name_sync": "Tillåt att Home Assistant-namn kopieras till UniFi"
             },
             "data_description": {
               "allow_untested_version": "Kör rapporter på en UniFi Network-version som inte har testats. Skrivning kräver nästa inställning. Av som standard.",
               "allow_untested_version_write": "Låter skrivläget lägga till enheter på en otestad version. Inställningen binds till den första otestade versionen den används på och stängs av av sig själv när versionen ändras. Av som standard.",
               "allow_fabric_removal": "Av som standard. En fabric är Matter-kopplingen mellan en enhet och en styrenhet. Låter åtgärden remove_stale_fabric ta bort UniFis fabric från en namngiven enhet som en ny kontroll hittar som inaktuell. Den körs aldrig automatiskt, och en borttagen fabric kan inte återställas: UniFi måste lägga till enheten igen.",
-              "fabric_removal_only_console": "Av som standard. Krävs också för att ta bort en fabric. En enhet visar inte vilken konsol som äger en UniFi-fabric, så bekräfta att ingen annan UniFi-konsol (inte heller en som inte finns i Home Assistant) styr dina Matter-enheter."
+              "fabric_removal_only_console": "Av som standard. Krävs också för att ta bort en fabric. En enhet visar inte vilken konsol som äger en UniFi-fabric, så bekräfta att ingen annan UniFi-konsol (inte heller en som inte finns i Home Assistant) styr dina Matter-enheter.",
+              "name_sync": "Av som standard. Home Assistant styr namnen: med detta på döper åtgärden sync_names om varje matchad UniFi Matter-nod vars namn skiljer sig från Home Assistant-enhetens namn, en i taget, och ersätter vilket namn som än är satt i UniFi. Kräver skrivläge api, visar en förhandsvisning först och kräver confirm för en riktig körning. Den körs aldrig av sig själv. Bara enheter som matchats av din koppling, en sparad matchning eller IPv6 döps om. Rapporterna visar en namnförhandsvisning medan detta är på. Inte verifierat på en konsol: UniFis namngränser och lägsta kontoroll är okända, så namn över 64 tecken hoppas över."
             }
           }
         }
@@ -230,7 +232,8 @@
       "confirm_risky_required": "Slå på Jag förstår för att spara, eller stäng dialogen för att inte ändra något.",
       "risk_write_mode": "Att tillåta tillägg låter sync-tjänsten lägga till saknade enheter i UniFi, en i taget. Det ändrar UniFi.",
       "risk_fabric_removal": "En borttagen fabric kan inte återställas: UniFi måste lägga till enheten igen.",
-      "risk_only_console": "Fortsätt bara om ingen annan UniFi-konsol styr dina Matter-enheter. Om en annan konsols fabric tas bort förlorar den konsolen enheten."
+      "risk_only_console": "Fortsätt bara om ingen annan UniFi-konsol styr dina Matter-enheter. Om en annan konsols fabric tas bort förlorar den konsolen enheten.",
+      "risk_name_sync": "Home Assistant blir den som styr namnen: åtgärden sync_names skriver över UniFi-namnet på varje matchad Matter-nod med Home Assistant-namnet, även namn som du har satt i UniFi. De gamla namnen sparas bara i loggen och i händelser. Anropet är inte verifierat på alla konsoler."
     }
   },
   "device": {
@@ -376,6 +379,28 @@
         "device_id": {
           "name": "Enhet",
           "description": "Den sovande Matter-enhet som ska läggas till för hand."
+        }
+      }
+    },
+    "sync_names": {
+      "name": "Synka namn",
+      "description": "Av som standard och bara för administratörer. Home Assistant styr: döper om UniFi Matter-noderna för matchade Home Assistant Matter-enheter till Home Assistant-namnet, en i taget, och ersätter varje namn som är satt i UniFi. Kräver 'Tillåt att Home Assistant-namn kopieras till UniFi' i inställningarna, skrivläge api, dry_run false och confirm true. En testkörning listar vad som skulle ändras. En körning stannar vid första oväntade svar och försöker aldrig igen.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationspost",
+          "description": "Den UniFi Matter Sync-post som ska användas. Krävs när fler än en post är konfigurerad, om inte enhetens Thread-nätverk tillhör exakt en post."
+        },
+        "device_id": {
+          "name": "Enhet",
+          "description": "Döp bara om den här Matter-enheten. Lämna tomt för att döpa om alla matchade enheter vars UniFi-namn skiljer sig."
+        },
+        "confirm": {
+          "name": "Bekräfta",
+          "description": "Måste vara true för att döpa om noder. Behövs inte vid en testkörning."
+        },
+        "dry_run": {
+          "name": "Testkörning",
+          "description": "Lista bara vad som skulle ändras. Standard true. Sätt till false (med confirm true) för att döpa om noder."
         }
       }
     }
@@ -548,6 +573,27 @@
     },
     "remove_fabric_out_of_scope": {
       "message": "Den här posten ansvarar inte för enheten: den finns i ett annat Thread-nätverk, eller så kan fler än en UniFi-post äga den. Använd posten för enhetens Thread-nätverk. Inget har ändrats."
+    },
+    "name_sync_disabled": {
+      "message": "Namnsynk är av. Slå på 'Tillåt att Home Assistant-namn kopieras till UniFi' i integrationens inställningar först. Inget har ändrats."
+    },
+    "name_sync_confirm_required": {
+      "message": "Sätt dry_run till false och confirm till true för att döpa om noder i UniFi. Inget har ändrats."
+    },
+    "name_sync_refused": {
+      "message": "UniFi nekade namnbytet ({reason}). Kontots roll kan vara för låg, eller så saknar den här Network-versionen anropet. Inget har ändrats och det gjordes inget nytt försök. Kontrollera kontots roll (se docs/unifi-account-permissions.md) och ladda sedan om integrationen för att försöka igen."
+    },
+    "name_sync_blocked": {
+      "message": "Namnen jämfördes inte: {reason} Inget har ändrats."
+    },
+    "name_sync_node_list_unavailable": {
+      "message": "UniFis Matter-nodlista kunde inte läsas, så inget namn kan jämföras. Inget har ändrats."
+    },
+    "name_sync_invalid_name": {
+      "message": "Namnet kan inte skickas ({reason}). Inget har ändrats."
+    },
+    "name_sync_failed": {
+      "message": "Namnsynken kunde inte slutföras. Kontrollera reparationerna och loggen."
     }
   },
   "issues": {

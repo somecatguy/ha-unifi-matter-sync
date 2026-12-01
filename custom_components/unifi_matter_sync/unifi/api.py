@@ -1,9 +1,9 @@
 """Frozen UniFi contract: dataclasses, exceptions and the client Protocol.
 
 This module defines what the rest of the integration may ask of UniFi. It
-intentionally contains no destructive operations (no delete, remove, forget,
-unadopt or rename). The only write is adding one Matter device. A contract
-test enforces this.
+intentionally contains no destructive operations (no delete, remove, forget
+or unadopt). The only writes are adding one Matter device and setting the name
+of one Matter node. A contract test enforces this.
 """
 
 from __future__ import annotations
@@ -17,6 +17,9 @@ import hmac
 import re
 import secrets
 from typing import Any, Protocol, runtime_checkable
+import unicodedata
+
+from .endpoints import NODE_NAME_MAX_LENGTH
 
 _ERROR_CODE = re.compile(r"[A-Z0-9_]{1,64}")
 _ONLINE_STATUSES = frozenset({"online", "connected"})
@@ -60,6 +63,29 @@ def manual_code_tag(code: object) -> str | None:
         if _MANUAL_CODE.fullmatch(cleaned):
             return _suffix_tag(cleaned[-4:])
     return None
+
+
+def clean_node_name(value: object) -> str:
+    """Return a node name that is safe to send, or raise UnifiInvalidName.
+
+    Trimmed, not empty, no control, format or line separator characters, and
+    at most NODE_NAME_MAX_LENGTH characters. The limit is a conservative
+    guess: UniFi's real limit is not known. Nothing is truncated or repaired,
+    because a changed name would not be the name the user chose.
+    """
+    if not isinstance(value, str):
+        raise UnifiInvalidName("empty")
+    text = value.strip()
+    if not text:
+        raise UnifiInvalidName("empty")
+    if any(
+        unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp")
+        for ch in text
+    ):
+        raise UnifiInvalidName("control_characters")
+    if len(text) > NODE_NAME_MAX_LENGTH:
+        raise UnifiInvalidName("too_long")
+    return text
 
 
 def sanitize_status(value: object) -> str:
@@ -155,6 +181,46 @@ class UnifiAddInProgress(UnifiError):
 
 class UnifiInvalidSetupCode(UnifiError):
     """The manual pairing code is not 11 digits. Nothing was sent."""
+
+
+class UnifiInvalidName(UnifiError):
+    """A node name is empty, too long or holds control characters.
+
+    Nothing was sent. `reason` is a fixed word: "empty", "too_long" or
+    "control_characters". The name itself is never part of the error.
+    """
+
+    def __init__(self, reason: str) -> None:
+        """Store the reason."""
+        super().__init__(reason)
+        self.reason = reason
+
+
+class UnifiNameRefused(UnifiError):
+    """UniFi refused the name change (403, 404 or 405). Nothing was changed.
+
+    The account role may be too low, or this Network version has no such
+    route. `reason` is "http_403", "http_404" or "http_405". Never retried.
+    """
+
+    def __init__(self, reason: str) -> None:
+        """Store the reason."""
+        super().__init__(reason)
+        self.reason = reason
+
+
+class UnifiNameOutcomeUnknown(UnifiError):
+    """The name PUT was sent, but the outcome is not known.
+
+    Raised for an unexpected status (not 2xx and not a refusal) or a lost
+    response. The caller must read the node list to see what happened. The
+    PUT is never repeated. `reason` is a fixed word or "http_<status>".
+    """
+
+    def __init__(self, reason: str) -> None:
+        """Store the reason."""
+        super().__init__(reason)
+        self.reason = reason
 
 
 class UnifiCertificateChanged(UnifiError):
@@ -311,6 +377,12 @@ class MatterNode:
     # to count commissioned nodes without a live Thread client per model.
     device_name: str | None = None
     setup_code_tag: str | None = field(default=None, repr=False, compare=False)
+    # The names UniFi lists for the node: `name` (null until a name is set,
+    # as far as observed) and `display_name` (for example "Node 1000007").
+    # Untrusted text, out of repr. Which of the two shows a rename is not
+    # verified, so the name sync reads both.
+    name: str | None = field(default=None, repr=False)
+    display_name: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,6 +479,14 @@ class UnifiClientProtocol(Protocol):
         attempt: AddAttempt | None = None,
     ) -> AddResult:
         """Add one Matter device to UniFi with a manual pairing code."""
+
+    async def async_set_matter_node_name(self, node_id: int, name: str) -> None:
+        """Set the name of one Matter node (PUT, body only the name).
+
+        Raises UnifiInvalidName before anything is sent, UnifiNameRefused for
+        403, 404 and 405 and UnifiNameOutcomeUnknown for anything unexpected
+        after the request left. Never retried.
+        """
 
     async def async_close(self) -> None:
         """Release resources."""
