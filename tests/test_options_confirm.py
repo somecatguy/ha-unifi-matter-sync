@@ -156,3 +156,30 @@ async def test_enabling_name_sync_needs_confirmation_and_says_who_wins(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["name_sync"] is True
+
+
+async def test_enabling_readd_needs_confirmation_and_warns(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    form = await _open(hass, setup_integration)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"advanced": {"readd_disappeared": True}}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_risky"
+    risks = result["description_placeholders"]["risks"]
+    assert "added to UniFi again" in risks
+    assert "clear its add record" in risks
+    assert "readd_disappeared" not in setup_integration.options
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"confirm_risky": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["readd_disappeared"] is True
+    # Switching it off again is a safe save.
+    form = await _open(hass, setup_integration)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"advanced": {"readd_disappeared": False}}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["readd_disappeared"] is False

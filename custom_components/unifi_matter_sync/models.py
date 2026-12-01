@@ -128,6 +128,11 @@ class MatchResult:
     # in this bucket, orphans of this model, or UniFi's fabric on the device
     # without proof that UniFi lost it): reported, never added.
     unconfirmed: bool = False
+    # The node reports stable IPv6 addresses of its own, so a MISSING verdict
+    # is "evidence and no match", not "no evidence". Only a device with its own
+    # evidence can be added again after it disappeared from UniFi. Set by the
+    # matcher; not part of equality.
+    own_evidence: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

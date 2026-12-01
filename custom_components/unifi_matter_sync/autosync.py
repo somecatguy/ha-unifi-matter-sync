@@ -40,6 +40,7 @@ from .const import (
     DOMAIN,
     OPT_AUTO_SYNC,
     OPT_AUTO_SYNC_INTERVAL,
+    READD_MIN_RUNS,
     WRITE_MODE_API,
 )
 from .display import display_name
@@ -142,7 +143,11 @@ class AutoRunState:
 
 
 def earliest_add(
-    runs: int, first: datetime | None, last_run: datetime, interval: timedelta
+    runs: int,
+    first: datetime | None,
+    last_run: datetime,
+    interval: timedelta,
+    min_runs: int = AUTO_ADD_MIN_RUNS,
 ) -> datetime:
     """Return the earliest run time at which the debounce allows an add.
 
@@ -154,7 +159,7 @@ def earliest_add(
     condition, so the loop below only matters if the constants change.
     """
     start = first if runs > 0 and first is not None else last_run + interval
-    step = max(1, AUTO_ADD_MIN_RUNS - runs)
+    step = max(1, min_runs - runs)
     while last_run + step * interval - start < AUTO_ADD_MIN_SPAN:
         step += 1
     return last_run + step * interval
@@ -186,8 +191,15 @@ class _Explainer:
         debounced: bool = False,
     ) -> dict[str, Any]:
         runs, first = self._manager.auto_observations(node.key)
+        min_runs = (
+            READD_MIN_RUNS
+            if self._manager.readd_waiting(node.key)
+            else AUTO_ADD_MIN_RUNS
+        )
         earliest = (
-            earliest_add(runs, first, self._last_run, self._interval).isoformat()
+            earliest_add(
+                runs, first, self._last_run, self._interval, min_runs
+            ).isoformat()
             if debounced
             else None
         )

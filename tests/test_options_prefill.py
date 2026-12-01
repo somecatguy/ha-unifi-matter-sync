@@ -23,6 +23,7 @@ from custom_components.unifi_matter_sync.const import (
     OPT_NAME_SYNC,
     OPT_NOTIFY_SERVICE,
     OPT_ONLY_UNIFI_CONSOLE,
+    OPT_READD_DISAPPEARED,
     OPT_SLEEPY_MODELS,
     WRITE_MODE_API,
 )
@@ -40,6 +41,7 @@ SAVED: dict[str, Any] = {
     OPT_ALLOW_UNTESTED_VERSION: True,
     OPT_ALLOW_UNTESTED_VERSION_WRITE: True,
     OPT_NAME_SYNC: True,
+    OPT_READD_DISAPPEARED: True,
     OPT_ALLOW_FABRIC_REMOVAL: True,
     OPT_ONLY_UNIFI_CONSOLE: True,
 }
@@ -55,6 +57,7 @@ SECTION_OF = {
     OPT_ALLOW_UNTESTED_VERSION: "advanced",
     OPT_ALLOW_UNTESTED_VERSION_WRITE: "advanced",
     OPT_NAME_SYNC: "advanced",
+    OPT_READD_DISAPPEARED: "advanced",
     OPT_ALLOW_FABRIC_REMOVAL: "advanced",
     OPT_ONLY_UNIFI_CONSOLE: "advanced",
 }

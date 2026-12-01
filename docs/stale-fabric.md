@@ -13,6 +13,12 @@ no longer has it. That entry is stale. UniFi then rejects a new add with
 `COMMISSIONING_REJECTED`, because the device refuses a second fabric from the
 same controller.
 
+A device that holds a stale UniFi fabric is never added again by the opt in
+**Add devices again that disappeared from UniFi** (see
+[Automatic sync](automatic-sync.md#adding-devices-again-that-disappeared-from-unifi)):
+it is `stale_unifi_fabric`, not `missing`. If such an attempt is refused
+anyway, the repair issue points back here.
+
 The integration cannot see directly that UniFi lost a device. It reports
 `stale_unifi_fabric` only when all of these hold: the device is confirmed
 missing, its own fabric table holds UniFi's fabric, and this run **proved**

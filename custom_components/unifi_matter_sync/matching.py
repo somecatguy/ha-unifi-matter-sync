@@ -39,7 +39,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from . import ipv6
@@ -398,6 +398,10 @@ def match_nodes(
     evidence = _Evidence.build(all_nodes, all_clients)
 
     def done(result: MatchResult) -> None:
+        if result.state is MatchState.MISSING and result.node.node_id in (
+            evidence.node_addrs
+        ):
+            result = replace(result, own_evidence=True)
         results[result.node.node_id] = result
         if result.state is MatchState.MATCHED and result.thread_client_id:
             consumed.add(result.thread_client_id)

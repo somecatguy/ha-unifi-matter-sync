@@ -62,16 +62,25 @@ from .const import (
     OPT_MANUAL_MAPPINGS,
     OPT_NAME_SYNC,
     OPT_ONLY_UNIFI_CONSOLE,
+    OPT_READD_DISAPPEARED,
     OPT_SLEEPY_MODELS,
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
+    READD_COOLDOWN,
+    READD_MAX_ATTEMPTS,
+    READD_MIN_RUNS,
     SHARE_TIMEOUT_DEFAULT,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
 from .display import display_name, plain_text
 from .events import MissingTracker
-from .issues import async_create_write_unsupported_issue, async_sync_scope_issue
+from .issues import (
+    async_create_readd_issue,
+    async_create_write_unsupported_issue,
+    async_delete_readd_issue,
+    async_sync_scope_issue,
+)
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
     PRESENT_OFFLINE_MESSAGE,
@@ -129,6 +138,7 @@ from .unifi.api import (
     UnifiThreadClient,
     UnifiWriteUnsupported,
     manual_code_tag,
+    sanitize_error_code,
 )
 from .unifi.endpoints import (
     NODE_STATUS_COMMISSIONED,
@@ -297,6 +307,38 @@ ADD_RECORD_MESSAGE = (
     "it from UniFi on purpose"
 )
 ADD_RECORD_REPORT_MESSAGE = f"This device {ADD_RECORD_MESSAGE}."
+# Re-adding a device that disappeared from UniFi (opt in). The report note and
+# the write run message when the option is on: what will happen, or the one
+# condition that is not met.
+READD_GONE = "This device has an add record but UniFi no longer lists it."
+READD_WAITING_MESSAGE = (
+    f"{READD_GONE} It will be added again after {READD_MIN_RUNS} automatic "
+    "reports in a row confirm it missing ({seen} so far)."
+)
+READD_READY_MESSAGE = f"{READD_GONE} It will be added again by the next write run."
+READD_BLOCKED_MESSAGE = (
+    f"{READD_GONE} It is not added again because {{why}}. To stop this "
+    "for good, clear its add record in the integration settings."
+)
+READD_WHY: dict[str, str] = {
+    "write_mode": "write mode is not api",
+    "write_latched": "write mode is switched off",
+    "unconfirmed": "its absence from UniFi is not confirmed",
+    "unavailable": "Home Assistant shows the device as unavailable",
+    "sleepy": "it is a sleepy device",
+    "ignored": "it is on the ignored devices list",
+    "no_evidence": (
+        "it reports no IPv6 address of its own, so its absence from UniFi is not proven"
+    ),
+    "gave_up": (
+        f"{READD_MAX_ATTEMPTS} attempts failed (see the repair issue); clear "
+        "its add record in the integration settings to try again"
+    ),
+    "cooldown": (
+        "the last attempt was less than "
+        f"{int(READD_COOLDOWN.total_seconds() // 3600)} hours ago"
+    ),
+}
 SCOPE_WRITE_BLOCK = (
     "More than one UniFi entry is set up and this entry has no Thread network "
     "scope of its own (none chosen, or the same as another entry's), so "
@@ -322,6 +364,29 @@ class _Plan:
     clients: tuple[UnifiThreadClient, ...] = ()
 
 
+def _hold_for(
+    blocked: bool,
+    fabric: str | None,
+    uptime: int | None,
+    node_count: int | None,
+    client_count: int,
+) -> str | None:
+    """Return why a run cannot be trusted (see HOLD_MESSAGES), or None."""
+    if blocked:
+        return HOLD_BLOCKED
+    if fabric is None:
+        return HOLD_NO_FABRIC
+    if uptime is None:
+        return HOLD_UPTIME_UNKNOWN
+    if uptime < CONSOLE_MIN_UPTIME.total_seconds():
+        return HOLD_RESTARTED
+    if node_count is None:
+        return HOLD_NO_NODE_LIST
+    if node_count == 0 and client_count > 0:
+        return HOLD_EMPTY_NODE_LIST
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class _Streak:
     """Consecutive automatic runs that saw one node confirmed missing."""
@@ -329,6 +394,14 @@ class _Streak:
     first: datetime
     runs: int
     unifi_node_count: int | None
+    # Of those runs, the consecutive ones in which the node also had IPv6
+    # evidence of its own (a re-add needs it, see READD_MIN_RUNS).
+    evidence_runs: int = 0
+
+
+def _readd_why(keyword: str) -> str:
+    """Return the sentence for a re-add blocker keyword."""
+    return READD_WHY.get(keyword) or HOLD_MESSAGES.get(keyword, keyword)
 
 
 def _guidance(node: HaMatterNode) -> str:
@@ -536,6 +609,11 @@ class SyncManager:
 
     def update_options(self, options: Mapping[str, Any]) -> None:
         """Replace the options snapshot used by the next plan."""
+        if options.get(OPT_READD_DISAPPEARED, False) and not self._options.get(
+            OPT_READD_DISAPPEARED, False
+        ):
+            # Switched on now: reports seen before it was on do not count.
+            self.clear_streaks()
         self._options = options
 
     def _set_options(self, options: dict[str, Any]) -> None:
@@ -909,7 +987,17 @@ class SyncManager:
             # or latches there), so its candidates are kept for that read.
             results = tuple(_unconfirm(r) for r in results)
         added = self._store.added
-        results = tuple(_add_record_note(r, added) for r in results)
+        if not read_only:
+            await self._async_sync_readd(results)
+        note_now = dt_util.utcnow()
+        note_hold = _hold_for(
+            False,
+            fabric,
+            info.uptime,
+            len(unifi_nodes) if unifi_nodes is not None else None,
+            len(clients),
+        )
+        results = tuple(self._record_note(r, note_hold, note_now) for r in results)
         pending = self._store.pending
         results = tuple(_guide_note(r, added, pending) for r in results)
         only_in_unifi = outcome.only_in_unifi
@@ -956,19 +1044,13 @@ class SyncManager:
     @staticmethod
     def _hold_reason(plan: _Plan) -> str | None:
         """Return why this run cannot count as an automatic observation."""
-        if plan.report.blocked_reason:
-            return HOLD_BLOCKED
-        if plan.fabric is None:
-            return HOLD_NO_FABRIC
-        if plan.uptime is None:
-            return HOLD_UPTIME_UNKNOWN
-        if plan.uptime < CONSOLE_MIN_UPTIME.total_seconds():
-            return HOLD_RESTARTED
-        if plan.unifi_node_count is None:
-            return HOLD_NO_NODE_LIST
-        if plan.unifi_node_count == 0 and plan.client_count > 0:
-            return HOLD_EMPTY_NODE_LIST
-        return None
+        return _hold_for(
+            plan.report.blocked_reason is not None,
+            plan.fabric,
+            plan.uptime,
+            plan.unifi_node_count,
+            plan.client_count,
+        )
 
     @property
     def auto_hold(self) -> str | None:
@@ -976,17 +1058,33 @@ class SyncManager:
         return self._auto_hold
 
     def auto_observations(self, key: str) -> tuple[int, datetime | None]:
-        """Return a node's consecutive automatic observations and the first."""
+        """Return a node's consecutive automatic observations and the first.
+
+        For a device waiting to be re-added the count is of the runs in which
+        it also had IPv6 evidence of its own, as a re-add needs.
+        """
         streak = self._streaks.get(key)
         if streak is None:
             return 0, None
-        return streak.runs, streak.first
+        return (
+            streak.evidence_runs if self.readd_waiting(key) else streak.runs,
+            streak.first,
+        )
 
     def add_skip_reason(
         self, result: MatchResult, now: datetime
     ) -> DeviceApplyResult | None:
         """Return why a MISSING row would not be added, or None (read only)."""
-        return self._skip_reason(result, now)
+        readd, gated = self._readd_gate(result, self._auto_hold, now)
+        if gated is not None:
+            return gated
+        return self._skip_reason(result, now, readd=readd)
+
+    def readd_waiting(self, key: str) -> bool:
+        """Return True when a device with an add record is waiting to be re-added."""
+        return key in self._store.added and bool(
+            self._options.get(OPT_READD_DISAPPEARED, False)
+        )
 
     def _auto_observe(self, plan: _Plan, now: datetime) -> str | None:
         """Record one automatic run in the debounce. Returns a hold reason.
@@ -1010,17 +1108,185 @@ class SyncManager:
                 continue
             key = result.node.key
             previous = self._streaks.get(key)
+            evidence = 1 if result.own_evidence else 0
             if (
                 previous is not None
                 and previous.unifi_node_count == plan.unifi_node_count
                 and plan.uptime is not None
                 and plan.uptime >= (now - previous.first).total_seconds()
             ):
-                streaks[key] = replace(previous, runs=previous.runs + 1)
+                streaks[key] = replace(
+                    previous,
+                    runs=previous.runs + 1,
+                    evidence_runs=(previous.evidence_runs + 1) * evidence,
+                )
             else:
-                streaks[key] = _Streak(now, 1, plan.unifi_node_count)
+                streaks[key] = _Streak(now, 1, plan.unifi_node_count, evidence)
         self._streaks = streaks
         return None
+
+    # ---------------------------------------------- re-add after disappearing
+
+    def _readd_blocker(
+        self, result: MatchResult, hold: str | None, now: datetime
+    ) -> str | None:
+        """Return the first re-add condition that is not met, or None.
+
+        The keyword is a READD_WHY or a HOLD_MESSAGES key. The debounce
+        (READD_MIN_RUNS reports) is checked separately, see _readd_settled.
+        """
+        node = result.node
+        if self.write_mode != WRITE_MODE_API:
+            return "write_mode"
+        if self._store.write_latch is not None:
+            return "write_latched"
+        if hold is not None:
+            return hold
+        if result.unconfirmed:
+            return "unconfirmed"
+        if not node.available:
+            return "unavailable"
+        if node.is_sleepy:
+            return "sleepy"
+        if node.key in self._options.get(OPT_IGNORED_DEVICES, []):
+            return "ignored"
+        if not result.own_evidence:
+            return "no_evidence"
+        state = self._store.readd.get(node.key)
+        if state is not None:
+            if state.attempts >= READD_MAX_ATTEMPTS:
+                return "gave_up"
+            if now - state.last_attempt < READD_COOLDOWN:
+                return "cooldown"
+        return None
+
+    def _readd_settled(
+        self, node: HaMatterNode, now: datetime
+    ) -> DeviceApplyResult | None:
+        """Return NOT_SETTLED unless the device was missing in enough reports."""
+        streak = self._streaks.get(node.key)
+        seen = streak.evidence_runs if streak is not None else 0
+        if (
+            streak is not None
+            and seen >= READD_MIN_RUNS
+            and now - streak.first >= AUTO_ADD_MIN_SPAN
+        ):
+            return None
+        return DeviceApplyResult(
+            node,
+            ApplyOutcome.NOT_SETTLED,
+            message=READD_WAITING_MESSAGE.format(seen=seen),
+        )
+
+    def _readd_gate(
+        self, result: MatchResult, hold: str | None, now: datetime
+    ) -> tuple[bool, DeviceApplyResult | None]:
+        """Decide a MISSING device with an add record: (re-add, skip result).
+
+        (False, None): the re-add option does not apply, or the row is one the
+        normal skip reasons explain better (not confirmed, manual mapping), so
+        the caller carries on as before. (False, result): not added, with the
+        reason. (True, None): every condition is met, the device is added
+        again, still through every guard of the normal add.
+        """
+        node = result.node
+        record = self._store.added.get(node.key)
+        if (
+            record is None
+            or not self._options.get(OPT_READD_DISAPPEARED, False)
+            or result.unconfirmed
+            or result.strength is MatchStrength.MANUAL
+        ):
+            return False, None
+        if (why := self._readd_blocker(result, hold, now)) is not None:
+            return False, DeviceApplyResult(
+                node,
+                ApplyOutcome.ALREADY_ADDED,
+                unifi_node_id=record.unifi_node_id,
+                message=READD_BLOCKED_MESSAGE.format(why=_readd_why(why)),
+            )
+        if (unsettled := self._readd_settled(node, now)) is not None:
+            return False, unsettled
+        return True, None
+
+    def _record_note(
+        self, result: MatchResult, hold: str | None, now: datetime
+    ) -> MatchResult:
+        """Say on a MISSING row with an add record what happens to it."""
+        if (
+            result.state is not MatchState.MISSING
+            or result.node.key not in self._store.added
+        ):
+            return result
+        if not self._options.get(OPT_READD_DISAPPEARED, False):
+            return _add_record_note(result, self._store.added)
+        if (why := self._readd_blocker(result, hold, now)) is not None:
+            note = READD_BLOCKED_MESSAGE.format(why=_readd_why(why))
+        elif self._readd_settled(result.node, now) is None:
+            note = READD_READY_MESSAGE
+        else:
+            streak = self._streaks.get(result.node.key)
+            seen = streak.evidence_runs if streak is not None else 0
+            note = READD_WAITING_MESSAGE.format(seen=seen)
+        message = f"{result.message} {note}" if result.message else note
+        return replace(result, message=message)
+
+    async def _async_sync_readd(self, results: Sequence[MatchResult]) -> None:
+        """Keep the re-add state and its repair issues in step with the report.
+
+        A device that is matched again, or whose add record is gone (cleared
+        in the settings), forgets its attempts and its repair issue. A device
+        whose attempts ran out keeps its issue, which is raised again here
+        because the issue registry does not persist it across a restart.
+        """
+        readd = self._store.readd
+        if not readd:
+            return
+        by_key = {r.node.key: r for r in results}
+        for key, state in readd.items():
+            result = by_key.get(key)
+            if key not in self._store.added or (
+                result is not None and result.state is MatchState.MATCHED
+            ):
+                await self._store.async_clear_readd(key)
+                async_delete_readd_issue(self._hass, key, self._ids)
+            elif state.attempts >= READD_MAX_ATTEMPTS:
+                async_create_readd_issue(
+                    self._hass,
+                    key,
+                    display_name(result.node.name) if result else f"node {key}",
+                    state.last_outcome,
+                    state.last_code,
+                    state.attempts,
+                    self._ids,
+                )
+
+    async def _async_after_readd(
+        self, node: HaMatterNode, outcome: DeviceApplyResult, before: int
+    ) -> None:
+        """Note why a re-add attempt failed, and give up after the last one."""
+        state = self._store.readd.get(node.key)
+        if (
+            state is None
+            or state.attempts <= before
+            or outcome.outcome is ApplyOutcome.ADDED
+        ):
+            return
+        code = sanitize_error_code(outcome.error_code)
+        await self._store.async_note_readd_failure(
+            node.key, outcome.outcome.value, code
+        )
+        if state.attempts >= READD_MAX_ATTEMPTS:
+            async_create_readd_issue(
+                self._hass,
+                node.key,
+                display_name(node.name),
+                outcome.outcome.value,
+                code,
+                state.attempts,
+                self._ids,
+            )
+            _LOGGER.warning("Re-adding a device was given up after repeated failures")
 
     def _settled(self, node: HaMatterNode, now: datetime) -> DeviceApplyResult | None:
         """Return NOT_SETTLED unless the node's absence is settled."""
@@ -1475,9 +1741,14 @@ class SyncManager:
         return None
 
     def _skip_reason(
-        self, result: MatchResult, now: datetime
+        self, result: MatchResult, now: datetime, *, readd: bool = False
     ) -> DeviceApplyResult | None:
-        """Return why a MISSING node must not be added, or None."""
+        """Return why a MISSING node must not be added, or None.
+
+        readd: the caller has already checked every re-add condition for a
+        device with an add record (see _readd_gate), so its add record and
+        the stored mapping of that earlier add do not block it.
+        """
         node = result.node
         if result.unconfirmed:
             return DeviceApplyResult(
@@ -1496,14 +1767,14 @@ class SyncManager:
             return DeviceApplyResult(
                 node, ApplyOutcome.THREAD_NOT_CONFIRMED, message="Thread not confirmed"
             )
-        if (record := self._store.added.get(node.key)) is not None:
+        if (record := self._store.added.get(node.key)) is not None and not readd:
             return DeviceApplyResult(
                 node,
                 ApplyOutcome.ALREADY_ADDED,
                 unifi_node_id=record.unifi_node_id,
                 message=ADD_RECORD_MESSAGE,
             )
-        if node.key in self._store.mappings:
+        if node.key in self._store.mappings and not readd:
             return DeviceApplyResult(
                 node,
                 ApplyOutcome.MAPPED_CLIENT_ABSENT,
@@ -1584,6 +1855,8 @@ class SyncManager:
             if n.node_id in targets
         ]
         candidates: list[HaMatterNode] = []
+        readd_nodes: set[str] = set()
+        readd_hold = self._hold_reason(plan)
         for result in report.results:
             node = result.node
             if targets and node.node_id not in targets:
@@ -1607,7 +1880,11 @@ class SyncManager:
                         )
                     )
                 continue
-            if (skip := self._skip_reason(result, now)) is not None:
+            readd, gated = self._readd_gate(result, readd_hold, now)
+            if gated is not None:
+                devices.append(gated)
+                continue
+            if (skip := self._skip_reason(result, now, readd=readd)) is not None:
                 devices.append(skip)
                 continue
             if automatic:
@@ -1624,9 +1901,18 @@ class SyncManager:
                     devices.append(unsettled)
                     continue
             candidates.append(node)
-        # Mains powered first, then by node id. Strictly one at a time.
-        candidates.sort(key=lambda n: (n.is_sleepy, n.node_id))
+            if readd:
+                readd_nodes.add(node.key)
+        # New devices before re-adds, mains powered first, then by node id.
+        # Strictly one at a time, and at most one re-add per run.
+        candidates.sort(key=lambda n: (n.key in readd_nodes, n.is_sleepy, n.node_id))
+        first_readd = next((n for n in candidates if n.key in readd_nodes), None)
+        extra_readds = [
+            n for n in candidates if n.key in readd_nodes and n is not first_readd
+        ]
+        candidates = [n for n in candidates if n not in extra_readds]
         selected, overflow = candidates[:max_devices], candidates[max_devices:]
+        overflow.extend(extra_readds)
 
         aborted = False
         latched: str | None = None
@@ -1634,8 +1920,14 @@ class SyncManager:
         attempts: list[DeviceApplyResult] = []
         for node in selected:
             attempted += 1
-            outcome = await self._async_apply_one(node, plan, report, timeout)
+            is_readd = node.key in readd_nodes
+            before = state.attempts if (state := self._store.readd.get(node.key)) else 0
+            outcome = await self._async_apply_one(
+                node, plan, report, timeout, readd=is_readd
+            )
             devices.append(outcome)
+            if is_readd:
+                await self._async_after_readd(node, outcome, before)
             attempts.append(outcome)
             if self._store.write_latch is not None:
                 latched = self._store.write_latch["reason"]
@@ -1884,7 +2176,13 @@ class SyncManager:
         await matter_source.async_revoke_commissioning(self._hass, node.node_id)
 
     async def _async_apply_one(
-        self, node: HaMatterNode, plan: _Plan, report: SyncReport, timeout: int
+        self,
+        node: HaMatterNode,
+        plan: _Plan,
+        report: SyncReport,
+        timeout: int,
+        *,
+        readd: bool = False,
     ) -> DeviceApplyResult:
         version = report.controller_version
         if self.scope_write_block() is not None or (
@@ -1912,8 +2210,17 @@ class SyncManager:
                     ApplyOutcome.NOT_MISSING,
                     message=f"state {current.state.value}, not added",
                 )
-            if (skip := self._skip_reason(current, dt_util.utcnow())) is not None:
+            if (
+                skip := self._skip_reason(current, dt_util.utcnow(), readd=readd)
+            ) is not None:
                 return skip
+            if readd and not current.own_evidence:
+                # The fresh match no longer has evidence of the device's own.
+                return DeviceApplyResult(
+                    node,
+                    ApplyOutcome.MISSING_UNCONFIRMED,
+                    message=READD_BLOCKED_MESSAGE.format(why=READD_WHY["no_evidence"]),
+                )
         except UnifiWriteUnsupported as err:
             await self.async_latch(err.reason, version)
             return DeviceApplyResult(
@@ -1935,6 +2242,10 @@ class SyncManager:
             )
 
         since = dt_util.utcnow()
+        if readd:
+            # Counted before anything is sent: a crash mid add still rests the
+            # device for the cooldown.
+            await self._store.async_note_readd_attempt(node.key, since)
         # Blocked before anything is sent, so a crash mid add stays blocked.
         await self._store.async_set_pending(
             node.key,

@@ -54,6 +54,7 @@ from .const import (
     ISSUE_CERTIFICATE_CHANGED,
     ISSUE_MISSING_PREFIX,
     ISSUE_MISSING_SUMMARY,
+    ISSUE_READD_PREFIX,
     ISSUE_THREAD_SCOPE,
     ISSUE_THREAD_SCOPE_RENAMED,
     ISSUE_UNTESTED_VERSION,
@@ -104,6 +105,7 @@ _LEGACY_ISSUES = frozenset(
     }
 )
 _LEGACY_MISSING = re.compile(re.escape(ISSUE_MISSING_PREFIX) + r"[0-9a-f]{12}")
+_LEGACY_READD = re.compile(re.escape(ISSUE_READD_PREFIX) + r"[0-9a-f]{12}")
 
 
 class Ownership(StrEnum):
@@ -397,9 +399,22 @@ class EntryIds:
             return _LEGACY_MISSING.fullmatch(issue_id) is not None
         return issue_id.startswith(f"{ISSUE_MISSING_PREFIX}{self.entry_id}_")
 
+    def readd_issue(self, key: str) -> str:
+        """Return the re-add gave up issue id, without exposing the key."""
+        digest = hashlib.sha256(key.encode()).hexdigest()[:12]
+        if self.legacy:
+            return f"{ISSUE_READD_PREFIX}{digest}"
+        return f"{ISSUE_READD_PREFIX}{self.entry_id}_{digest}"
+
+    def owns_readd_issue(self, issue_id: str) -> bool:
+        """Return True for a re-add gave up issue of this entry."""
+        if self.legacy:
+            return _LEGACY_READD.fullmatch(issue_id) is not None
+        return issue_id.startswith(f"{ISSUE_READD_PREFIX}{self.entry_id}_")
+
     def owns_issue(self, issue_id: str) -> bool:
         """Return True for any entry specific repair issue of this entry."""
-        if self.owns_missing_issue(issue_id):
+        if self.owns_missing_issue(issue_id) or self.owns_readd_issue(issue_id):
             return True
         if self.legacy:
             return issue_id in _LEGACY_ISSUES

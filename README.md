@@ -117,7 +117,7 @@ link imports the blueprint into your Home Assistant, see
 - [Setup doctor](docs/doctor.md): the first run checklist and what each check means
 - [Write mode](docs/write-mode.md): adds, safety rules, one device per run, what is never added
 - [Name sync](docs/name-sync.md): opt in, Home Assistant names overwrite UniFi names, preview first
-- [Automatic sync](docs/automatic-sync.md): optional schedule, pausing and resuming
+- [Automatic sync](docs/automatic-sync.md): optional schedule, pausing, re-adding vanished devices
 - [Automations and blueprints](docs/automations.md): notify blueprints and example automations
 - [Sleepy devices](docs/sleepy-devices.md): battery devices UniFi may not see
 - [UniFi account and permissions](docs/unifi-account-permissions.md): roles, requests, finding the lowest role
