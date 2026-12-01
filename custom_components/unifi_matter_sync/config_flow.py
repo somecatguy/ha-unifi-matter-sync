@@ -993,8 +993,53 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         paused = runtime is not None and runtime.store.auto_pause is not None
         errors: dict[str, str] = {}
         flat: dict[str, Any] = {}
+        current_mode = self._current_mode(latched)
+        health_enabled, health_interval = health_settings(options)
+        ignored = list(options.get(OPT_IGNORED_DEVICES, []))
+        sleepy = list(options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS))
+        # What the form shows for each field: the stored options (not the
+        # field defaults), in the section each field lives in.
+        shown: dict[str, dict[str, Any]] = {
+            SECTION_SYNC: {
+                CONF_WRITE_MODE: current_mode,
+                # Shown off while automatic adds are paused: saving it on
+                # resumes them.
+                OPT_AUTO_SYNC: bool(options.get(OPT_AUTO_SYNC, False)) and not paused,
+                OPT_AUTO_SYNC_INTERVAL: str(
+                    options.get(OPT_AUTO_SYNC_INTERVAL, AUTO_SYNC_INTERVAL_DEFAULT)
+                ),
+                OPT_NOTIFY_SERVICE: str(options.get(OPT_NOTIFY_SERVICE, "")),
+            },
+            SECTION_HEALTH: {
+                OPT_HEALTH_POLLING: health_enabled,
+                OPT_HEALTH_INTERVAL: health_interval,
+            },
+            SECTION_DEVICES: {
+                OPT_IGNORED_DEVICES: ignored,
+                OPT_SLEEPY_MODELS: sleepy,
+            },
+            SECTION_ADVANCED: {
+                OPT_ALLOW_UNTESTED_VERSION: bool(
+                    options.get(OPT_ALLOW_UNTESTED_VERSION, False)
+                ),
+                OPT_ALLOW_UNTESTED_VERSION_WRITE: bool(
+                    options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
+                ),
+                OPT_NAME_SYNC: bool(options.get(OPT_NAME_SYNC, False)),
+                OPT_ALLOW_FABRIC_REMOVAL: bool(
+                    options.get(OPT_ALLOW_FABRIC_REMOVAL, False)
+                ),
+                OPT_ONLY_UNIFI_CONSOLE: bool(
+                    options.get(OPT_ONLY_UNIFI_CONSOLE, False)
+                ),
+            },
+        }
         if user_input is not None:
-            flat = _flatten_sections(user_input)
+            # A section the frontend did not send keeps what the form showed.
+            flat = {
+                **{k: v for fields in shown.values() for k, v in fields.items()},
+                **_flatten_sections(user_input),
+            }
             notify_service = str(flat.get(OPT_NOTIFY_SERVICE) or "").strip()
             if notify_service and not NOTIFY_SERVICE_RE.fullmatch(notify_service):
                 errors[OPT_NOTIFY_SERVICE] = "invalid_notify_service"
@@ -1014,8 +1059,6 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             # automatic sync off); devices are listed by node id only.
             notices.append("matter_devices_unavailable")
         nodes = nodes or []
-        ignored = list(options.get(OPT_IGNORED_DEVICES, []))
-        sleepy = list(options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS))
         node_options = [
             SelectOptionDict(value=n.key, label=_node_label(n)) for n in nodes
         ]
@@ -1025,8 +1068,6 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             for k in ignored
             if k not in known
         )
-        current_mode = self._current_mode(latched)
-        health_enabled, health_interval = health_settings(options)
         sync_fields: dict[Any, Any] = {
             probatio.Required(
                 CONF_WRITE_MODE, default=current_mode
@@ -1113,25 +1154,34 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 default=bool(options.get(OPT_ONLY_UNIFI_CONSOLE, False)),
             ): BooleanSelector(),
         }
+        # No default on the section keys: the frontend takes a section's own
+        # default ({}) over the values of the fields inside it, which showed
+        # every field empty. The values go in as nested suggested values.
         schema = probatio.Schema(
             {
-                probatio.Optional(SECTION_SYNC, default=dict): section(
+                probatio.Optional(SECTION_SYNC): section(
                     probatio.Schema(sync_fields), {"collapsed": False}
                 ),
-                probatio.Optional(SECTION_HEALTH, default=dict): section(
+                probatio.Optional(SECTION_HEALTH): section(
                     probatio.Schema(health_fields), {"collapsed": True}
                 ),
-                probatio.Optional(SECTION_DEVICES, default=dict): section(
+                probatio.Optional(SECTION_DEVICES): section(
                     probatio.Schema(device_fields), {"collapsed": True}
                 ),
-                probatio.Optional(SECTION_ADVANCED, default=dict): section(
+                probatio.Optional(SECTION_ADVANCED): section(
                     probatio.Schema(advanced_fields), {"collapsed": True}
                 ),
             }
         )
+        if user_input is not None:
+            # Shown again after an error: keep what was typed.
+            shown = {
+                name: {k: flat.get(k, v) for k, v in fields.items()}
+                for name, fields in shown.items()
+            }
         return self.async_show_form(
             step_id="settings",
-            data_schema=schema,
+            data_schema=self.add_suggested_values_to_schema(schema, shown),
             errors=errors,
             description_placeholders={"notice": await self._async_notice(notices)},
         )
