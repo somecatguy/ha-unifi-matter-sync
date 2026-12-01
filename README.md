@@ -7,9 +7,12 @@ In an opt in write mode it can also **add** them to UniFi, one device per run,
 on demand or on an optional schedule. It also provides Thread health sensors
 and a mesh card that draws which device routes through which.
 
-It is **report only by default**. It **never deletes** anything, in UniFi, in
-Matter or in Home Assistant, and it never writes to UniFi unless you switch on
-write mode and confirm a run.
+It is **report only by default**. It **never deletes** anything in UniFi or in
+Home Assistant, and it never writes to UniFi unless you switch on write mode
+and confirm a run. In Matter, the only change it can make is the opt in
+`remove_stale_fabric` action (off by default), which removes UniFi's stale
+fabric from one device you name, see
+[Stale UniFi fabric](docs/stale-fabric.md).
 
 ## Requirements
 
@@ -55,8 +58,8 @@ write mode and confirm a run.
 - **One device per run, one request each.** Only devices reported as
   `missing` are added, never retried automatically. Ambiguous, skipped,
   `present_offline` and unconfirmed devices are never added.
-- **Never deletes or renames.** The client can only send GET and POST to a
-  short allowlist of UniFi paths. Remove a failed or unwanted node in the
+- **Never deletes or renames in UniFi.** The UniFi client can only send GET and
+  POST to a short allowlist of paths. Remove a failed or unwanted node in the
   UniFi UI yourself.
 - **Pinned TLS, no secrets in logs.** The console certificate is pinned after
   you confirm its fingerprint. Pairing codes, passwords and addresses are never
