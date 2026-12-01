@@ -9,7 +9,7 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -338,3 +338,21 @@ def test_icons_cover_translated_entities_and_services() -> None:
     ):
         assert key in icons["entity"]["sensor"]
     assert "dry_run" in icons["entity"]["button"]
+
+
+async def test_connectivity_is_diagnostic_and_enabled(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """#138: connectivity stays off the main device page, still enabled."""
+    await _setup(hass, config_entry, fake_unifi, HOURLY)
+    await _advance(hass, freezer, FIRST)
+    entity_id = _device_entity(hass, config_entry, 1, "thread_connectivity")
+    assert entity_id is not None
+    reg = er.async_get(hass).async_get(entity_id)
+    assert reg is not None
+    assert reg.entity_category is EntityCategory.DIAGNOSTIC
+    assert reg.disabled_by is None

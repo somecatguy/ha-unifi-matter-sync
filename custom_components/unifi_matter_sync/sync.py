@@ -479,9 +479,13 @@ class SyncManager:
         """Return the entry's current Thread network scope view."""
         return self._scope_view()
 
+    def clear_streaks(self) -> None:
+        """Forget every debounce streak (the scope changed: new observations)."""
+        self._streaks = {}
+
     def ownership(self, node: HaMatterNode) -> Ownership:
         """Return whether this entry is responsible for a node."""
-        return self.scope().classify(node.thread_network)
+        return self.scope().classify(node.thread_network, node.thread_ext_pan_id)
 
     def scope_write_block(self) -> str | None:
         """Return why this entry may not write because of its scope."""

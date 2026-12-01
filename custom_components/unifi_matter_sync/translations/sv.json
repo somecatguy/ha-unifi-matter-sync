@@ -236,10 +236,10 @@
         "name": "Thread senast sedd"
       },
       "thread_channel": {
-        "name": "Kanal"
+        "name": "Thread-kanal"
       },
       "thread_device_count": {
-        "name": "Enheter"
+        "name": "Thread-enheter"
       },
       "thread_border_routers_online": {
         "name": "Gränsroutrar online"

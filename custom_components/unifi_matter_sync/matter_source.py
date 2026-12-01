@@ -66,7 +66,7 @@ from .const import (
 )
 from .models import HaMatterNode
 from .scope import clean_network
-from .unifi.api import MatterShareCode, sanitize_error_code
+from .unifi.api import MatterShareCode, clean_ext_pan_id, sanitize_error_code
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +84,9 @@ _FEATURE_MAP_ATTRIBUTE = 65532
 # Thread Network Diagnostics NetworkName: which Thread network the node is
 # on, used only to tell which config entry is responsible for it.
 _THREAD_NETWORK_NAME = "0/53/2"
+# Thread Network Diagnostics ExtendedPanId: tells two networks with the same
+# name apart and survives a rename.
+_THREAD_EXT_PAN_ID = "0/53/4"
 _ROUTING_ROLE = "0/53/1"
 # Thread Network Diagnostics RoutingRole: 2 SleepyEndDevice, 3 EndDevice,
 # 4 REED, 5 Router, 6 Leader (0 unspecified and 1 unassigned mean unknown).
@@ -983,6 +986,7 @@ async def async_get_nodes(
                 unifi_fabric=unifi_fabric,
                 fabric_count=fabric_count,
                 thread_network=thread_network_name(attributes),
+                thread_ext_pan_id=clean_ext_pan_id(attributes.get(_THREAD_EXT_PAN_ID)),
             )
         )
     return nodes

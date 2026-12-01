@@ -50,6 +50,10 @@ class HaMatterNode:
     # cache, None when the node does not report one. Decides which config
     # entry is responsible for the node (scope.py, issue 16).
     thread_network: str | None = None
+    # Thread Network Diagnostics ExtendedPanId (0/53/4) as 16 hex digits, None
+    # when the node does not report one. Decides the scope together with the
+    # name; never logged or shown.
+    thread_ext_pan_id: str | None = field(default=None, repr=False)
 
     @property
     def fabrics_full(self) -> bool:

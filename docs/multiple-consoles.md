@@ -27,7 +27,16 @@ lists exactly one network, setup preselects it.
 Each Matter device reports the name of the Thread network it is on (Thread
 Network Diagnostics, NetworkName). The integration reads it from the Matter
 server's cache, never from the device. An entry is responsible for a device
-when the device reports the entry's network name.
+when the device reports the entry's network (see below).
+
+Since 1.2 the entry also stores the extended PAN id of the network
+(Thread Network Diagnostics, ExtendedPanId) when UniFi lists one. Where both
+the entry and the device have an id, the id decides: two networks with the
+same name are told apart, and a renamed network stays in scope. Where either
+side has no id, the name decides, so an entry created before 1.2 (name only)
+works unchanged; Reconfigure fills in the id. A device whose id differs from
+the entry's is never in scope (it fails closed). The id is never logged,
+shown or included in diagnostics.
 
 | Situation | What the entry does with a device |
 |---|---|
@@ -43,8 +52,8 @@ Wi-Fi and Ethernet Matter devices stay out of the comparison, exactly as
 before.
 
 Two entries cannot choose the same Thread network: setup and reconfigure
-refuse it. If two consoles really use the same network name, rename one of
-the Thread networks in UniFi first.
+refuse it. If two consoles really use the same network name and UniFi lists no
+extended PAN id for them, rename one of the Thread networks in UniFi first.
 
 ## Refusal rules
 
@@ -111,7 +120,7 @@ doctor has no device, so with several entries it always needs the entry.
   network (or its site), for example **UniFi Matter Sync Home** and **Thread
   network Home**, so its entity ids differ from the first entry's.
 - Health sensors and the topology: an entry with a scope shows only its own
-  Thread network. Point the topology card at the Channel sensor of the entry
+  Thread network. Point the topology card at the Thread channel sensor of the entry
   you want with its `entity` option. The card picker pre-selects the first
   topology sensor it finds when several exist, so set `entity` in the card
   YAML to pick another console. The `missing_device` blueprint has an
@@ -148,9 +157,12 @@ with Reconfigure; the same console and site cannot be added twice.
   Thread specification does not allow it).
 - Scoping needs the Thread network name. A device whose Matter data has no
   NetworkName is never added while several entries exist.
-- The scope is the network name, not the extended PAN id, because UniFi's
-  Thread network list is read without the extended PAN id.
-- Two consoles with the same Thread network name cannot both be scoped.
+- The scope uses the extended PAN id when both UniFi and the device give
+  one, else the name. UniFi clients carry the network name only, so the
+  Thread health sensors cannot tell two networks with the same name apart.
+- Two consoles with the same Thread network name can both be scoped only when
+  UniFi lists an extended PAN id for each; with a name only they share the
+  scope.
 - Tested with fakes only: no live installation with two consoles has been
   verified yet. See [Known limitations](known-limitations.md).
 

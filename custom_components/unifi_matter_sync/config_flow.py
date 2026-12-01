@@ -47,6 +47,7 @@ from .const import (
     CONF_ENTRY_LABEL,
     CONF_FINGERPRINT,
     CONF_SITE,
+    CONF_THREAD_EXT_PAN_ID,
     CONF_THREAD_NETWORK,
     CONF_WRITE_MODE,
     DEFAULT_PORT,
@@ -88,9 +89,11 @@ from .scope import (
     console_site,
     entry_ids,
     entry_scope,
+    entry_scope_id,
     new_entry_label,
     new_entry_title,
     other_entries,
+    same_network,
     scope_view,
     split_nodes,
     unique_id_for,
@@ -102,6 +105,7 @@ from .unifi.api import (
     UnifiConnectionError,
     UnifiControllerInfo,
     UnifiError,
+    clean_ext_pan_id,
 )
 from .unifi.client import (
     async_fetch_fingerprint,
@@ -197,10 +201,37 @@ def _network_names(networks: list[Any] | None) -> list[str]:
     return sorted(n for n in names if n is not None)
 
 
-def _scope_in_use(hass: HomeAssistant, network: str | None, entry_id: str) -> bool:
+def _network_ids(networks: list[Any] | None) -> dict[str, str]:
+    """Return the extended PAN id of each Thread network name UniFi lists.
+
+    Only a name that exactly one listed network has, with a usable id, gets
+    one: two networks with the same name cannot be told apart by name, so
+    the scope falls back to the name alone (never to a guessed network).
+    """
+    seen: dict[str, list[str | None]] = {}
+    for n in networks or ():
+        name = clean_network(getattr(n, "name", None))
+        if name is not None:
+            seen.setdefault(name, []).append(
+                clean_ext_pan_id(getattr(n, "ext_pan_id", None))
+            )
+    return {
+        name: ids[0]
+        for name, ids in seen.items()
+        if len(ids) == 1 and ids[0] is not None
+    }
+
+
+def _scope_in_use(
+    hass: HomeAssistant,
+    network: str | None,
+    entry_id: str,
+    ext_pan_id: str | None = None,
+) -> bool:
     """Return True when another entry already has this Thread network scope."""
     return network is not None and any(
-        entry_scope(e) == network for e in other_entries(hass, entry_id)
+        same_network(network, ext_pan_id, entry_scope(e), entry_scope_id(e)) is True
+        for e in other_entries(hass, entry_id)
     )
 
 
@@ -214,11 +245,12 @@ FINGERPRINT_SCHEMA = probatio.Schema(
 
 async def _async_validate(
     hass: HomeAssistant, data: Mapping[str, Any]
-) -> tuple[UnifiControllerInfo, list[str] | None]:
+) -> tuple[UnifiControllerInfo, list[str] | None, dict[str, str]]:
     """Log in, read controller info, the Thread clients and Thread networks.
 
     The Thread network names fill the scope choice; None when they could not
-    be read (a missing permission is not a setup error).
+    be read (a missing permission is not a setup error). The third item maps
+    a name to its extended PAN id where UniFi gives one (see _network_ids).
     """
     client = async_create_unifi_client(hass, data)
     try:
@@ -226,17 +258,18 @@ async def _async_validate(
         info = await client.async_get_controller_info()
         await client.async_list_thread_clients()
         try:
-            names: list[str] | None = _network_names(
-                await client.async_list_thread_networks()
-            )
+            listed = await client.async_list_thread_networks()
+            names: list[str] | None = _network_names(listed)
+            ids = _network_ids(listed)
         except UnifiCertificateChanged:
             raise
         except UnifiError as err:
             _LOGGER.debug("Thread networks not readable: %s", type(err).__name__)
             names = None
+            ids = {}
     finally:
         await client.async_close()
-    return info, names
+    return info, names, ids
 
 
 def _error_key(err: BaseException) -> str:
@@ -272,6 +305,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pending: dict[str, Any] = {}
         self._fingerprint: str | None = None
         self._networks: list[str] = []
+        self._network_ids: dict[str, str] = {}
 
     @staticmethod
     @callback
@@ -323,7 +357,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
                 try:
-                    info, names = await _async_validate(self.hass, data)
+                    info, names, ids = await _async_validate(self.hass, data)
                 except Exception as err:  # noqa: BLE001 - shown as a form error
                     key = _error_key(err)
                     return self.async_show_form(
@@ -358,6 +392,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 self._pending = data
                 self._networks = names or []
+                self._network_ids = ids
                 return await self.async_step_scope()
         return self.async_show_form(
             step_id="fingerprint",
@@ -399,7 +434,9 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             network = None if choice == THREAD_NETWORK_ALL else clean_network(choice)
             if choice != THREAD_NETWORK_ALL and network not in names:
                 errors[CONF_THREAD_NETWORK] = "thread_network_unknown"
-            elif _scope_in_use(self.hass, network, ""):
+            elif _scope_in_use(
+                self.hass, network, "", self._network_ids.get(network or "")
+            ):
                 errors[CONF_THREAD_NETWORK] = "thread_network_in_use"
             else:
                 return self._async_create(network)
@@ -423,7 +460,13 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def _async_create(self, network: str | None) -> ConfigFlowResult:
         """Create the entry; a second entry carries its own ids and names."""
-        data: dict[str, Any] = {**self._pending, CONF_THREAD_NETWORK: network}
+        data: dict[str, Any] = {
+            **self._pending,
+            CONF_THREAD_NETWORK: network,
+        }
+        # Only when UniFi gave one: else the scope matches by name only.
+        if network is not None and network in self._network_ids:
+            data[CONF_THREAD_EXT_PAN_ID] = self._network_ids[network]
         label: str | None = None
         if self._async_current_entries(include_ignore=False):
             label = new_entry_label(
@@ -505,7 +548,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
         try:
-            info, _ = await _async_validate(self.hass, data)
+            info, _, _ = await _async_validate(self.hass, data)
         except Exception as err:  # noqa: BLE001 - shown as a form error
             return self.async_show_form(
                 step_id="reauth_confirm",
@@ -657,7 +700,7 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
         try:
-            info, names = await _async_validate(self.hass, data)
+            info, names, ids = await _async_validate(self.hass, data)
         except Exception as err:  # noqa: BLE001 - shown as a form error
             return self._show_reconfigure_form(data, {"base": _error_key(err)})
         # The same check as reauth: a different console never takes over the
@@ -669,6 +712,21 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._console_site_taken(console, site, entry.entry_id):
             return self.async_abort(reason="already_configured")
         network = clean_network(data.get(CONF_THREAD_NETWORK))
+        # The id UniFi lists for the chosen name now; else the stored one when
+        # the name is unchanged (UniFi list unreadable or ambiguous); else
+        # none, and the scope matches by name only.
+        if network is None:
+            ext_pan_id = None
+        elif network in ids:
+            ext_pan_id = ids[network]
+        elif network == entry_scope(entry):
+            ext_pan_id = entry_scope_id(entry)
+        else:
+            ext_pan_id = None
+        if ext_pan_id is None:
+            data.pop(CONF_THREAD_EXT_PAN_ID, None)
+        else:
+            data[CONF_THREAD_EXT_PAN_ID] = ext_pan_id
         error = None
         # A new scope must be one UniFi lists now; an unchanged one is kept
         # even when the list could not be read.
@@ -678,7 +736,9 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             and (names is None or network not in names)
         ):
             error = "thread_network_unknown"
-        if error is None and _scope_in_use(self.hass, network, entry.entry_id):
+        if error is None and _scope_in_use(
+            self.hass, network, entry.entry_id, ext_pan_id
+        ):
             error = "thread_network_in_use"
         if error is not None:
             return self._show_reconfigure_form(data, {CONF_THREAD_NETWORK: error})
@@ -703,6 +763,12 @@ class UnifiMatterSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             label = new_entry_label(network, site.strip())
             data[CONF_ENTRY_LABEL] = label
             title = new_entry_title(label)
+        if network != entry_scope(entry) or ext_pan_id != entry_scope_id(entry):
+            # A changed scope starts the debounce again: observations made for
+            # the old scope say nothing about the new one.
+            runtime = getattr(entry, "runtime_data", None)
+            if (manager := getattr(runtime, "sync_manager", None)) is not None:
+                manager.clear_streaks()
         self.hass.config_entries.async_update_entry(entry, data=data, title=title)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_abort(reason="reconfigure_successful")

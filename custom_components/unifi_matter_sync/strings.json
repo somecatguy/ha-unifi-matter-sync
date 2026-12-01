@@ -236,10 +236,10 @@
         "name": "Thread last seen"
       },
       "thread_channel": {
-        "name": "Channel"
+        "name": "Thread channel"
       },
       "thread_device_count": {
-        "name": "Devices"
+        "name": "Thread devices"
       },
       "thread_border_routers_online": {
         "name": "Border routers online"

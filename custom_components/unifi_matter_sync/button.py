@@ -34,6 +34,8 @@ class DryRunButton(CoordinatorEntity[UnifiMatterSyncCoordinator], ButtonEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "dry_run"
+    # Like the doctor: a read only check, so the same category.
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self, coordinator: UnifiMatterSyncCoordinator, entry: UnifiMatterSyncConfigEntry

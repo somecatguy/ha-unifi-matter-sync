@@ -14,6 +14,9 @@ CONF_WRITE_MODE: Final = "write_mode"
 # Thread network scope of an entry (issue 16): the network name UniFi lists.
 # Absent or None: no scope chosen (every Matter Thread node, as before).
 CONF_THREAD_NETWORK: Final = "thread_network"
+# Extended PAN id of the scope network (16 hex digits), stored next to the name
+# when UniFi lists it. Absent in entries from before it was stored.
+CONF_THREAD_EXT_PAN_ID: Final = "thread_ext_pan_id"
 # Set only on an entry created while another entry of this integration
 # existed: its repair issue ids, notification ids and device names then
 # carry the entry. Entries without it (every entry from before issue 16 and

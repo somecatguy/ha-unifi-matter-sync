@@ -127,8 +127,9 @@ what is unverified and what is known not to work.
   from one console may be on another console's network. With several
   entries, an entry without its own scope (or with the same scope as another
   entry) is report only, and a device that reports no Thread network name is
-  never added. Two consoles with the same Thread network name cannot both be
-  scoped. The scope is the network name, not the extended PAN id. Verified
+  never added. The scope is the network name plus the extended PAN id when
+  UniFi lists one; two consoles with the same name need the id to be told
+  apart. Verified
   with fakes only, not yet with two live consoles. See
   [More than one UniFi console or site](multiple-consoles.md).
 - Only UniFi Network 11.0.104 (UCG Ultra) has been tested, see the version gate

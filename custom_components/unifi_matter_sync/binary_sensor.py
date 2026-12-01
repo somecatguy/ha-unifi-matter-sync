@@ -7,7 +7,7 @@ from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.binary_sensor.const import BinarySensorDeviceClass
-from homeassistant.const import Platform
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import Entity
@@ -49,6 +49,9 @@ class ThreadConnectivitySensor(ThreadDeviceEntity, BinarySensorEntity):
     """On when UniFi lists the device as online on the Thread mesh."""
 
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    # Connectivity of a helper integration is diagnostic: it stays off the
+    # main page of the Matter device. Enabled by default.
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     @property
     def is_on(self) -> bool | None:
