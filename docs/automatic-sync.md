@@ -65,8 +65,10 @@ these attributes for that:
   - `observations`: in how many automatic runs in a row the device was
     confirmed missing;
   - `earliest_add`: for a device the debounce is still holding, the earliest
-    run time at which an automatic add is allowed, assuming every run until
-    then confirms the device missing and nothing holds. Empty otherwise.
+    run time at which an automatic add is allowed, at the earliest: it assumes
+    every run until then confirms the device missing and nothing holds, so a
+    console restart (uptime guard) or a changed UniFi node count delays it.
+    Empty otherwise.
 
 `skipped` with `add_record` means the integration added this device before.
 The report says "has an add record, clear it in the integration settings if
@@ -98,7 +100,13 @@ Any run that does not meet the last point, or does not confirm the device
 missing, starts the count again. A held device ends the run as
 `not_settled` with the reason in the report; nothing is opened or sent and
 automatic adds do not pause. With the 15 minute interval the earliest
-automatic add is on the second run after the device went missing.
+automatic add is on the second run after the device went missing. The
+10 minute span is shorter than the shortest interval, so in practice the rule
+is two consecutive confirmed runs.
+
+An automatic run skipped because another entry holds the global write lock
+is not an observation and does not end a streak, so after a long write run
+an add can come one interval later than the sensor's earliest time.
 
 The uptime is the `uptime` value of the `stat/sysinfo` response the
 integration already reads for the version check; no extra request is made.

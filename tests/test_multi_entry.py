@@ -58,7 +58,7 @@ from .fakes import (
 )
 
 HOME = "ExampleThread"
-BARN = "ExampleGuestThread"
+BARN = "ExampleGuest"
 CONTROLLER_B = "00000000-0000-4000-8000-0000000000bb"
 HOST_B = "192.0.2.2"
 TITLE_B = "UniFi Matter Sync Barn"

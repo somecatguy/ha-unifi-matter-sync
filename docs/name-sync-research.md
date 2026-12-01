@@ -61,9 +61,26 @@ numeric id or a Matter node by `node_id`, without a MAC.
 | sirkirby/unifi-mcp (`https://github.com/sirkirby/unifi-mcp`) | `rename_client` looks the client up by MAC, then sends `PUT /rest/user/{_id}` with `{"name": ...}`, falling back to `PUT /upd/user/{_id}`. Its Matter manager only reads. | No: needs a MAC and a user table `_id` |
 | enuno/unifi-mcp-server, discovery record `docs/research/matter-thread-network-11-discovery.md` (`https://github.com/enuno/unifi-mcp-server`) | Lists eleven Matter routes decoded from the Network Application 11.0.97 package, including `PUT /api/site/{siteName}/matter/nodes/{nodeId}` ("Update settings for a Matter device") and `PUT /api/site/{siteName}/matter/nodes/{nodeId}/ai-icon`. The record states these are derived, not observed, and that only the two GET routes were implemented. No request body is given. | Unknown: the route exists in the package, the body is not documented |
 
+## Other derived routes, known to exist, not used
+
+The same third-party record lists further Matter routes. Like the PUT they
+are derived from the package and not observed, and no request body is given.
+They are listed only so future work does not rediscover them. None is
+verified, none is sent by this integration, and none may be assumed to work:
+
+- `DELETE /api/site/{siteName}/matter/nodes/{nodeId}` ("Unpair a Matter
+  node"). Relevant to the stale fabric problem (see
+  [Stale UniFi fabric](stale-fabric.md)), but whether UniFi sends
+  RemoveFabric itself when unpairing is unknown.
+- A `commissioning-window` route for Matter nodes. Its method, body and
+  effect are unknown.
+
 ## What is unknown
 
-For `PUT .../v2/api/site/{site}/matter/nodes/{nodeId}`, the only candidate:
+For `PUT .../v2/api/site/{site}/matter/nodes/{nodeId}`, the only candidate
+(the `/v2` prefix is assumed by analogy with the two GET routes confirmed
+from the UI bundle; the source gives only `/api/site/{siteName}/...` for the
+PUT and does not confirm the prefix):
 
 1. **Whether it renames at all.** "Update settings" may cover the name, the
    icon, the area or something else.

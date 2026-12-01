@@ -144,6 +144,8 @@ with Reconfigure; the same console and site cannot be added twice.
 
 ## Limits
 
+- A Thread network name is at most 16 bytes; a longer name is ignored (the
+  Thread specification does not allow it).
 - Scoping needs the Thread network name. A device whose Matter data has no
   NetworkName is never added while several entries exist.
 - The scope is the network name, not the extended PAN id, because UniFi's

@@ -31,7 +31,7 @@
       ]
     },
     {
-      "network_name": "ExampleGuestThread",
+      "network_name": "ExampleGuest",
       "channel": "20",
       "extended_pan_id": "fd00db8000000002",
       "devices": [{"id": "1000099"}, {"id": "1000098"}],
@@ -43,7 +43,7 @@
     {"channel": 11, "device_count": 1},
     {"name": "", "channel": 25},
     {
-      "name": "ExampleBrokenThread",
+      "name": "ExampleBroken",
       "channel": 99,
       "device_count": -3,
       "border_routers": "not a list"

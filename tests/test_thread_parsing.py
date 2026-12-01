@@ -171,8 +171,8 @@ def test_thread_networks_fixture_good_partial_and_garbage() -> None:
     networks = [n for r in records if (n := parse_thread_network(r)) is not None]
     assert [n.name for n in networks] == [
         "ExampleThread",
-        "ExampleGuestThread",
-        "ExampleBrokenThread",
+        "ExampleGuest",
+        "ExampleBroken",
     ]
     main, guest, broken = networks
     assert main.channel == 15
@@ -237,8 +237,8 @@ async def test_list_thread_networks_is_one_get() -> None:
     networks = await client.async_list_thread_networks()
     assert [n.name for n in networks] == [
         "ExampleThread",
-        "ExampleGuestThread",
-        "ExampleBrokenThread",
+        "ExampleGuest",
+        "ExampleBroken",
     ]
     assert pairs(session) == [
         ("POST", endpoints.LOGIN),
