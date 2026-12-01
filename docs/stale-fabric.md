@@ -177,13 +177,13 @@ Assistant's own fabric and other ecosystems' fabrics are never touched.
 shows the vendor id 5587, not which UniFi console owns the entry. A device
 that belongs to a second console (also one that is not set up in Home
 Assistant) and is missing from this console looks stale, and removing its
-fabric cuts that other console off. That is why removal needs **This is my
-only UniFi console** in the settings, and is refused while more than one
+fabric cuts that other console off. That is why removal needs **No other UniFi console controls my Matter devices**
+in the settings, and is refused while more than one
 entry exists. The dry run assumes the same, and says so.
 
 ### How to use it
 
-1. Switch on **Allow removing stale UniFi fabrics** in the integration
+1. Switch on **Allow stale fabric removal (cannot be undone)** in the integration
    settings (off by default).
 2. Check the UniFi Network UI (Matter device list) first, as for the manual
    fix.
@@ -204,7 +204,7 @@ device, when it fails:
 
 - **Opt in.** The option is off by default; while it is off every call is
   refused, also a dry run.
-- **Only console.** The option **This is my only UniFi console** must be on
+- **Only console.** The option **No other UniFi console controls my Matter devices** must be on
   and exactly one entry may exist; both also apply to a dry run.
 - **Same gates as an add.** A real removal needs write mode api, no write
   latch, and on an untested UniFi Network version the separate, version

@@ -83,6 +83,8 @@ from .fakes import (
     FabricMatterClient,
     FakeFabricData,
     FakeUnifiClient,
+    configure_confirming,
+    flat_schema,
 )
 
 ROOT = Path(__file__).parents[1]
@@ -1574,9 +1576,9 @@ def test_option_in_settings_form_off_by_default() -> None:
 
     for path in (COMPONENT / "strings.json", COMPONENT / "translations" / "en.json"):
         strings = json.loads(path.read_text(encoding="utf-8"))
-        step = strings["options"]["step"]["settings"]
+        step = strings["options"]["step"]["settings"]["sections"]["advanced"]
         assert step["data"]["allow_fabric_removal"] == (
-            "Allow removing stale UniFi fabrics"
+            "Allow stale fabric removal (cannot be undone)"
         )
         assert "Off by default" in step["data_description"]["allow_fabric_removal"]
         for key in (
@@ -1608,11 +1610,11 @@ async def test_options_form_offers_the_toggle_off(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "settings"}
     )
-    schema = result["data_schema"].schema
+    schema = flat_schema(result["data_schema"])
     key = next(k for k in schema if k == OPT_ALLOW_FABRIC_REMOVAL)
     assert key.default() is False
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {OPT_ALLOW_FABRIC_REMOVAL: True}
+    result = await configure_confirming(
+        hass, result["flow_id"], {OPT_ALLOW_FABRIC_REMOVAL: True}
     )
     assert setup_integration.options[OPT_ALLOW_FABRIC_REMOVAL] is True
 

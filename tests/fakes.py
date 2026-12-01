@@ -617,3 +617,25 @@ class FakeSession:
     def detach(self) -> None:
         self.detached = True
         self.closed = True
+
+
+def flat_schema(data_schema: Any) -> dict[Any, Any]:
+    """Return the Settings form fields as one dict, sections flattened (#130)."""
+    out: dict[Any, Any] = {}
+    for key, value in data_schema.schema.items():
+        inner = getattr(value, "schema", None)
+        if hasattr(value, "options") and inner is not None:
+            out.update(inner.schema)
+        else:
+            out[key] = value
+    return out
+
+
+async def configure_confirming(hass: Any, flow_id: str, values: dict[str, Any]) -> Any:
+    """Submit the Settings form and accept the risky-setting confirmation (#131)."""
+    result = await hass.config_entries.options.async_configure(flow_id, values)
+    if result.get("step_id") == "confirm_risky":
+        result = await hass.config_entries.options.async_configure(
+            flow_id, {"confirm_risky": True}
+        )
+    return result

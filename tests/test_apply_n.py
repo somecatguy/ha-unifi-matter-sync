@@ -40,6 +40,7 @@ from .fakes import (
     FakeSession,
     FakeUnifiClient,
     Hang,
+    flat_schema,
     load_fixture,
 )
 
@@ -170,8 +171,8 @@ async def _open_settings(hass: HomeAssistant, entry: MockConfigEntry) -> Any:
 
 
 def _choices(form: Any, key: str) -> list[tuple[str, str]]:
-    field = next(k for k in form["data_schema"].schema if k == key)
-    options = form["data_schema"].schema[field].config["options"]
+    field = next(k for k in flat_schema(form["data_schema"]) if k == key)
+    options = flat_schema(form["data_schema"])[field].config["options"]
     return [(o["value"], o["label"]) for o in options]
 
 

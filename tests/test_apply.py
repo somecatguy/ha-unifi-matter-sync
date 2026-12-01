@@ -59,6 +59,8 @@ from .fakes import (
     FakeMatterClient,
     FakeUnifiClient,
     code_leaks,
+    configure_confirming,
+    flat_schema,
 )
 
 SECRETS = (FAKE_MANUAL_CODE, FAKE_QR_CODE, str(FAKE_PIN))
@@ -667,11 +669,11 @@ async def test_latch_degrades_to_guidance_and_blocks_writes(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "settings"}
     )
-    schema = result["data_schema"].schema
+    schema = flat_schema(result["data_schema"])
     default = next(k for k in schema if k == CONF_WRITE_MODE).default()
     assert default == WRITE_MODE_REPORT_ONLY
-    await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API}
+    await configure_confirming(
+        hass, result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API}
     )
     await hass.async_block_till_done()
     assert store.write_latch is None

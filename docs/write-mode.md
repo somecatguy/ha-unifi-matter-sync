@@ -176,7 +176,7 @@ reported as `stale_unifi_fabric` and never added; see
 Write mode only ever writes to UniFi. It never removes a fabric, also not
 for a `stale_unifi_fabric` device. The **one feature that changes a device**
 is the separate `remove_stale_fabric` action: it needs its own option,
-**Allow removing stale UniFi fabrics** (off by default), works on one named
+**Allow stale fabric removal (cannot be undone)** (off by default), works on one named
 device per call with `dry_run: false` and `confirm: true`, re-checks that
 the device is `stale_unifi_fabric` in that call and removes only the one
 fabric with UniFi's vendor id, never Home Assistant's own. It does not need

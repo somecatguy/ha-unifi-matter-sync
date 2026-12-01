@@ -48,7 +48,9 @@ from .fakes import (
     OTHER_FINGERPRINT,
     FakeMatterClient,
     FakeUnifiClient,
+    configure_confirming,
     fixture_thread_clients,
+    flat_schema,
 )
 
 USER_INPUT = {
@@ -435,32 +437,16 @@ async def test_options_no_nodes(
     assert result["reason"] == "no_nodes"
 
 
-async def test_user_step_write_mode_api(
+async def test_user_step_has_no_write_mode(
     hass: HomeAssistant,
     matter_entry: MockConfigEntry,
     flow_unifi: FakeUnifiClient,
     fetch_fp: AsyncMock,
 ) -> None:
+    """Issue 129: the first screen is connection data only."""
     result = await _start(hass)
-    schema_keys = {str(k) for k in result["data_schema"].schema}
-    assert CONF_WRITE_MODE in schema_keys
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**USER_INPUT, CONF_WRITE_MODE: WRITE_MODE_API}
-    )
-    with patch(
-        "custom_components.unifi_matter_sync.async_create_unifi_client",
-        return_value=FakeUnifiClient(),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"confirm_fingerprint": True}
-        )
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_WRITE_MODE] == WRITE_MODE_API
-    # The probe is never used; setup never touches the write endpoint.
-    assert "probe" not in flow_unifi.calls
-    assert "nodes" not in flow_unifi.calls
+    assert CONF_WRITE_MODE not in {str(k) for k in result["data_schema"].schema}
+    assert result["type"] is FlowResultType.FORM
 
 
 async def test_user_step_write_mode_defaults_to_report_only(
@@ -493,11 +479,11 @@ async def test_options_write_mode(
         result["flow_id"], {"next_step_id": "settings"}
     )
     default = next(
-        k for k in result["data_schema"].schema if k == CONF_WRITE_MODE
+        k for k in flat_schema(result["data_schema"]) if k == CONF_WRITE_MODE
     ).default()
     assert default == WRITE_MODE_REPORT_ONLY
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API}
+    result = await configure_confirming(
+        hass, result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API}
     )
     await hass.async_block_till_done()
     assert setup_integration.options[CONF_WRITE_MODE] == WRITE_MODE_API
@@ -510,7 +496,7 @@ async def test_options_write_mode(
         result["flow_id"], {"next_step_id": "settings"}
     )
     default = next(
-        k for k in result["data_schema"].schema if k == CONF_WRITE_MODE
+        k for k in flat_schema(result["data_schema"]) if k == CONF_WRITE_MODE
     ).default()
     assert default == WRITE_MODE_API
     # The selector refuses anything but the two modes.
@@ -532,8 +518,8 @@ async def test_options_untested_write_toggle_rebinds(
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": "settings"}
         )
-        await hass.config_entries.options.async_configure(
-            result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API, **data}
+        await configure_confirming(
+            hass, result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API, **data}
         )
         await hass.async_block_till_done()
 
