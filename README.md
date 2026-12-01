@@ -40,9 +40,10 @@ fabric from one device you name, see
 - **One device per run, one request each.** Only devices reported as
   `missing` are added, never retried automatically. Ambiguous, skipped,
   `present_offline` and unconfirmed devices are never added.
-- **Never deletes or renames in UniFi.** The UniFi client can only send GET and
-  POST to a short allowlist of paths. Remove a failed or unwanted node in the
-  UniFi UI yourself.
+- **Never deletes in UniFi.** The UniFi client can only send GET, POST and one
+  opt in name PUT (off by default; when on, Home Assistant overwrites UniFi
+  names, see [Name sync](docs/name-sync.md)) to a short allowlist of paths.
+  Remove a failed or unwanted node yourself.
 - **Pinned TLS, no secrets in logs.** The console certificate is pinned after
   you confirm its fingerprint. Pairing codes, passwords and addresses are never
   logged or shown.
@@ -115,6 +116,7 @@ link imports the blueprint into your Home Assistant, see
 - [States and outcomes](docs/states-and-outcomes.md): report states and write run results
 - [Setup doctor](docs/doctor.md): the first run checklist and what each check means
 - [Write mode](docs/write-mode.md): adds, safety rules, one device per run, what is never added
+- [Name sync](docs/name-sync.md): opt in, Home Assistant names overwrite UniFi names, preview first
 - [Automatic sync](docs/automatic-sync.md): optional schedule, pausing and resuming
 - [Automations and blueprints](docs/automations.md): notify blueprints and example automations
 - [Sleepy devices](docs/sleepy-devices.md): battery devices UniFi may not see

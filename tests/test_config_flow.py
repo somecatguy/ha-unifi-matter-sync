@@ -353,6 +353,8 @@ async def test_options_settings(
         # Issue 15: removing a stale UniFi fabric, off by default.
         "allow_fabric_removal": False,
         "fabric_removal_only_console": False,
+        # Issue 12: name sync, off by default.
+        "name_sync": False,
         # v0.4.0: automatic sync, off by default.
         "auto_sync": False,
         "auto_sync_interval": "60",

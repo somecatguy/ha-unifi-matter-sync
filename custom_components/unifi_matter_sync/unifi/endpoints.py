@@ -1,8 +1,14 @@
 """UniFi endpoints used by the client, and the tested Network versions.
 
-Every request is a GET, except the login POST and the single Matter add POST.
-The client refuses any (method, path) pair that is not in ALLOWED_REQUESTS and
-any method other than GET or POST. There are no update or removal endpoints.
+Every request is a GET, except the login POST, the single Matter add POST and
+the single Matter node name PUT. The client refuses any (method, path) pair
+that is not in ALLOWED_REQUESTS and any method other than GET, POST or PUT.
+There is no delete, patch or other update endpoint.
+
+The name PUT is the one rename the maintainer captured from the UniFi Network
+11 UI: body exactly {"name": "<new name>"}, node id from matter/nodes. Its
+response, lowest role, name limits and effect on other lists are NOT verified
+(see docs/name-sync-research.md).
 """
 
 from __future__ import annotations
@@ -23,16 +29,28 @@ MATTER_NODES: Final = NETWORK_PREFIX + "/v2/api/site/{site}/matter/nodes"
 # Read only: Thread network name, channel, device count and border routers.
 THREAD_NETWORKS: Final = NETWORK_PREFIX + "/v2/api/site/{site}/thread-networks"
 
-# The only methods the client can send at all.
-ALLOWED_METHODS: Final[frozenset[str]] = frozenset({"GET", "POST"})
+# One Matter node. {node_id} is filled only with a validated digits only
+# segment (see client.node_path_params). The only request on it is the name
+# PUT below.
+MATTER_NODE: Final = MATTER_NODES + "/{node_id}"
+METHOD_PUT: Final = "PUT"
 
-# Requests that change state on the console. Exactly the login and one add.
+# The only methods the client can send at all.
+ALLOWED_METHODS: Final[frozenset[str]] = frozenset({"GET", "POST", METHOD_PUT})
+
+# Requests that change state on the console: the login, one add and one name
+# change of one node.
 MUTATING_REQUESTS: Final[frozenset[tuple[str, str]]] = frozenset(
     {
         ("POST", LOGIN),
         ("POST", MATTER_NODES),
+        (METHOD_PUT, MATTER_NODE),
     }
 )
+
+# Name limits. UniFi's real limit is NOT known: 64 characters is a
+# conservative guess, never a claim about what UniFi accepts.
+NODE_NAME_MAX_LENGTH: Final = 64
 
 ALLOWED_REQUESTS: Final[frozenset[tuple[str, str]]] = frozenset(
     {

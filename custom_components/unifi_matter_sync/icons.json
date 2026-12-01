@@ -44,6 +44,9 @@
     },
     "remove_stale_fabric": {
       "service": "mdi:link-variant-remove"
+    },
+    "sync_names": {
+      "service": "mdi:rename-box"
     }
   }
 }

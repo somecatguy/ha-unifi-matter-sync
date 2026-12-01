@@ -7,7 +7,15 @@ from homeassistant.core import HomeAssistant
 
 from .const import NOTIFICATION_ID
 from .display import display_name, plain_text
-from .models import MatchResult, MatchState, MatchStrength, SkipReason, SyncReport
+from .models import (
+    MatchResult,
+    MatchState,
+    MatchStrength,
+    NameAction,
+    NameRow,
+    SkipReason,
+    SyncReport,
+)
 from .scope import LEGACY_IDS, EntryIds
 
 TITLE = "UniFi Matter Sync report"
@@ -109,6 +117,35 @@ def _outcome(report: SyncReport) -> str:
     return text
 
 
+_NAME_ACTION_TEXT = {
+    NameAction.WOULD_RENAME: "would rename",
+    NameAction.ALREADY_EQUAL: "already equal",
+    NameAction.SKIPPED: "skipped",
+}
+
+
+def _name_section(rows: tuple[NameRow, ...]) -> list[str]:
+    """Return the name sync preview. Nothing here is ever sent by a report."""
+    lines = ["", f"**Name sync preview ({len(rows)})**"]
+    if not rows:
+        lines.append("No device was compared.")
+    for row in rows:
+        current = _name_cell(row.unifi_name) if row.unifi_name else "no name"
+        line = (
+            f"- {_name_cell(row.node.name)}: UniFi {current}, "
+            f"Home Assistant {_name_cell(row.ha_name)}: "
+            f"{_NAME_ACTION_TEXT[row.action]}"
+        )
+        if row.message:
+            line += f" ({_cell(row.message)})"
+        lines.append(line)
+    lines.append(
+        "A report only previews names and renames nothing. Use the sync_names "
+        "action (see docs/name-sync.md)."
+    )
+    return lines
+
+
 def render_report(report: SyncReport) -> str:
     """Render a report as Markdown: an outcome, then lists grouped by result."""
     lines: list[str] = []
@@ -138,6 +175,8 @@ def render_report(report: SyncReport) -> str:
             lines.append(f"{line} ({_code(result)})")
         if step:
             lines.append(step)
+    if report.name_rows is not None:
+        lines.extend(_name_section(report.name_rows))
     if report.out_of_scope:
         lines.append("")
         lines.append(

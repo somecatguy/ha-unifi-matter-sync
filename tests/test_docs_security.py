@@ -27,7 +27,7 @@ def test_permissions_table_has_no_extra_requests() -> None:
     rows = [
         line
         for line in PERMISSIONS.splitlines()
-        if line.startswith("| `GET ") or line.startswith("| `POST ")
+        if line.startswith(("| `GET ", "| `POST ", "| `PUT "))
     ]
     assert len(rows) == len(ALLOWED_REQUESTS)
 

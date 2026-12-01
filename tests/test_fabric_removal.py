@@ -1555,11 +1555,13 @@ def test_unifi_allowlist_is_unchanged() -> None:
                 ("GET", endpoints.THREAD_NETWORKS),
                 ("POST", endpoints.LOGIN),
                 ("POST", endpoints.MATTER_NODES),
+                # Issue 12: the one name PUT of one node.
+                ("PUT", endpoints.MATTER_NODE),
             }
         )
         == endpoints.ALLOWED_REQUESTS
     )
-    assert frozenset({"GET", "POST"}) == endpoints.ALLOWED_METHODS
+    assert frozenset({"GET", "POST", "PUT"}) == endpoints.ALLOWED_METHODS
     assert (
         "fabric"
         not in (COMPONENT / "unifi" / "endpoints.py")

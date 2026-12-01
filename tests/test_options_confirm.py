@@ -138,3 +138,21 @@ def test_swedish_glossary() -> None:
         "Fästat fingeravtryck",
     ):
         assert old not in text, old
+
+
+async def test_enabling_name_sync_needs_confirmation_and_says_who_wins(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    form = await _open(hass, setup_integration)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"advanced": {"name_sync": True}}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_risky"
+    assert "overwrites the UniFi name" in result["description_placeholders"]["risks"]
+    assert "name_sync" not in setup_integration.options
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"confirm_risky": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["name_sync"] is True

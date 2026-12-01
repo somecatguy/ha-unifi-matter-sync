@@ -235,6 +235,43 @@ class MatchOutcome:
         return [r for r in self.results if r.state is state]
 
 
+class NameAction(StrEnum):
+    """What the name sync would do for one device."""
+
+    WOULD_RENAME = "would_rename"
+    ALREADY_EQUAL = "already_equal"
+    SKIPPED = "skipped"
+
+
+class NameSkip(StrEnum):
+    """Why the name sync leaves a device alone."""
+
+    NOT_MATCHED = "not_matched"
+    MATCHED_BY_NAME = "matched_by_name"
+    NO_HA_NAME = "no_ha_name"
+    HA_NAME_INVALID = "ha_name_invalid"
+    NO_UNIFI_NODE = "no_unifi_node"
+    SEVERAL_UNIFI_NODES = "several_unifi_nodes"
+    NODE_NOT_COMMISSIONED = "node_not_commissioned"
+
+
+@dataclass(frozen=True, slots=True)
+class NameRow:
+    """One line of the name preview.
+
+    Names are untrusted text: display_name() before showing them. The UniFi
+    node id is out of repr.
+    """
+
+    node: HaMatterNode
+    action: NameAction
+    ha_name: str
+    unifi_name: str | None = None
+    unifi_node_id: int | None = field(default=None, repr=False)
+    reason: NameSkip | None = None
+    message: str = ""
+
+
 @dataclass(frozen=True, slots=True)
 class SyncReport:
     """A report produced by SyncManager.async_plan."""
@@ -255,6 +292,9 @@ class SyncReport:
     node_client_ids: NodeClientIds | None = None
     # Matter nodes of another Thread network, not compared (issue 16).
     out_of_scope: int = 0
+    # The name sync preview (issue 12). None when the option is off or the
+    # UniFi Matter node list was not read.
+    name_rows: tuple[NameRow, ...] | None = None
 
     def count(self, state: MatchState) -> int:
         """Return how many results have the given state."""

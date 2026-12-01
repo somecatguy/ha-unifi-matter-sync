@@ -91,3 +91,26 @@ remove_stale_fabric:
       default: true
       selector:
         boolean:
+
+sync_names:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: unifi_matter_sync
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: matter
+    confirm:
+      required: false
+      default: false
+      selector:
+        boolean:
+    dry_run:
+      required: false
+      default: true
+      selector:
+        boolean:

@@ -185,6 +185,13 @@ absence. A removed fabric cannot be restored: UniFi then has to add the
 device again. It is never run by a write run or by the automatic sync.
 Details and every guard: [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
 
+## Names are separate
+
+Write mode adds devices. Copying a Home Assistant name to a UniFi node is the
+separate, opt in `sync_names` action, see [Name sync](name-sync.md). It uses
+the same write mode, latch and write lock, but a run never adds a device and
+an add never renames one.
+
 ## Related
 
 [States and outcomes](states-and-outcomes.md), [Automatic sync](automatic-sync.md),

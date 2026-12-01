@@ -95,7 +95,7 @@ event and repair issues for missing devices in
 - **Settings** fields, in the sections of the form (**Sync and
   notifications**, **Thread health**, **Devices** and the collapsed
   **Advanced and dangerous** section). Switching write mode to
-  `api`, **Allow stale fabric removal (cannot be undone)** or **No other UniFi console controls my Matter devices** on shows a
+  `api`, **Allow stale fabric removal (cannot be undone)**, **No other UniFi console controls my Matter devices**, **Allow copying Home Assistant names to UniFi** on shows a
   confirmation step first (**I understand**); nothing is saved until
   you confirm:
   - **Write mode**: `report_only` (the default) or `api`, see
@@ -109,6 +109,11 @@ event and repair issues for missing devices in
   - **Allow reports on an untested UniFi Network version**: off by default.
   - **Allow writes on an untested UniFi Network version**: a separate toggle,
     off by default, bound to the first untested version it is used on.
+  - **Allow copying Home Assistant names to UniFi**: off by default. Needed
+    by the `sync_names` action. Home Assistant is then the master: matched
+    UniFi Matter nodes get the Home Assistant name, replacing any name set in
+    UniFi (write mode `api` also needed). While it is on, the report shows a
+    name preview. See [Name sync](name-sync.md).
   - **Allow stale fabric removal (cannot be undone)**: off by default. Needed by the
     `remove_stale_fabric` action, the only feature that changes a device;
     see [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
@@ -262,6 +267,42 @@ response_variable: share
   before using the code.
 - **Generating a code adds nothing to any fabric** unless someone uses the
   code within the window.
+
+### `unifi_matter_sync.sync_names`
+
+Off by default (needs **Allow copying Home Assistant names to UniFi**; a real
+run also needs write mode `api` and no write latch, as for an add). Home
+Assistant is the master: it renames the UniFi Matter node of every matched
+device whose UniFi name differs, replacing any name set in UniFi, one after
+the other, and stops at the first unexpected answer. Preview first (the
+default):
+
+```yaml
+action: unifi_matter_sync.sync_names
+data: {}
+response_variable: preview
+```
+
+Then rename the nodes:
+
+```yaml
+action: unifi_matter_sync.sync_names
+data:
+  dry_run: false
+  confirm: true
+response_variable: renamed
+```
+
+Fields: `device_id` (optional, a Matter device; without it every device that
+differs), `confirm` (needed when `dry_run` is false) and
+`dry_run` (default true). The response holds `result` (`would_rename`,
+`nothing_to_do`, `renamed`, `not_changed`, `unknown`, `refused`,
+`changed_since_preview`), `dry_run`, `message`, `changes` (per renamed node:
+`device`, `old`, `new`, `result`, `error`) and `devices` (one row per compared
+device: `name`, `unifi_name`, `ha_name`, `action` (`would_rename`,
+`already_equal` or `skipped`), `reason` and `message`). A refused request (403,
+404 or 405) is a translated error and the feature stays off until the entry is
+reloaded. Every guard and what is unverified: [Name sync](name-sync.md).
 
 ### `unifi_matter_sync.remove_stale_fabric`
 

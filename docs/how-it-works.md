@@ -20,6 +20,9 @@ What the integration reads, what it does and what it never does. [Back to the RE
   commissioning window on the device through Home Assistant, sends the
   11 digit manual pairing code to UniFi once and waits for UniFi to report
   the outcome.
+- Optionally (off by default) copies the Home Assistant name of one
+  device to its UniFi Matter node with the `sync_names` action, see
+  [Name sync](name-sync.md).
 - Optionally (off by default) runs the report on a schedule, and in write
   mode `api` adds at most one missing device per scheduled run. See
   [Automatic sync](automatic-sync.md).
@@ -53,7 +56,11 @@ read in 0.3.1, and the optional automatic sync in 0.4.
 - Exception: the read only [Thread health sensors](thread-health.md) poll two
   GET requests (clients, Thread networks) every 5 minutes by default.
 - **Thread only.** Wi-Fi and Ethernet Matter devices are skipped.
-- No renaming of devices, in UniFi or anywhere else.
+- No renaming of devices in Home Assistant. Renaming a UniFi Matter node
+  to the Home Assistant name exists only as the opt in `sync_names`
+  action (off by default, Home Assistant overwrites UniFi names, preview
+  first), see
+  [Name sync](name-sync.md).
 - It never adds a device reported as ambiguous, skipped, `present_offline` or
   missing with the note `missing_unconfirmed`.
 

@@ -39,7 +39,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from . import fabric_removal, matter_source
+from . import fabric_removal, matter_source, name_sync
 from .const import (
     ADD_PENDING_TTL,
     AUTO_ADD_MIN_RUNS,
@@ -49,6 +49,7 @@ from .const import (
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
     EVENT_FABRIC_REMOVED,
+    EVENT_NAME_SYNCED,
     ISSUE_UNTESTED_VERSION,
     ISSUE_UNTESTED_VERSION_WRITE,
     LATCH_FABRIC_CHANGED,
@@ -59,6 +60,7 @@ from .const import (
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
+    OPT_NAME_SYNC,
     OPT_ONLY_UNIFI_CONSOLE,
     OPT_SLEEPY_MODELS,
     OPT_UNTESTED_WRITE_VERSION,
@@ -67,7 +69,7 @@ from .const import (
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
-from .display import display_name
+from .display import display_name, plain_text
 from .events import MissingTracker
 from .issues import async_create_write_unsupported_issue, async_sync_scope_issue
 from .matching import (
@@ -86,6 +88,8 @@ from .models import (
     MatchResult,
     MatchState,
     MatchStrength,
+    NameAction,
+    NameRow,
     SyncReport,
 )
 from .notify import async_publish_report
@@ -117,7 +121,10 @@ from .unifi.api import (
     UnifiClientProtocol,
     UnifiCommissioningFailed,
     UnifiError,
+    UnifiInvalidName,
     UnifiInvalidSetupCode,
+    UnifiNameOutcomeUnknown,
+    UnifiNameRefused,
     UnifiSessionExpired,
     UnifiThreadClient,
     UnifiWriteUnsupported,
@@ -311,6 +318,8 @@ class _Plan:
     client_count: int = 0
     # Nodes of another Thread network, left out of the comparison.
     excluded: tuple[HaMatterNode, ...] = ()
+    # The UniFi Thread clients of this plan (the name sync reads them again).
+    clients: tuple[UnifiThreadClient, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,6 +478,11 @@ class SyncManager:
         self._streaks: dict[str, _Streak] = {}
         self._streak_fabric: str | None = None
         self._auto_hold: str | None = None
+        # Set when UniFi refused the name PUT (403, 404, 405): no further name
+        # change is sent until the entry is reloaded. Memory only.
+        self._name_refused: str | None = None
+        # The last name sync call of this process, kept for diagnostics.
+        self.last_name_sync: name_sync.NameSyncReport | None = None
 
     @property
     def ids(self) -> EntryIds:
@@ -902,6 +916,15 @@ class SyncManager:
         if target_node_id is not None:
             results = tuple(r for r in results if r.node.node_id == target_node_id)
             only_in_unifi = ()
+        name_rows = (
+            name_sync.plan_names(
+                results,
+                unifi_nodes,
+                clients,
+            )
+            if options.get(OPT_NAME_SYNC, False) and unifi_nodes is not None
+            else None
+        )
         return _Plan(
             SyncReport(
                 created_at=dt_util.utcnow(),
@@ -916,6 +939,7 @@ class SyncManager:
                 fabric_evidence=outcome.fabric_evidence,
                 node_client_ids=outcome.node_client_ids,
                 out_of_scope=sum(1 for n in excluded if n.is_thread),
+                name_rows=name_rows,
             ),
             nodes=tuple(nodes),
             target_node_ids=target_node_ids,
@@ -924,6 +948,7 @@ class SyncManager:
             unifi_node_count=len(unifi_nodes) if unifi_nodes is not None else None,
             client_count=len(clients),
             excluded=tuple(excluded),
+            clients=tuple(clients),
         )
 
     # --------------------------------------------------------------- debounce
@@ -1172,6 +1197,220 @@ class SyncManager:
             },
         )
         return fabric_removal.FabricRemovalReport(name, verdict, error)
+
+    # --------------------------------------------------------------- name sync
+
+    async def async_sync_names(
+        self, device_id: str | None, *, confirm: bool, dry_run: bool
+    ) -> name_sync.NameSyncReport:
+        """Copy Home Assistant device names to UniFi (issue 12). Guarded.
+
+        Home Assistant is the master: every matched device whose UniFi name
+        differs gets the Home Assistant name, a set UniFi name included.
+        Called only by the sync_names service, never by a report, a write run
+        or the automatic sync. Refusals are translated and nothing is sent:
+        - the name_sync option is on;
+        - a real run needs confirm True, write mode api, no latch, a
+          single clear scope and no earlier refusal of the name PUT;
+        - nothing else holds the lock (also the process wide write lock).
+        A dry run only reads. A real run renames the named device, else every
+        device that differs, one after the other under the lock. Before each
+        PUT the node list is read again; each PUT is sent once and never
+        retried; the run stops at the first refusal or unexpected answer; the
+        node list is read again afterwards and each node is judged by it.
+        """
+        if not self._options.get(OPT_NAME_SYNC, False):
+            raise name_sync.refuse("disabled")
+        if not dry_run:
+            if confirm is not True:
+                raise name_sync.refuse("confirm_required")
+            self.check_write_allowed()
+            if self._name_refused is not None:
+                raise name_sync.refuse("refused", reason=self._name_refused)
+        async with self.async_exclusive():
+            return await self._async_sync_names_locked(device_id, dry_run=dry_run)
+
+    async def _async_sync_names_locked(
+        self, device_id: str | None, *, dry_run: bool
+    ) -> name_sync.NameSyncReport:
+        target = (
+            matter_source.node_id_for_device(self._hass, device_id)
+            if device_id
+            else None
+        )
+        plan = await self._async_build(device_id, target, read_only=True)
+        blocked = plan.report.blocked_reason
+        if not blocked and plan.fabric is None:
+            blocked = FABRIC_UNKNOWN_BLOCK
+        if not blocked and self._store.fabric not in (None, plan.fabric):
+            blocked = FABRIC_CHANGED_BLOCK
+        if not blocked and not dry_run:
+            blocked = self._untested_write_block(plan.report.controller_version)
+        if blocked:
+            raise name_sync.refuse("blocked", reason=plain_text(blocked))
+        rows = plan.report.name_rows
+        if rows is None:
+            raise name_sync.refuse("node_list_unavailable")
+        todo = name_sync.pending_renames(rows, target)
+        if not todo:
+            return self._remember_names(
+                name_sync.NameSyncReport(
+                    name_sync.NameResult.NOTHING_TO_DO, dry_run, rows
+                )
+            )
+        if dry_run:
+            return self._remember_names(
+                name_sync.NameSyncReport(
+                    name_sync.NameResult.WOULD_RENAME, dry_run, rows
+                )
+            )
+        return await self._async_send_names(plan, rows, todo)
+
+    async def _async_send_names(
+        self,
+        plan: _Plan,
+        rows: tuple[NameRow, ...],
+        todo: list[NameRow],
+    ) -> name_sync.NameSyncReport:
+        """Send the name PUTs one by one, read back and say what happened."""
+        results: dict[int, tuple[name_sync.NameResult | None, str | None]] = {}
+        sent: dict[int, NameRow] = {}
+        stopped = False
+        for row in todo:
+            if stopped:
+                results[row.node.node_id] = (name_sync.NameResult.NOT_ATTEMPTED, None)
+                continue
+            # Read again right before each PUT (strict): the plan may be old.
+            fresh = next(
+                (
+                    r
+                    for r in name_sync.plan_names(
+                        plan.report.results,
+                        await self._client.async_list_matter_nodes(),
+                        plan.clients,
+                    )
+                    if r.node.node_id == row.node.node_id
+                ),
+                None,
+            )
+            if (
+                fresh is None
+                or fresh.action is not NameAction.WOULD_RENAME
+                or fresh.unifi_node_id != row.unifi_node_id
+                or fresh.ha_name != row.ha_name
+            ):
+                results[row.node.node_id] = (
+                    name_sync.NameResult.CHANGED_SINCE_PREVIEW,
+                    None,
+                )
+                continue
+            row = fresh
+            unifi_node_id = row.unifi_node_id
+            if unifi_node_id is None:  # pragma: no cover - a rename row has one
+                continue
+            _LOGGER.warning(
+                "Renaming UniFi Matter node (entry %s) from %.100r to %.100r",
+                self._ids.entry_id,
+                row.unifi_name,
+                row.ha_name,
+            )
+            error: str | None = None
+            refused = False
+            try:
+                await self._client.async_set_matter_node_name(
+                    unifi_node_id, row.ha_name
+                )
+            except UnifiNameRefused as err:
+                self._name_refused = err.reason
+                refused, error = True, err.reason
+            except UnifiNameOutcomeUnknown as err:
+                error = err.reason
+            except UnifiInvalidName as err:
+                if not sent:
+                    raise name_sync.refuse("invalid_name", reason=err.reason) from err
+                error = err.reason
+            except UnifiError:
+                # Login, throttle, certificate, connect: the PUT was not
+                # processed. What was sent before is still judged below, so
+                # the error only propagates when nothing was sent.
+                if not sent:
+                    raise
+                error = "not_processed"
+            except Exception as err:  # noqa: BLE001 - unknown outcome, never lost
+                error = type(err).__name__
+            if refused:
+                results[row.node.node_id] = (name_sync.NameResult.REFUSED, error)
+                sent[row.node.node_id] = row
+                stopped = True
+                continue
+            if error is not None:
+                # An unexpected answer: judged by the read below, run stops.
+                results[row.node.node_id] = (None, error)
+                sent[row.node.node_id] = row
+                stopped = True
+                continue
+            results[row.node.node_id] = (None, None)
+            sent[row.node.node_id] = row
+        try:
+            after: (
+                list[MatterNode] | None
+            ) = await self._client.async_list_matter_nodes()
+        except Exception:  # noqa: BLE001 - the results are then unknown
+            after = None
+        changes: list[name_sync.NameChange] = []
+        for planned in todo:
+            result, error = results[planned.node.node_id]
+            row = sent.get(planned.node.node_id, planned)
+            if result is None and row.unifi_node_id is not None:
+                result = name_sync.verify_name(after, row.unifi_node_id, row.ha_name)
+            assert result is not None
+            changes.append(name_sync.NameChange(row, result, error))
+            if planned.node.node_id in sent:
+                _LOGGER.warning(
+                    "UniFi Matter node name change (entry %s): %s%s",
+                    self._ids.entry_id,
+                    result.value,
+                    f" ({error})" if error else "",
+                )
+                # Durable, queryable record (logbook, automations).
+                self._hass.bus.async_fire(
+                    EVENT_NAME_SYNCED,
+                    {
+                        "entry_id": self._ids.entry_id,
+                        "node_id": row.unifi_node_id,
+                        "old": row.unifi_name,
+                        "new": row.ha_name,
+                        "result": result.value,
+                    },
+                )
+        report = self._remember_names(
+            name_sync.NameSyncReport(
+                name_sync.overall(changes), False, rows, tuple(changes)
+            )
+        )
+        # A refusal with nothing changed before it is a clear error; after
+        # earlier changes the report carries it per node instead.
+        first = next(
+            (
+                c
+                for c in changes
+                if c.result
+                not in (
+                    name_sync.NameResult.CHANGED_SINCE_PREVIEW,
+                    name_sync.NameResult.NOT_ATTEMPTED,
+                )
+            ),
+            None,
+        )
+        if first is not None and first.result is name_sync.NameResult.REFUSED:
+            raise name_sync.refuse("refused", reason=first.error or "refused")
+        return report
+
+    def _remember_names(
+        self, report: name_sync.NameSyncReport
+    ) -> name_sync.NameSyncReport:
+        self.last_name_sync = report
+        return report
 
     # ------------------------------------------------------------------ apply
 

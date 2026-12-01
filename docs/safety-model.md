@@ -4,13 +4,16 @@ The guards built into the client and the integration, independent of write mode.
 
 Guards that only apply to adding devices are in [Write mode](write-mode.md).
 
-- **Allowlisted client.** The UniFi client can only send GET and POST, and
-  only the (method, path) pairs in an allowlist: GET for sysinfo, the active
-  client list, the Thread networks list and the Matter node list, POST for
-  login and POST for adding one Matter device. The full table is in
-  [UniFi account and permissions](unifi-account-permissions.md). DELETE, PUT and PATCH cannot be sent at all. A contract test
-  enforces this and also forbids any delete, remove, forget, unadopt or rename
-  method.
+- **Allowlisted client.** The UniFi client can only send GET, POST and one
+  PUT, and only the (method, path) pairs in an allowlist: GET for sysinfo,
+  the active client list, the Thread networks list and the Matter node list,
+  POST for login, POST for adding one Matter device and PUT for setting the
+  name of one Matter node (the opt in [Name sync](name-sync.md)). The full
+  table is in [UniFi account and permissions](unifi-account-permissions.md).
+  DELETE and PATCH cannot be sent at all, and the PUT works only on the
+  one node path with a digits only node id and a body that is exactly
+  `{"name": <text>}`. A contract test enforces this, allows exactly one name
+  method and forbids any delete, remove, forget or unadopt method.
 - **Standing credential with automatic adds.** Automatic adds keep a Site
   Admin password in the Home Assistant config entry and in its backups for as
   long as they are on. Read the warning in
@@ -129,6 +132,20 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
   loses its access to the device and has to add it again. It sends no UniFi
   request other than the reads; the UniFi allowlist is unchanged. See
   [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
+- **Name sync is the one rename, and it is opt in. Home Assistant
+  overwrites UniFi names when it is on.** The `sync_names` action sets the
+  name of each matched UniFi Matter node to the name of its Home Assistant
+  device whenever the two differ, **also a name you set by hand in UniFi**.
+  It is off by default (**Allow copying Home Assistant names to UniFi**),
+  needs write mode `api`, the write latch and the process wide write lock
+  like an add, shows a preview first, needs `confirm: true` for a real run,
+  renames the nodes one after the other, reads the node list again before
+  each PUT and afterwards, stops at the first refusal or unexpected answer
+  and never retries. The old name of every node goes to the log and to an
+  event, so it can be put back by hand. The request is the maintainer's
+  capture from the UniFi Network 11 UI; its response, lowest role and name
+  limits are not verified, so any unexpected answer stops the run and says so.
+  See [Name sync](name-sync.md).
 - **Admin only.** All services are registered as admin services. Note that
   automations and scripts run in the system context, so any automation you
   write can call them (the fabric removal also needs its option switched

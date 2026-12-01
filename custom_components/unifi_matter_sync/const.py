@@ -56,6 +56,10 @@ OPT_CLEAR_ADD_RECORDS: Final = "clear_add_records"
 OPT_ALLOW_FABRIC_REMOVAL: Final = "allow_fabric_removal"
 # Second opt in: the user states this is the only UniFi console (issue 115).
 OPT_ONLY_UNIFI_CONSOLE: Final = "fabric_removal_only_console"
+# Name sync from Home Assistant to UniFi (issue 12). Off by default. Needs
+# write mode api. Home Assistant is the master: with it on, a matched node
+# gets the Home Assistant name whenever the UniFi name differs.
+OPT_NAME_SYNC: Final = "name_sync"
 # Automatic sync (off by default). The interval is stored as minutes text.
 OPT_AUTO_SYNC: Final = "auto_sync"
 OPT_AUTO_SYNC_INTERVAL: Final = "auto_sync_interval"
@@ -136,6 +140,7 @@ SERVICE_GENERATE_SHARE_CODE: Final = "generate_share_code"
 # Read only setup doctor (issue 7).
 SERVICE_DOCTOR: Final = "doctor"
 SERVICE_REMOVE_STALE_FABRIC: Final = "remove_stale_fabric"
+SERVICE_SYNC_NAMES: Final = "sync_names"
 ATTR_DRY_RUN: Final = "dry_run"
 ATTR_CONFIRM: Final = "confirm"
 ATTR_DEVICE_ID: Final = "device_id"
@@ -153,6 +158,9 @@ EVENT_REASON_MISSING_CHANGED: Final = "missing_changed"
 EVENT_REASON_ADD: Final = "add"
 # Fired after every real stale fabric removal attempt (no index or fabric id).
 EVENT_FABRIC_REMOVED: Final = "unifi_matter_sync_fabric_removed"
+# Fired after every real name change attempt, one per node (entry id, node
+# id, old name, new name, result). Names are the user's own, not sanitised.
+EVENT_NAME_SYNCED: Final = "unifi_matter_sync_name_synced"
 
 # Repair issue ids
 ISSUE_MATTER_UNAVAILABLE: Final = "matter_unavailable"

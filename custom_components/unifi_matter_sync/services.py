@@ -1,8 +1,8 @@
 """Admin-only services of UniFi Matter Sync.
 
-sync, generate_share_code, doctor, guide_sleepy_device and
-remove_stale_fabric. remove_stale_fabric is guarded, off by default and acts
-on one device per call.
+sync, generate_share_code, doctor, guide_sleepy_device, remove_stale_fabric
+and sync_names. remove_stale_fabric and sync_names are guarded, off by default
+and act on one device per call.
 
 Every service acts on one config entry (issue 16): the optional
 config_entry_id, else the only entry, else the one entry responsible for the
@@ -38,9 +38,11 @@ from .const import (
     SERVICE_GENERATE_SHARE_CODE,
     SERVICE_REMOVE_STALE_FABRIC,
     SERVICE_SYNC,
+    SERVICE_SYNC_NAMES,
     SHARE_TIMEOUT_DEFAULT,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
+from .display import display_name
 from .doctor import async_run_doctor, summarize
 from .issues import async_create_certificate_issue
 from .models import ApplyReport, MatchState, SyncReport
@@ -91,6 +93,19 @@ REMOVE_FABRIC_SCHEMA = probatio.Schema(
             cv.string, probatio.Length(min=1)
         ),
         probatio.Required(ATTR_CONFIRM): cv.boolean,
+        probatio.Optional(ATTR_DRY_RUN, default=True): cv.boolean,
+    }
+)
+
+# Names: dry_run defaults to true and confirm is needed for a real run. The
+# device is optional (without it the first device that would be renamed).
+SYNC_NAMES_SCHEMA = probatio.Schema(
+    {
+        _ENTRY_FIELD: cv.string,
+        probatio.Optional(ATTR_DEVICE_ID): probatio.All(
+            cv.string, probatio.Length(min=1)
+        ),
+        probatio.Optional(ATTR_CONFIRM, default=False): cv.boolean,
         probatio.Optional(ATTR_DRY_RUN, default=True): cv.boolean,
     }
 )
@@ -416,6 +431,31 @@ async def _async_remove_stale_fabric(call: ServiceCall) -> dict[str, Any]:
     return removal.as_dict()
 
 
+async def _async_sync_names(call: ServiceCall) -> dict[str, Any]:
+    hass = call.hass
+    device_id: str | None = call.data.get(ATTR_DEVICE_ID)
+    entry = await _async_resolve(hass, call, device_id=device_id)
+    try:
+        report = await entry.runtime_data.sync_manager.async_sync_names(
+            device_id,
+            confirm=call.data[ATTR_CONFIRM],
+            dry_run=call.data[ATTR_DRY_RUN],
+        )
+    except UnifiCertificateChanged as err:
+        _raise_reauth(hass, entry, "certificate_changed", err)
+    except UnifiAuthError as err:
+        _raise_reauth(hass, entry, "invalid_auth", err)
+    except UnifiSessionExpired as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="session_throttled"
+        ) from err
+    except UnifiError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="name_sync_failed"
+        ) from err
+    return report.as_dict(display_name)
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the admin services."""
@@ -457,5 +497,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_REMOVE_STALE_FABRIC,
         _async_remove_stale_fabric,
         schema=REMOVE_FABRIC_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_SYNC_NAMES,
+        _async_sync_names,
+        schema=SYNC_NAMES_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )

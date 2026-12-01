@@ -14,9 +14,12 @@ What is planned and where to ask for more. [Back to the README](../README.md)
   automatically. See [Stale UniFi fabric](stale-fabric.md).
 - Name sync from Home Assistant to UniFi
   ([issue 12](https://github.com/somecatguy/ha-unifi-matter-sync/issues/12))
-  is blocked: no documented UniFi request renames a Thread client or a Matter
-  node yet. See [Name sync research](name-sync-research.md) for the sources,
-  the capture that would settle it and the planned guards.
+  is built as an opt in `sync_names` action for Matter nodes (preview first,
+  Home Assistant is the master, preview first, no schedule). It is verified only against fakes: the
+  request is the maintainer's capture from the UniFi UI. Still open: a live
+  check on a console, the lowest role, UniFi's name limits, and a schedule.
+  Areas are not synced because no UniFi field for them is known. See
+  [Name sync](name-sync.md) and [Name sync research](name-sync-research.md).
 - A security review before 1.0.
 - Submission to the HACS default list. See the
   [Publishing checklist](PUBLISHING.md).
