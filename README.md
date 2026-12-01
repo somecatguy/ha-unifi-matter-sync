@@ -32,28 +32,6 @@ fabric from one device you name, see
 3. Go to **Settings > Devices & services > Add integration** and pick
    **UniFi Matter Sync**.
 
-## Setup
-
-1. On the console, create a dedicated **local** account (for example
-   `ha-matter-sync`) with the Network role **View Only**. See
-   [UniFi account and permissions](docs/unifi-account-permissions.md).
-2. Add the integration and enter the console address (for example
-   `192.0.2.1`), the account, its password and the site (usually `default`).
-   Keep write mode `report_only`.
-3. Compare the SHA-256 certificate fingerprint shown by the setup with the one
-   in your browser's certificate viewer for the console URL. Confirm only if
-   they match.
-4. Choose the Thread network this console is responsible for (preselected
-   when UniFi lists one).
-5. Press the button **Run report (dry run)** and read the notification
-   `unifi_matter_sync_report`. It lists each device as matched, missing,
-   present_offline, ambiguous or skipped.
-6. Optional, to add missing devices: raise the account to **Network: Site
-   Admin**, set write mode to `api` in the options, then call the
-   `unifi_matter_sync.sync` service with `dry_run: false` and `confirm: true`.
-   Lower the role and write mode again afterwards. See
-   [Write mode](docs/write-mode.md) first.
-
 ## Safety in five bullets
 
 - **Report only by default.** Nothing is sent to UniFi except reads and the
@@ -74,14 +52,72 @@ fabric from one device you name, see
   scheduled sync). Other UniFi versions and some failure paths are untested,
   see [Known limitations](docs/known-limitations.md).
 
+## Setup
+
+1. On the console, create a dedicated **local** account (for example
+   `ha-matter-sync`) with the Network role **View Only**. See
+   [UniFi account and permissions](docs/unifi-account-permissions.md).
+2. Add the integration and enter the console address (for example
+   `192.0.2.1`), the account, its password and the site (usually `default`).
+   Keep write mode `report_only`.
+3. Compare the SHA-256 certificate fingerprint shown by the setup with the one
+   in your browser's certificate viewer for the console URL. Confirm only if
+   they match.
+4. Choose the Thread network this console is responsible for (preselected
+   when UniFi lists one).
+5. Press **Run setup doctor** on the UniFi Matter Sync service device and fix
+   anything marked **Problem**, see [Setup doctor](docs/doctor.md).
+6. Press **Run report (dry run)** and open the notification
+   **UniFi Matter Sync report**. It starts with one sentence such as "1 device
+   is missing in UniFi. Nothing was changed." and then groups the devices, with
+   a next step for each group.
+7. Optional, to add missing devices (read the Safety bullets above and
+   [Write mode](docs/write-mode.md) first): raise the account to
+   **Network: Site Admin**, set write mode to `api` in the options, then open
+   **Developer tools > Actions**, switch to YAML mode, choose
+   `unifi_matter_sync.sync` and run:
+
+   ```yaml
+   action: unifi_matter_sync.sync
+   data:
+     dry_run: false
+     confirm: true
+   ```
+
+   > **Warning:** this adds one missing device to UniFi per run. Lower the
+   > account role and set write mode back to `report_only` afterwards.
+
+## Add the mesh card
+
+1. Open a dashboard, choose **Edit dashboard**, then **Add card**.
+2. Search for **Thread mesh topology** and pick it.
+3. Choose the Thread network sensor named **Channel** as the entity and save.
+
+See [Thread topology](docs/thread-topology.md) for the options and what the
+colours mean.
+
+## Blueprints
+
+Ready made automations that notify you through your own notify service. Each
+link imports the blueprint into your Home Assistant, see
+[Automations and blueprints](docs/automations.md).
+
+- [Notify when a device is missing in UniFi](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fsomecatguy%2Fha-unifi-matter-sync%2Fmain%2Fblueprints%2Fautomation%2Funifi_matter_sync%2Fmissing_device.yaml)
+- [Notify when a Thread device stays disconnected](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fsomecatguy%2Fha-unifi-matter-sync%2Fmain%2Fblueprints%2Fautomation%2Funifi_matter_sync%2Fthread_disconnected.yaml)
+- [Notify when a Thread signal stays weak](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fsomecatguy%2Fha-unifi-matter-sync%2Fmain%2Fblueprints%2Fautomation%2Funifi_matter_sync%2Fthread_signal_low.yaml)
+- [Notify when automatic sync pauses](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fsomecatguy%2Fha-unifi-matter-sync%2Fmain%2Fblueprints%2Fautomation%2Funifi_matter_sync%2Fauto_sync_paused.yaml)
+
 ## Learn more
 
 - [How it works](docs/how-it-works.md): what it reads, what it does and never does
 - [Safety model](docs/safety-model.md): allowlist, pinned TLS, latches, version gate
 - [How devices are matched](docs/matching.md): mappings, IPv6, names, nodes without a live client
 - [States and outcomes](docs/states-and-outcomes.md): report states and write run results
+- [Setup doctor](docs/doctor.md): the first run checklist and what each check means
 - [Write mode](docs/write-mode.md): adds, safety rules, one device per run, what is never added
 - [Automatic sync](docs/automatic-sync.md): optional schedule, pausing and resuming
+- [Automations and blueprints](docs/automations.md): notify blueprints and example automations
+- [Sleepy devices](docs/sleepy-devices.md): battery devices UniFi may not see
 - [UniFi account and permissions](docs/unifi-account-permissions.md): roles, requests, finding the lowest role
 - [Configuration](docs/configuration.md): setup fields, entities, options and services
 - [Events and notifications](docs/events-and-notifications.md): event, repair issues, notify service

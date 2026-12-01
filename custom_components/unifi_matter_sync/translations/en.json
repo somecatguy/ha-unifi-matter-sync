@@ -515,19 +515,31 @@
     },
     "certificate_changed": {
       "title": "UniFi console certificate changed ({entry})",
-      "description": "The certificate of the UniFi console no longer matches the pinned fingerprint. No connection is made. Re-authenticate the integration and compare the new fingerprint with your browser before confirming it."
+      "description": "The console's certificate no longer matches the one you confirmed, so no connection is made. Open the integration, choose Re-authenticate, and compare the new fingerprint with your browser before you confirm it."
     },
     "untested_version": {
-      "title": "Untested UniFi Network version ({entry})",
-      "description": "UniFi Network {version} has not been tested with this integration (tested: {tested}). Reports and writes are paused until you enable 'allow untested version' in the options."
+      "title": "Reports paused: untested UniFi Network version ({entry})",
+      "description": "UniFi Network {version} has not been tested (tested: {tested}), so reports and writes are paused. To go on at your own risk, turn on 'allow untested version' in the integration options."
     },
-    "write_unsupported": {
+    "write_unsupported_refused": {
       "title": "UniFi write mode switched off ({entry})",
-      "description": "Write mode is switched off for this entry ({reason}, UniFi Network {version}). Reasons: http_403, http_404 or http_405 (UniFi refused the add), unexpected_response or unknown_status followed by the status name (UniFi answered in a way this version does not understand), store_reset (the local add records are gone, so a device could be added twice), matter_fabric_changed (Home Assistant's Matter fabric changed, for example after a Matter server reset; the stored mappings and add records belong to the old fabric and are no longer applied, so check in the UniFi Network UI which devices UniFi already has). The integration stays report only. Use generate_share_code and add devices in the UniFi Network UI. After checking the cause, choose write mode api in the options to try again."
+      "description": "UniFi refused to add a device (UniFi Network {version}), so write mode is off and nothing was added. Check the account role in UniFi (see docs/unifi-account-permissions.md), then choose write mode api in the options to try again. Meanwhile, share devices by hand in the UniFi Network app."
+    },
+    "write_unsupported_unexpected": {
+      "title": "UniFi write mode switched off ({entry})",
+      "description": "UniFi answered an add in a way this version does not understand (UniFi Network {version}), so write mode is off and nothing more was added. Check the device in the UniFi Network app, then choose write mode api in the options to try again. If it keeps happening, open an issue on GitHub."
+    },
+    "write_unsupported_store_reset": {
+      "title": "UniFi write mode switched off ({entry})",
+      "description": "The local record of added devices is gone, so a device could be added twice. Write mode is off. Check in the UniFi Network app which devices UniFi already has, then choose write mode api in the options to go on."
+    },
+    "write_unsupported_fabric_changed": {
+      "title": "UniFi write mode switched off ({entry})",
+      "description": "The Matter network of Home Assistant changed, for example after a Matter server reset, so saved mappings and add records no longer apply. Write mode is off. Check in the UniFi Network app which devices UniFi already has, then choose write mode api in the options to go on."
     },
     "auto_sync_paused": {
       "title": "Automatic adds paused ({entry})",
-      "description": "An automatic add ended with {reason} (code {code}), so automatic adds are paused. Automatic reports keep running and nothing else changes; a failed device also stays blocked by the usual pending rules. Check the device and the UniFi Network UI. To resume, open the integration options, Settings, switch Automatic sync on again (it shows off while paused) and save. Saving the settings with Automatic sync off keeps the pause."
+      "description": "An automatic add did not work ({reason}), so automatic adds are paused. Reports keep running. Check the device in the UniFi Network app. To resume, open the integration options, then Settings, turn Automatic sync on again and save."
     },
     "untested_version_write": {
       "title": "Writes paused on untested UniFi Network version ({entry})",
@@ -543,15 +555,15 @@
     },
     "thread_scope_required": {
       "title": "Thread network not chosen ({entry})",
-      "description": "More than one UniFi entry is set up and this entry has no Thread network. Home Assistant has one Matter fabric for all consoles, so a device this console does not list may belong to another console. Until a Thread network is chosen, this entry does not report devices as missing, adds nothing and its automatic sync only runs reports. Open the integration, choose Reconfigure and pick the Thread network of this console."
+      "description": "This entry has no Thread network, and more than one UniFi entry is set up. Until you choose one, it reports nothing as missing and adds nothing. Open the integration, choose Reconfigure and pick the Thread network of this console."
     },
     "thread_scope_shared": {
       "title": "Thread network shared by two entries ({entry})",
-      "description": "Another UniFi entry has the same Thread network as this entry, so it is not clear which console a device on it belongs to. Neither entry reports those devices as missing or adds them. Open the integration, choose Reconfigure and give each entry its own Thread network."
+      "description": "Another UniFi entry uses the same Thread network, so it is unclear which console a device belongs to. Neither entry reports or adds those devices. Open the integration, choose Reconfigure and give each entry its own Thread network."
     },
     "thread_scope_renamed": {
       "title": "Thread network not found in UniFi ({entry})",
-      "description": "The Thread network this entry is scoped to is no longer listed by UniFi, so it was probably renamed or re-formed. Every Matter device now counts as outside this entry's scope, so nothing is reported missing or added. Open the integration, choose Reconfigure and pick the Thread network again. This issue clears at the next health poll that finds the network."
+      "description": "UniFi no longer lists the Thread network of this entry, so it was probably renamed or re-formed. Nothing is reported missing or added meanwhile. Open the integration, choose Reconfigure and pick the Thread network again."
     }
   },
   "selector": {

@@ -167,7 +167,7 @@ async def test_identical_trio_resolved_by_ipv6_end_to_end(
     assert strengths["Hall lamp"] == "ipv6"
     message = pn._async_get_or_create_notifications(hass)[NOTIFICATION_ID]["message"]
     assert "IPv6 evidence for 3 of 10 Matter nodes and 4 of 5 UniFi clients." in message
-    assert "| matched | via ipv6 |" in message
+    assert "matched by IPv6 address (matched)" in message
 
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert diag["report"]["ipv6_evidence"]["matter_nodes"] == 3

@@ -74,7 +74,7 @@ def test_identical_trio_two_clients_one_missing_two_ipv6() -> None:
     )
     assert res[3].state is MatchState.MISSING
     assert [r.state for r in outcome.results].count(MatchState.MISSING) == 1
-    assert _reason(res[1]) == "via ipv6"
+    assert _reason(res[1]) == "matched by IPv6 address"
     assert outcome.ipv6_evidence == Ipv6Evidence(3, 3, 2, 2)
 
 
@@ -441,7 +441,7 @@ def test_v3_manual_mapping_is_never_demoted() -> None:
         "1000009",
     )
     assert res[1].message == MANUAL_CONTRADICTED
-    assert _reason(res[1]) == f"via manual mapping; {MANUAL_CONTRADICTED}"
+    assert _reason(res[1]) == f"matched by your mapping; {MANUAL_CONTRADICTED}"
 
 
 def test_v3_name_step_refuses_non_overlapping_evidence() -> None:
