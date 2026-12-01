@@ -19,7 +19,9 @@ fabric from one device you name, see
 - Home Assistant 2026.10.0 or newer with the Matter integration set up.
 - A UniFi console running UniFi Network 11 (tested: 11.0.104, on a UCG Ultra).
 - A dedicated local UniFi account.
-- One UniFi console per Home Assistant (a second one is not supported yet).
+- One or more UniFi consoles or sites. With more than one, give each entry its
+  own Thread network, see
+  [More than one UniFi console or site](docs/multiple-consoles.md).
 
 ## Install with HACS (custom repository)
 
@@ -41,10 +43,12 @@ fabric from one device you name, see
 3. Compare the SHA-256 certificate fingerprint shown by the setup with the one
    in your browser's certificate viewer for the console URL. Confirm only if
    they match.
-4. Press the button **Run report (dry run)** and read the notification
+4. Choose the Thread network this console is responsible for (preselected
+   when UniFi lists one).
+5. Press the button **Run report (dry run)** and read the notification
    `unifi_matter_sync_report`. It lists each device as matched, missing,
    present_offline, ambiguous or skipped.
-5. Optional, to add missing devices: raise the account to **Network: Site
+6. Optional, to add missing devices: raise the account to **Network: Site
    Admin**, set write mode to `api` in the options, then call the
    `unifi_matter_sync.sync` service with `dry_run: false` and `confirm: true`.
    Lower the role and write mode again afterwards. See
@@ -81,6 +85,7 @@ fabric from one device you name, see
 - [UniFi account and permissions](docs/unifi-account-permissions.md): roles, requests, finding the lowest role
 - [Configuration](docs/configuration.md): setup fields, entities, options and services
 - [Events and notifications](docs/events-and-notifications.md): event, repair issues, notify service
+- [More than one UniFi console or site](docs/multiple-consoles.md): Thread network scope per entry, refusal rules, upgrade
 - [Stale UniFi fabric](docs/stale-fabric.md): devices that still hold UniFi's fabric
 - [Thread health sensors](docs/thread-health.md) and [Thread topology](docs/thread-topology.md): signal and connectivity sensors, the mesh card
 - [Troubleshooting](docs/troubleshooting.md): COMMISSIONING_REJECTED, window failures, rollback, removing the integration
