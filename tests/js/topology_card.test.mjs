@@ -367,7 +367,8 @@ test("the card is registered once with the card picker", () => {
   assert.ok(customElements.get(card.CARD_TYPE));
   assert.equal(window.customCards.filter((c) => c.type === card.CARD_TYPE).length, 1);
   const Cls = customElements.get(card.CARD_TYPE);
-  assert.deepEqual(Cls.getStubConfig({ states: {} }), { entity: card.DEFAULT_ENTITY });
+  // No topology sensor yet: the picker shows sample data.
+  assert.deepEqual(Cls.getStubConfig({ states: {} }), { entity: card.DEFAULT_ENTITY, demo: true });
   assert.deepEqual(
     Cls.getStubConfig({ states: { "sensor.other": { attributes: { topology_nodes: [] } } } }),
     { entity: "sensor.other" },
@@ -419,10 +420,13 @@ test("the card draws an SVG with text nodes only", () => {
   assert.ok(list.textContent.includes("Sensor, signal -90 dBm, weak, offline"));
   // The toggle switches to a visible list.
   const toggle = el.shadowRoot.querySelector("button.toggle");
-  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  // The label names the view it switches to; no aria-pressed on top of it.
+  assert.equal(toggle.getAttribute("aria-pressed"), null);
+  assert.equal(toggle.textContent, "Show list");
   toggle.listeners.click();
   assert.equal(el.shadowRoot.querySelector("svg").getAttribute("aria-hidden"), "true");
-  assert.equal(el.shadowRoot.querySelector("button.toggle").getAttribute("aria-pressed"), "true");
+  assert.equal(el.shadowRoot.querySelector("button.toggle").getAttribute("aria-pressed"), null);
+  assert.equal(el.shadowRoot.querySelector("button.toggle").textContent, "Show diagram");
   assert.equal(el.getCardSize() >= 2, true);
 });
 
@@ -489,10 +493,10 @@ test("the card only redraws when the state object changes", () => {
 });
 
 test("friendly empty states", () => {
-  assert.ok(texts(makeCard({}, {})).some((t) => t.startsWith("Entity not found")));
+  assert.ok(texts(makeCard({}, {})).some((t) => t.startsWith("Entity not found") && t.includes("Channel sensor")));
   assert.ok(
     texts(makeCard({}, { [card.DEFAULT_ENTITY]: { state: "unavailable", attributes: {} } }))
-      .some((t) => t.includes("unavailable")),
+      .some((t) => t.includes("unavailable") && t.includes("Thread health polling") && t.includes("Configure")),
   );
   assert.ok(
     texts(makeCard({}, { [card.DEFAULT_ENTITY]: { state: "unknown", attributes: {} } }))
@@ -536,3 +540,214 @@ if (CONTRACT) {
     assert.equal(parentOf.size, raw.length);
   });
 }
+
+test("config accepts the demo flag only as a boolean and only keeps true", () => {
+  assert.deepEqual(card.normaliseConfig({ demo: true }), { entity: card.DEFAULT_ENTITY, title: "", compact: false, demo: true });
+  assert.deepEqual(card.normaliseConfig({ demo: false }), { entity: card.DEFAULT_ENTITY, title: "", compact: false });
+  assert.throws(() => card.normaliseConfig({ demo: "yes" }));
+});
+
+test("language follows hass.locale then hass.language and falls back to English", () => {
+  assert.equal(card.languageOf({ locale: { language: "sv" } }), "sv");
+  assert.equal(card.languageOf({ language: "sv-SE" }), "sv");
+  assert.equal(card.languageOf({ language: "de" }), "en");
+  assert.equal(card.languageOf(null), "en");
+  // sv and en define exactly the same keys.
+  assert.deepEqual(Object.keys(card.STRINGS.sv).sort(), Object.keys(card.STRINGS.en).sort());
+});
+
+test("plurals follow Intl.PluralRules", () => {
+  const one = card.buildForest(card.parseNodes([n("a", null, { signal_dbm: -50 })]));
+  assert.equal(card.summarise(one), "Thread mesh: 1 device, 1 network, 0 offline");
+  assert.equal(card.summarise(one, "sv"), "Thread-mesh: 1 enhet, 1 nätverk, 0 frånkopplade");
+  const two = card.buildForest(card.parseNodes([n("a", null), n("b", null, { network: "Other" })]));
+  assert.equal(card.summarise(two), "Thread mesh: 2 devices, 2 networks, 0 offline");
+  assert.equal(card.summarise(two, "sv"), "Thread-mesh: 2 enheter, 2 nätverk, 0 frånkopplade");
+  assert.equal(card.t("en", "hidden", {}, 1), "1 more node is not drawn to keep the card small.");
+  assert.equal(card.t("en", "hidden", {}, 3), "3 more nodes are not drawn to keep the card small.");
+  assert.equal(card.t("sv", "hidden", {}, 1), "1 nod till ritas inte för att hålla kortet litet.");
+});
+
+test("node texts are translated", () => {
+  const [hub, , plug, sensor] = card.parseNodes(SAMPLE);
+  assert.equal(card.statusText(hub, "sv"), "Gränsrouter");
+  assert.equal(card.statusText(sensor, "sv"), "-90 dBm, frånkopplad");
+  assert.equal(card.describeNode(plug, "sv"), "Plug, signal -60 dBm, stark");
+  assert.equal(card.networkTitle("Net", [{ name: "Net", channel: 15 }], "sv"), "Thread-nätverk Net, kanal 15");
+  assert.deepEqual(card.nodeLines(card.parseNodes(SAMPLE)[1], false, "sv"), ["Förälder okänd"]);
+});
+
+test("the card renders in Swedish from hass.language", () => {
+  const Cls = customElements.get(card.CARD_TYPE);
+  const el = new Cls();
+  el.setConfig({});
+  el.hass = {
+    language: "sv",
+    states: { [card.DEFAULT_ENTITY]: { state: "15", attributes: { topology_nodes: SAMPLE, topology_nodes_hidden: 1 } } },
+  };
+  const all = texts(el);
+  assert.ok(all.includes("Visa lista"));
+  assert.ok(all.some((t) => t.startsWith("Thread-mesh: 3 enheter")));
+  assert.ok(all.some((t) => t.includes("1 nod till ritas inte")));
+  assert.ok(all.includes("Svag (under -80 dBm), markerad !"));
+  assert.ok(!all.includes("Show list"));
+});
+
+test("the legend gives every threshold, is real text and uses glyphs beyond colour", () => {
+  const el = makeCard({}, { [card.DEFAULT_ENTITY]: { state: "15", attributes: { topology_nodes: SAMPLE } } });
+  const legend = el.shadowRoot.querySelector("div.legend");
+  assert.equal(legend.getAttribute("aria-hidden"), null);
+  const text = legend.textContent;
+  assert.ok(text.includes("Strong (-65 dBm or more)"));
+  assert.ok(text.includes("Fair (-66 to -80 dBm)"));
+  assert.ok(text.includes("Weak (below -80 dBm)"));
+  const swatches = [...walk(legend)].filter((x) => String(x.className).startsWith("swatch"));
+  assert.ok(swatches.every((s) => s.getAttribute("aria-hidden") === "true"));
+  assert.equal(swatches.find((s) => s.className === "swatch weak").textContent, "!");
+  assert.equal(swatches.find((s) => s.className === "swatch offline").textContent, "✕");
+});
+
+test("weak and offline nodes carry different markers, not only colours", () => {
+  const [, , plug, sensor] = card.parseNodes(SAMPLE);
+  const weak = { ...sensor, offline: false };
+  assert.equal(card.nodeMarker(plug), "");
+  assert.equal(card.nodeMarker(weak), "!");
+  assert.equal(card.nodeMarker(sensor), "✕");
+  assert.equal(card.nodeMarker(card.parseNodes(SAMPLE)[0]), "");
+  const el = makeCard({}, { [card.DEFAULT_ENTITY]: { state: "15", attributes: { topology_nodes: [
+    n("a", null, { signal_dbm: -90 }), n("b", null, { signal_dbm: -90, offline: true }),
+  ] } } });
+  const marks = [...walk(el.shadowRoot)].filter((x) => x.attributes.class === "marker").map((x) => x.textContent);
+  assert.deepEqual(marks, ["!", "✕"]);
+});
+
+test("nodes are keyboard and tap reachable and show details outside the tooltip", () => {
+  const el = makeCard({}, { [card.DEFAULT_ENTITY]: { state: "15", attributes: { topology_nodes: SAMPLE } } });
+  const detail = el.shadowRoot.querySelector("div.detail");
+  assert.equal(detail.getAttribute("aria-live"), "polite");
+  assert.equal(detail.textContent, "Tap or focus a device for its details.");
+  const groups = [...walk(el.shadowRoot)].filter((x) => x.tagName === "g" && String(x.attributes.class).startsWith("node"));
+  assert.ok(groups.every((g) => g.getAttribute("tabindex") === "0" && g.getAttribute("aria-label")));
+  groups[1].listeners.focus();
+  assert.equal(detail.textContent, "Plug, signal -60 dBm, strong");
+  groups[4].listeners.click();
+  assert.equal(detail.textContent, "Sensor, signal -90 dBm, weak, offline");
+  let prevented = false;
+  groups[1].listeners.keydown({ key: "Enter", preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+  assert.equal(detail.textContent, "Plug, signal -60 dBm, strong");
+});
+
+test("the list view has a visible heading and the view is remembered", () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v),
+  };
+  try {
+    const states = { [card.DEFAULT_ENTITY]: { state: "15", attributes: { topology_nodes: SAMPLE } } };
+    const el = makeCard({}, states);
+    assert.ok(texts(el).includes("Devices as a list"));
+    el.shadowRoot.querySelector("button.toggle").listeners.click();
+    assert.equal(store.get(card.VIEW_KEY), "list");
+    const again = makeCard({}, states);
+    assert.equal(again.shadowRoot.querySelector("svg").getAttribute("aria-hidden"), "true");
+    assert.equal(again.shadowRoot.querySelector("button.toggle").textContent, "Show diagram");
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test("a blocked localStorage does not break the card", () => {
+  globalThis.localStorage = {
+    getItem() { throw new Error("blocked"); },
+    setItem() { throw new Error("blocked"); },
+  };
+  try {
+    const el = makeCard({}, { [card.DEFAULT_ENTITY]: { state: "15", attributes: { topology_nodes: SAMPLE } } });
+    el.shadowRoot.querySelector("button.toggle").listeners.click();
+    assert.equal(el.shadowRoot.querySelector("svg").getAttribute("aria-hidden"), "true");
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test("a loading state shows before hass is set", () => {
+  const Cls = customElements.get(card.CARD_TYPE);
+  const el = new Cls();
+  el.setConfig({});
+  const loading = el.shadowRoot.querySelector("div.empty");
+  assert.equal(loading.textContent, "Loading...");
+  assert.equal(loading.getAttribute("role"), "status");
+});
+
+test("names wider than their box are squeezed when the browser can measure", () => {
+  const Cls = customElements.get(card.CARD_TYPE);
+  const el = new Cls();
+  el.setConfig({});
+  const original = globalThis.document.createElementNS;
+  globalThis.document.createElementNS = (ns, tag) => {
+    const node = original(ns, tag);
+    if (tag === "tspan") node.getComputedTextLength = () => 500;
+    return node;
+  };
+  try {
+    el.hass = { states: { [card.DEFAULT_ENTITY]: { state: "15", attributes: { topology_nodes: [n("a", null, { label: "WWWWWWWWWWWWWWWWWWWWWWWW" })] } } } };
+  } finally {
+    globalThis.document.createElementNS = original;
+  }
+  const span = [...walk(el.shadowRoot)].find((x) => x.tagName === "tspan");
+  assert.equal(span.getAttribute("lengthAdjust"), "spacingAndGlyphs");
+  assert.ok(Number(span.getAttribute("textLength")) <= card.metrics(false).boxW);
+});
+
+test("the card picker preview shows sample data when no sensor exists", () => {
+  assert.equal(window.customCards.find((c) => c.type === card.CARD_TYPE).preview, true);
+  const Cls = customElements.get(card.CARD_TYPE);
+  const stub = Cls.getStubConfig({ states: {} });
+  const el = makeCard(stub, {});
+  assert.ok(texts(el).includes("Plug"));
+  assert.ok(texts(el).some((t) => t.startsWith("Sample data.")));
+  // A missing entity without demo is still an error with a hint.
+  assert.ok(texts(makeCard({}, {})).some((t) => t.startsWith("Entity not found")));
+  // A real sensor wins over the demo flag.
+  const real = makeCard(stub, { [card.DEFAULT_ENTITY]: { state: "15", attributes: { topology_nodes: [n("a", null, { label: "Real" })] } } });
+  assert.ok(texts(real).includes("Real"));
+  assert.ok(!texts(real).some((t) => t.startsWith("Sample data.")));
+});
+
+test("the visual editor uses ha-form with a filtered entity selector", () => {
+  const Cls = customElements.get(card.CARD_TYPE);
+  assert.equal(typeof Cls.getConfigElement, "function");
+  const Editor = customElements.get(card.EDITOR_TYPE);
+  assert.ok(Editor);
+  const editor = new Editor();
+  editor.setConfig({ entity: "sensor.thread_network_channel", title: "Mesh" });
+  const topo = { state: "15", attributes: { topology_nodes: [] } };
+  editor.hass = {
+    language: "sv",
+    states: { "sensor.thread_network_channel": topo, "sensor.other": { state: "1", attributes: {} } },
+  };
+  const form = editor.childNodes[0];
+  assert.equal(form.tagName, "ha-form");
+  assert.deepEqual(form.data, { entity: "sensor.thread_network_channel", title: "Mesh", compact: false });
+  const entity = form.schema.find((s) => s.name === "entity");
+  assert.deepEqual(entity.selector.entity, { domain: "sensor", include_entities: ["sensor.thread_network_channel"] });
+  assert.deepEqual(form.schema.map((s) => s.name), ["entity", "title", "compact"]);
+  assert.equal(form.computeLabel({ name: "compact" }), "Kompakt");
+  let sent = null;
+  editor.dispatchEvent = (event) => { sent = event; return true; };
+  globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
+  try {
+    form.listeners["value-changed"]({ detail: { value: { entity: "sensor.thread_network_channel", title: "", compact: true } }, stopPropagation() {} });
+  } finally {
+    delete globalThis.CustomEvent;
+  }
+  assert.equal(sent.type, "config-changed");
+  assert.deepEqual(sent.detail.config, { entity: "sensor.thread_network_channel", compact: true });
+  // No topology sensor at all: an explanation instead of an empty picker.
+  const bare = new Editor();
+  bare.setConfig({});
+  bare.hass = { states: {} };
+  assert.ok(bare.childNodes[1].textContent.startsWith("No Thread topology sensor found"));
+});
