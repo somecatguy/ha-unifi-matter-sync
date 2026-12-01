@@ -34,9 +34,12 @@ read in 0.3.1, and the optional automatic sync in 0.4.
 
 ## What it does not do
 
-- It **never deletes** anything, in UniFi, in Matter or in Home Assistant. A
-  device UniFi failed to add stays in the UniFi list until you remove it in
-  the UniFi Network UI.
+- It **never deletes** anything in UniFi or in Home Assistant. A device
+  UniFi failed to add stays in the UniFi list until you remove it in the
+  UniFi Network UI. In Matter it removes nothing either, with one opt in
+  exception: the `remove_stale_fabric` action (off by default) removes
+  UniFi's stale fabric from one device you name, see
+  [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
 - It **never writes to UniFi** unless write mode is `api` and either you
   call `sync` with `dry_run: false` and `confirm: true`, or you switched on
   the optional [automatic sync](automatic-sync.md).

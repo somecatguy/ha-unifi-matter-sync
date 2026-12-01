@@ -1,4 +1,9 @@
-"""Admin-only services: sync, generate_share_code, doctor and guide_sleepy_device."""
+"""Admin-only services of UniFi Matter Sync.
+
+sync, generate_share_code, doctor, guide_sleepy_device and
+remove_stale_fabric. remove_stale_fabric is guarded, off by default and acts
+on one device per call.
+"""
 
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ from .const import (
     OPT_SLEEPY_MODELS,
     SERVICE_DOCTOR,
     SERVICE_GENERATE_SHARE_CODE,
+    SERVICE_REMOVE_STALE_FABRIC,
     SERVICE_SYNC,
     SHARE_TIMEOUT_DEFAULT,
 )
@@ -59,6 +65,19 @@ SHARE_SCHEMA = probatio.Schema(
 
 DOCTOR_SCHEMA = probatio.Schema({})
 GUIDE_SCHEMA = probatio.Schema({probatio.Required(ATTR_DEVICE_ID): cv.string})
+
+# One explicit device per call: a single id string, never a list or a pattern.
+# confirm is required; dry_run defaults to true, so a removal needs both
+# dry_run false and confirm true.
+REMOVE_FABRIC_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(ATTR_DEVICE_ID): probatio.All(
+            cv.string, probatio.Length(min=1)
+        ),
+        probatio.Required(ATTR_CONFIRM): cv.boolean,
+        probatio.Optional(ATTR_DRY_RUN, default=True): cv.boolean,
+    }
+)
 
 SLEEPY_WARNING = (
     "This device is sleepy. Wake it (for example press its button) right "
@@ -268,6 +287,32 @@ async def _async_guide_sleepy_device(call: ServiceCall) -> dict[str, Any]:
     return result.as_response()
 
 
+async def _async_remove_stale_fabric(call: ServiceCall) -> dict[str, Any]:
+    hass = call.hass
+    entry = _get_entry(hass)
+    try:
+        removal = await entry.runtime_data.sync_manager.async_remove_stale_fabric(
+            call.data[ATTR_DEVICE_ID],
+            confirm=call.data[ATTR_CONFIRM],
+            dry_run=call.data[ATTR_DRY_RUN],
+        )
+    except UnifiCertificateChanged as err:
+        _raise_reauth(hass, entry, "certificate_changed", err)
+    except UnifiAuthError as err:
+        _raise_reauth(hass, entry, "invalid_auth", err)
+    except UnifiSessionExpired as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="session_throttled"
+        ) from err
+    except UnifiError as err:
+        # UniFi's lists could not be read: the absence is not proven.
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="remove_fabric_unifi_unreadable",
+        ) from err
+    return removal.as_dict()
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the admin services."""
@@ -301,5 +346,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         guide.SERVICE_GUIDE_SLEEPY_DEVICE,
         _async_guide_sleepy_device,
         schema=GUIDE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_REMOVE_STALE_FABRIC,
+        _async_remove_stale_fabric,
+        schema=REMOVE_FABRIC_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )

@@ -94,6 +94,27 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
 - **Unload order.** Unloading the entry stops a running automatic sync
   before the UniFi session is released; an add cut off this way stays
   blocked as an unknown outcome.
-- **Admin only.** Both services are registered as admin services. Note that
+- **The one change to a device: stale UniFi fabric removal.** Everything
+  above only reads from devices, apart from opening and revoking a
+  commissioning window. The single exception is the
+  `remove_stale_fabric` action, which sends one Matter RemoveFabric command
+  to one device. It exists so the manual fix for a stale UniFi fabric
+  (Manage fabrics in Home Assistant) can be done with the evidence the
+  integration already checks. It is off by default (**Allow removing stale
+  UniFi fabrics**), admin only, one named device per call with
+  `dry_run: false` and `confirm: true`, never run by a report, write run or
+  the automatic sync, and never retried. The device must be
+  `stale_unifi_fabric` in a match computed in that call (fresh fabric table
+  read, strict UniFi node list, no pending attempt or add record, not sleepy,
+  available). It removes only the single fabric with UniFi's vendor id
+  (5587), refuses when there are none or several, and refuses unless Home
+  Assistant's own fabric index is positively identified; Home Assistant's
+  own fabric and other vendors' fabrics are never selected. The result is
+  verified by reading the fabric table again. **It cannot be undone**: UniFi
+  loses its access to the device and has to add it again. It sends no UniFi
+  request other than the reads; the UniFi allowlist is unchanged. See
+  [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
+- **Admin only.** All services are registered as admin services. Note that
   automations and scripts run in the system context, so any automation you
-  write can call them.
+  write can call them (the fabric removal also needs its option switched
+  on).

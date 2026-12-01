@@ -121,8 +121,10 @@ devices are not affected: a device UniFi already lists is expected to hold
 UniFi's fabric. When the fabric table cannot be read, or holds an entry that
 cannot be parsed, the device is treated exactly as before.
 
-The integration **never removes a fabric itself**. That stays a manual
-action.
+Reports, write runs and the automatic sync **never remove a fabric**. The
+only way the integration removes one is the opt in `remove_stale_fabric`
+action below, one device per call, which you have to switch on and call
+yourself. Without it, removal stays a manual action.
 
 ## Is the fabric table readable on my server?
 
@@ -155,6 +157,96 @@ effect (behaviour is then the same as before).
    device's fabric table again, so the device is reported as missing right
    away, without a reload, and write mode can add it. An automatic run may
    still show the old result for up to 30 minutes.
+
+## Guarded removal with the `remove_stale_fabric` action
+
+This is the **one feature of the integration that changes a device**. It
+does the same as step 4 above (Manage fabrics, remove the Ubiquiti fabric)
+for one device, but only when every check below passes. It exists because
+the manual fix is the last step before a stale device can be added to UniFi
+again, and the integration already holds all the evidence that the fabric
+is stale. It is off by default and never runs on its own.
+
+**What it cannot undo.** A removed fabric cannot be restored. UniFi then no
+longer controls the device; to have it in UniFi again, UniFi has to add it
+again (with write mode, or by hand with a share code). If UniFi did in fact
+still use the device, removing its fabric cuts UniFi off from it. Home
+Assistant's own fabric and other ecosystems' fabrics are never touched.
+
+### How to use it
+
+1. Switch on **Allow removing stale UniFi fabrics** in the integration
+   settings (off by default).
+2. Check the UniFi Network UI (Matter device list) first, as for the manual
+   fix.
+3. Call `unifi_matter_sync.remove_stale_fabric` with the device and the
+   default `dry_run: true`. The response says `would_remove` when every check
+   passes; nothing is sent to the device.
+4. Call it again with `dry_run: false` and `confirm: true`. The response says
+   what a fresh read of the fabric table shows afterwards: `removed`,
+   `not_removed` or `unknown`.
+5. Switch the option off again, then run the report by hand.
+
+Examples are in [Configuration](configuration.md#unifi_matter_syncremove_stale_fabric).
+
+### Every guard
+
+Each check refuses with a translated error, and nothing is sent to the
+device, when it fails:
+
+- **Opt in.** The option is off by default; while it is off every call is
+  refused, also a dry run.
+- **Explicit.** Admin only, exactly one `device_id` per call (no list, no
+  pattern, no "all"), `confirm: true` and `dry_run: false` to remove. It is
+  never called by a report, a write run or the automatic sync, and it never
+  loops or retries.
+- **One thing at a time.** Refused while a report, write run or share code
+  holds the lock, and holds that lock itself.
+- **Home Assistant's fabric known.** The device must belong to Home
+  Assistant's current Matter fabric (its compressed fabric id), and the
+  stored records must be bound to that fabric (run a report once first).
+- **Stale, computed now.** The device must be `stale_unifi_fabric` in a match
+  computed in this call, with the same rules as a report: the UniFi client
+  list and the Matter node list read in this call (the node list strictly:
+  if it cannot be read the call is refused), and the device's fabric table
+  read from the device in this call, without the cache. `missing_unconfirmed`
+  or any other state refuses. The UniFi version gate applies as for a report.
+- **Nothing pending.** No pending add attempt and no add record for the
+  device.
+- **Awake and available.** Sleepy (battery or ICD) and unavailable devices
+  are refused.
+- **The right fabric, and only that one.** In the fresh table every entry
+  must have a readable fabric index and vendor id; one unreadable entry
+  refuses. Home Assistant's own entry must be identified positively: the
+  device's CurrentFabricIndex (the index Home Assistant's own session sees,
+  the same value Home Assistant's Manage fabrics dialog uses) names exactly
+  one entry, and that entry's fabric id equals the Matter server's fabric id;
+  otherwise it refuses. Exactly one entry must have UniFi's vendor id, 5587
+  (Ubiquiti Inc.), and it must not be Home Assistant's. No UniFi entry, or
+  several, refuses. Labels and vendor names never count here, and no other
+  vendor's fabric is ever selected.
+
+Then one OperationalCredentials RemoveFabric command (cluster 0x003E, on
+endpoint 0, with that fabric index) is sent through the Matter server's
+`send_device_command`, the same way the integration sends a revoke. It is
+not a timed command. It is sent once, never retried, and bounded to 15
+seconds. Afterwards the fabric table is read from the device again and the
+result is reported as verified: `removed` only when that read shows no
+UniFi fabric and still shows Home Assistant's; `not_removed` when UniFi's
+fabric is still there; `unknown` when the table could not be read. An error
+from the command is reported as its class name, and the table is still read
+again, because an error does not prove that nothing was removed.
+
+No UniFi request is made for the removal itself. The only UniFi requests in
+a call are the reads that prove the absence (sysinfo, the client list and
+the Matter node list), with the same allowlist as a report. Fabric indexes,
+fabric ids, node ids, labels and vendor names are never logged, stored or
+returned; the log says only that a removal ran and its result, and the
+response holds the sanitised device name.
+
+Only verified with fakes and contract tests against the real Matter client
+package, not yet on a real device (see
+[Known limitations](known-limitations.md)).
 
 ## What never to remove
 

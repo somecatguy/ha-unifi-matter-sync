@@ -41,6 +41,9 @@
     },
     "guide_sleepy_device": {
       "service": "mdi:battery-sync-outline"
+    },
+    "remove_stale_fabric": {
+      "service": "mdi:link-variant-remove"
     }
   }
 }

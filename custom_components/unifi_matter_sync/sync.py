@@ -38,7 +38,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
-from . import matter_source
+from . import fabric_removal, matter_source
 from .const import (
     ADD_PENDING_TTL,
     AUTO_ADD_MIN_RUNS,
@@ -52,6 +52,7 @@ from .const import (
     LATCH_FABRIC_CHANGED,
     MAX_DEVICES_DEFAULT,
     MAX_DEVICES_LIMIT,
+    OPT_ALLOW_FABRIC_REMOVAL,
     OPT_ALLOW_UNTESTED_VERSION,
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_IGNORED_DEVICES,
@@ -898,6 +899,125 @@ class SyncManager:
                 seen=streak.runs if streak is not None else 0
             ),
         )
+
+    # ------------------------------------------------- stale fabric removal
+
+    async def async_remove_stale_fabric(
+        self, device_id: str, *, confirm: bool, dry_run: bool
+    ) -> fabric_removal.FabricRemovalReport:
+        """Remove UniFi's stale fabric from ONE device (issue 15). Guarded.
+
+        Called only by the remove_stale_fabric service, never by a report,
+        a write run or the automatic sync. Every check raises a translated
+        refusal before anything is sent to the device:
+        - the opt in option is on, and confirm is True unless dry_run;
+        - one explicit device id of Home Assistant's Matter fabric, with the
+          stored records bound to that fabric;
+        - nothing else holds the lock;
+        - the device is stale_unifi_fabric in a match computed now: fresh
+          UniFi client list, strict UniFi node list, a fresh unfiltered
+          fabric table read; not sleepy, available, no pending attempt and
+          no add record;
+        - the fabric is chosen by fabric_removal.select_unifi_fabric.
+        Then ONE RemoveFabric is sent (never retried), the table is read
+        again and the verified result is returned. No UniFi request is made
+        after the eligibility reads.
+        """
+        if not self._options.get(OPT_ALLOW_FABRIC_REMOVAL, False):
+            raise fabric_removal.refuse("disabled")
+        if not dry_run and confirm is not True:
+            raise fabric_removal.refuse("confirm_required")
+        if not isinstance(device_id, str) or not device_id.strip():
+            raise fabric_removal.refuse("device_required")
+        async with self.async_exclusive():
+            return await self._async_remove_stale_fabric_locked(
+                device_id, dry_run=dry_run
+            )
+
+    async def _async_remove_stale_fabric_locked(
+        self, device_id: str, *, dry_run: bool
+    ) -> fabric_removal.FabricRemovalReport:
+        hass = self._hass
+        # Refuses a device that is not Matter or belongs to another fabric.
+        node_id = matter_source.node_id_for_device(hass, device_id)
+        fabric = matter_source.current_fabric(hass)
+        if fabric is None or self._store.fabric != fabric:
+            raise fabric_removal.refuse("ha_fabric_unknown")
+        if not matter_source.fabric_removal_supported(hass):
+            raise fabric_removal.refuse("unsupported")
+        info = await self._client.async_get_controller_info()
+        if info.version not in TESTED_NETWORK_VERSIONS and not self._options.get(
+            OPT_ALLOW_UNTESTED_VERSION, False
+        ):
+            raise fabric_removal.refuse("untested_version", version=str(info.version))
+        clients = await self._client.async_list_thread_clients()
+        # Strict: an error propagates, so the absence is always proven here.
+        unifi_nodes = await self._client.async_list_matter_nodes()
+        nodes = await matter_source.async_get_nodes(
+            hass, self._options.get(OPT_SLEEPY_MODELS, list(DEFAULT_SLEEPY_MODELS))
+        )
+        node = next((n for n in nodes if n.node_id == node_id), None)
+        if node is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="device_not_matter"
+            )
+        if not node.available:
+            raise fabric_removal.refuse("unavailable")
+        if node.is_sleepy:
+            raise fabric_removal.refuse("sleepy")
+        if node.key in self._store.pending:
+            raise fabric_removal.refuse("pending")
+        if node.key in self._store.added:
+            raise fabric_removal.refuse("add_record")
+        table = await matter_source.async_read_fabric_table(hass, node_id)
+        if table is None or table.unifi_fabric is None:
+            raise fabric_removal.refuse("table_unknown")
+        nodes = [
+            replace(
+                n,
+                unifi_fabric=table.unifi_fabric,
+                fabric_count=table.fabric_count,
+                fabric_cached=False,
+            )
+            if n.node_id == node_id
+            else n
+            for n in nodes
+        ]
+        outcome = match_nodes(
+            nodes,
+            clients,
+            self._match_config(node_id, frozenset()),
+            unifi_nodes,
+            self._client.non_thread_client_ids(),
+        )
+        result = next((r for r in outcome.results if r.node.node_id == node_id), None)
+        if (
+            result is None
+            or result.state is not MatchState.STALE_UNIFI_FABRIC
+            or result.unconfirmed
+        ):
+            raise fabric_removal.refuse(
+                "not_stale",
+                state=result.state.value if result is not None else "unknown",
+            )
+        index, own_index = fabric_removal.select_unifi_fabric(table)
+        name = display_name(node.name)
+        if dry_run:
+            return fabric_removal.FabricRemovalReport(
+                name, fabric_removal.RemovalResult.WOULD_REMOVE
+            )
+        _LOGGER.warning("Removing a stale UniFi fabric from one device")
+        error = await matter_source.async_remove_fabric(hass, node_id, index)
+        # Whatever happened, the cached verdict is out of date now.
+        self._fabrics.forget(node_id)
+        after = await matter_source.async_read_fabric_table(hass, node_id)
+        verdict = fabric_removal.verify_removed(after, own_index)
+        _LOGGER.warning(
+            "Stale UniFi fabric removal: %s%s",
+            verdict.value,
+            f" ({error})" if error else "",
+        )
+        return fabric_removal.FabricRemovalReport(name, verdict, error)
 
     # ------------------------------------------------------------------ apply
 

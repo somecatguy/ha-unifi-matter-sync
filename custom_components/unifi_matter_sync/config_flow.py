@@ -50,6 +50,7 @@ from .const import (
     ISSUE_WRITE_UNSUPPORTED,
     MATTER_DOMAIN,
     NOTIFY_DOMAIN,
+    OPT_ALLOW_FABRIC_REMOVAL,
     OPT_ALLOW_UNTESTED_VERSION,
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_AUTO_SYNC,
@@ -598,6 +599,9 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 OPT_ALLOW_UNTESTED_VERSION_WRITE: bool(
                     user_input.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
                 ),
+                OPT_ALLOW_FABRIC_REMOVAL: bool(
+                    user_input.get(OPT_ALLOW_FABRIC_REMOVAL, False)
+                ),
                 OPT_AUTO_SYNC: bool(user_input.get(OPT_AUTO_SYNC, False)),
                 OPT_AUTO_SYNC_INTERVAL: interval
                 if (interval := str(user_input.get(OPT_AUTO_SYNC_INTERVAL, "")))
@@ -665,6 +669,10 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 probatio.Optional(
                     OPT_ALLOW_UNTESTED_VERSION_WRITE,
                     default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)),
+                ): BooleanSelector(),
+                probatio.Optional(
+                    OPT_ALLOW_FABRIC_REMOVAL,
+                    default=bool(options.get(OPT_ALLOW_FABRIC_REMOVAL, False)),
                 ): BooleanSelector(),
                 probatio.Optional(
                     OPT_AUTO_SYNC,

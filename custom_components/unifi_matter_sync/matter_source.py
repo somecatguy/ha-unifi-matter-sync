@@ -22,6 +22,13 @@ Accessed internals (unverified on the target HA version, see README):
   get_matter_fabrics does not exist. The cache comes from a fabric filtered
   subscription, so it normally shows Home Assistant's own fabric only: it
   counts as evidence only when it shows UniFi's fabric, otherwise unknown.
+- For the guarded stale fabric removal only (issue 15): the fabric_index and
+  fabric_id of each MatterFabricData from a fresh get_matter_fabrics read,
+  MatterClient.server_info.fabric_id, the cached OperationalCredentials
+  CurrentFabricIndex (0/62/5, fabric scoped, so it is Home Assistant's own
+  index), and MatterClient.send_device_command with an OperationalCredentials
+  RemoveFabric command. These values live in memory for one service call;
+  they are never stored, logged or returned.
 - Device registry identifiers ("matter", "deviceid_<fabric>-<node>-MatterNodeDevice")
 - MatterClient.server_info.compressed_fabric_id (the value Home Assistant puts
   in those identifiers), read tolerantly. When it is missing, the fabric is
@@ -646,6 +653,10 @@ class FabricReader:
 
         return list(await asyncio.gather(*(one(node) for node in node_list)))
 
+    def forget(self, node_id: int) -> None:
+        """Forget the cached result of one node (after a fabric removal)."""
+        self._cache.pop(node_id, None)
+
     async def async_refresh_nodes(
         self,
         hass: HomeAssistant,
@@ -1047,3 +1058,223 @@ async def async_revoke_commissioning(hass: HomeAssistant, node_id: int) -> bool:
         return False
     _LOGGER.info("revoked")
     return True
+
+
+# ------------------------------------------------- guarded stale fabric removal
+#
+# Issue 15. Used only by the remove_stale_fabric service, one device per call.
+# The fabric index and fabric id of each entry are needed to pick the fabric
+# to remove and to recognise Home Assistant's own; they live in memory for
+# that one call and are never stored, logged or returned.
+
+# OperationalCredentials CurrentFabricIndex. Read from the cached node data:
+# the Matter server's subscription is Home Assistant's own, so this is the
+# index of Home Assistant's fabric on the device (the value Home Assistant's
+# Manage fabrics dialog uses to protect its own entry).
+_CURRENT_FABRIC_INDEX = "0/62/5"
+_DATA_INDEX_NAMES = ("fabric_index", "fabricIndex")
+_DATA_FABRIC_ID_NAMES = ("fabric_id", "fabricId", "fabricID")
+# FabricIndex 0 and 255 are reserved by the Matter specification.
+FABRIC_INDEX_MIN = 1
+FABRIC_INDEX_MAX = 254
+_VENDOR_ID_MAX = 0xFFFF
+# One RemoveFabric command, never retried.
+REMOVE_FABRIC_TIMEOUT = 15.0
+
+
+@dataclass(frozen=True, slots=True)
+class FabricEntry:
+    """One entry of a fresh fabric table. The repr hides the index."""
+
+    index: int | None = field(repr=False)
+    vendor_id: int | None
+    # True when the entry's fabric id equals Home Assistant's server fabric
+    # id, False when it differs, None when either is unreadable.
+    server_fabric_id: bool | None = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class FabricTable:
+    """One fresh, unfiltered fabric table read. In memory only, never logged."""
+
+    entries: tuple[FabricEntry, ...] = field(repr=False)
+    # Home Assistant's own fabric index on the device, None when unknown.
+    own_index: int | None = field(repr=False)
+    # The same verdict a report computes from this read (see parse_fabric_data).
+    unifi_fabric: bool | None
+    fabric_count: int | None
+
+
+def _strict_int(value: Any, low: int, high: int) -> int | None:
+    """Return value when it is a real int in [low, high], else None."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if low <= value <= high else None
+
+
+def _server_fabric_id(client: Any) -> int | None:
+    """Return server_info.fabric_id (Home Assistant's fabric id), or None."""
+    try:
+        value = getattr(getattr(client, "server_info", None), "fabric_id", None)
+    except Exception:  # noqa: BLE001 - unverified client API, unknown
+        return None
+    return _strict_int(value, 1, 2**64 - 1)
+
+
+def parse_fabric_entries(
+    value: Any, server_fabric_id: int | None
+) -> tuple[FabricEntry, ...] | None:
+    """Return the entries of a get_matter_fabrics result, strictly.
+
+    None when the result is not a list. An entry whose index or vendor id is
+    not a plain integer in range keeps None there, so the caller can refuse.
+    Never raises.
+    """
+    try:
+        if not isinstance(value, list | tuple):
+            return None
+        entries: list[FabricEntry] = []
+        for entry in value:
+            if entry is None or isinstance(entry, _SCALARS):
+                entries.append(FabricEntry(None, None, None))
+                continue
+            index = _strict_int(
+                _struct_field(entry, _NO_FIELD_ID, _DATA_INDEX_NAMES),
+                FABRIC_INDEX_MIN,
+                FABRIC_INDEX_MAX,
+            )
+            vendor = _strict_int(
+                _struct_field(entry, _NO_FIELD_ID, _DATA_VENDOR_NAMES),
+                0,
+                _VENDOR_ID_MAX,
+            )
+            fabric_id = _strict_int(
+                _struct_field(entry, _NO_FIELD_ID, _DATA_FABRIC_ID_NAMES),
+                1,
+                2**64 - 1,
+            )
+            same: bool | None = (
+                None
+                if fabric_id is None or server_fabric_id is None
+                else fabric_id == server_fabric_id
+            )
+            entries.append(FabricEntry(index, vendor, same))
+        return tuple(entries)
+    except Exception:  # noqa: BLE001 - unknown live encoding, never raise
+        return None
+
+
+def _raw_node(client: Any, node_id: int) -> Any:
+    try:
+        for raw in client.get_nodes():
+            if getattr(raw, "node_id", None) == node_id:
+                return raw
+    except Exception:  # noqa: BLE001 - unverified client API, unknown
+        return None
+    return None
+
+
+async def async_read_fabric_table(
+    hass: HomeAssistant, node_id: int
+) -> FabricTable | None:
+    """Read one node's fabric table fresh from the device, or None.
+
+    None (unknown) when the client has no get_matter_fabrics, the node is
+    not listed or not available (the call would return the filtered cache),
+    or the read fails, times out or returns something that is not a list.
+    Never cached. Only the error class is logged.
+    """
+    client = get_matter_client(hass)
+    call = _fabrics_call(client)
+    if call is None:
+        return None
+    raw = _raw_node(client, node_id)
+    if raw is None or getattr(raw, "available", False) is not True:
+        return None
+    own_index = _strict_int(
+        _node_attributes(raw).get(_CURRENT_FABRIC_INDEX),
+        FABRIC_INDEX_MIN,
+        FABRIC_INDEX_MAX,
+    )
+    try:
+        async with asyncio.timeout(FABRIC_READ_TIMEOUT):
+            result = call(node_id)
+            if inspect.isawaitable(result):
+                result = await result
+    except Exception as err:  # noqa: BLE001 - unverified client API, unknown
+        _LOGGER.debug("Fabric table read failed: %s", type(err).__name__)
+        return None
+    entries = parse_fabric_entries(result, _server_fabric_id(client))
+    if entries is None:
+        return None
+    unifi_fabric, fabric_count = parse_fabric_data(result)
+    return FabricTable(entries, own_index, unifi_fabric, fabric_count)
+
+
+def _build_remove_fabric_command(fabric_index: int) -> Any:
+    """Return an OperationalCredentials RemoveFabric command, or None.
+
+    Like the revoke, it is sent with send_device_command, which needs the chip
+    cluster objects installed with Home Assistant's Matter integration.
+    RemoveFabric is not a timed command (must_use_timed_invoke is False in
+    the cluster definition), so no timed request timeout is passed.
+    """
+    try:
+        from chip.clusters import Objects as Clusters  # type: ignore[import-not-found,import-untyped,unused-ignore]  # noqa: PLC0415
+    except ImportError:
+        return None
+    return Clusters.OperationalCredentials.Commands.RemoveFabric(
+        fabricIndex=fabric_index
+    )
+
+
+def fabric_removal_supported(hass: HomeAssistant) -> bool:
+    """Return True when this Matter server can read and remove fabrics."""
+    client = get_matter_client(hass)
+    return (
+        _fabrics_call(client) is not None
+        and callable(getattr(client, "send_device_command", None))
+        and _build_remove_fabric_command(FABRIC_INDEX_MIN) is not None
+    )
+
+
+def _noc_status(response: Any) -> int | None:
+    """Return the NOCResponse StatusCode when the answer carries one."""
+    for name in ("statusCode", "status_code", "StatusCode"):
+        value = (
+            response.get(name)
+            if isinstance(response, Mapping)
+            else getattr(response, name, None)
+        )
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+async def async_remove_fabric(
+    hass: HomeAssistant, node_id: int, fabric_index: int
+) -> str | None:
+    """Send ONE OperationalCredentials RemoveFabric to a node. Never retried.
+
+    Returns None when the device answered with success (or with no status),
+    otherwise a short error text: the exception class name or the NOCResponse
+    status number. The caller verifies the outcome by reading the fabric
+    table again, because an error does not prove that nothing was removed.
+    """
+    if _strict_int(fabric_index, FABRIC_INDEX_MIN, FABRIC_INDEX_MAX) is None:
+        return "InvalidFabricIndex"
+    client = get_matter_client(hass)
+    send = getattr(client, "send_device_command", None)
+    command = _build_remove_fabric_command(fabric_index)
+    if command is None or not callable(send):
+        return "RemoveFabricUnsupported"
+    try:
+        async with asyncio.timeout(REMOVE_FABRIC_TIMEOUT):
+            response = await send(node_id, 0, command)
+    except Exception as err:  # noqa: BLE001 - unverified client API, includes TimeoutError
+        # Only the class name: the message may contain the node id.
+        return type(err).__name__
+    status = _noc_status(response)
+    if status is None or status == 0:
+        return None
+    return f"NOCResponse status {status}"

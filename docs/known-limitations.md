@@ -84,6 +84,16 @@ what is unverified and what is known not to work.
   the lost response and reconcile paths on a real console, and whether
   revoking the commissioning window works on your Matter server version.
   Other device types than a plug and an IKEA bulb are untested.
+- **Stale UniFi fabric removal** (the `remove_stale_fabric` action, off by
+  default) is verified only with fakes and with contract tests against
+  matter-python-client 1.4.0 (the RemoveFabric command class, its cluster,
+  that it is not a timed command, and the send_device_command signature).
+  Not verified on a real device or Matter server: that the cached
+  CurrentFabricIndex is Home Assistant's own index there, that
+  `server_info.fabric_id` equals the fabric id of Home Assistant's entry, the
+  shape of the command's answer, and how long a device takes to drop the
+  fabric. Any of these failing makes the action refuse or report `unknown`,
+  never remove another fabric.
 - UniFi has no known rename endpoint, so UniFi picks the name of an added
   device. Rename it in the UniFi UI if you like; matching keeps working
   through the stored mapping.
