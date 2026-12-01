@@ -372,6 +372,18 @@ test("the card is registered once with the card picker", () => {
     Cls.getStubConfig({ states: { "sensor.other": { attributes: { topology_nodes: [] } } } }),
     { entity: "sensor.other" },
   );
+  const topo = { attributes: { topology_nodes: [] } };
+  // Only the default: keep it. Several topology sensors: the first found.
+  assert.deepEqual(
+    Cls.getStubConfig({ states: { [card.DEFAULT_ENTITY]: topo } }),
+    { entity: card.DEFAULT_ENTITY },
+  );
+  assert.deepEqual(
+    Cls.getStubConfig({
+      states: { "sensor.second": topo, [card.DEFAULT_ENTITY]: topo },
+    }),
+    { entity: "sensor.second" },
+  );
 });
 
 test("the card draws an SVG with text nodes only", () => {

@@ -51,6 +51,8 @@ OPT_CLEAR_ADD_RECORDS: Final = "clear_add_records"
 # remove_stale_fabric service refuses unless this is on. The only feature
 # that changes a device.
 OPT_ALLOW_FABRIC_REMOVAL: Final = "allow_fabric_removal"
+# Second opt in: the user states this is the only UniFi console (issue 115).
+OPT_ONLY_UNIFI_CONSOLE: Final = "fabric_removal_only_console"
 # Automatic sync (off by default). The interval is stored as minutes text.
 OPT_AUTO_SYNC: Final = "auto_sync"
 OPT_AUTO_SYNC_INTERVAL: Final = "auto_sync_interval"
@@ -146,6 +148,8 @@ GUIDE_NOTIFICATION_ID: Final = "unifi_matter_sync_sleepy_guide"
 EVENT_CHANGED: Final = "unifi_matter_sync_changed"
 EVENT_REASON_MISSING_CHANGED: Final = "missing_changed"
 EVENT_REASON_ADD: Final = "add"
+# Fired after every real stale fabric removal attempt (no index or fabric id).
+EVENT_FABRIC_REMOVED: Final = "unifi_matter_sync_fabric_removed"
 
 # Repair issue ids
 ISSUE_MATTER_UNAVAILABLE: Final = "matter_unavailable"
@@ -160,6 +164,9 @@ ISSUE_MISSING_SUMMARY: Final = "missing_summary"
 # More than one entry and this one has no confirmed Thread network scope, or
 # shares it with another entry (issue 16).
 ISSUE_THREAD_SCOPE: Final = "thread_scope"
+# The entry's Thread network is no longer listed by UniFi (renamed or
+# re-formed): every node would silently be out of scope.
+ISSUE_THREAD_SCOPE_RENAMED: Final = "thread_scope_renamed"
 MAX_MISSING_ISSUES: Final = 20
 LATCH_STORE_RESET: Final = "store_reset"
 # Home Assistant's Matter fabric changed (Matter server reset or reinstall):

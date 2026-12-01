@@ -60,6 +60,14 @@ or the same as another entry's) is report only:
 - `remove_stale_fabric` and `guide_sleepy_device` refuse a device the entry
   is not responsible for.
 
+A disabled entry is ignored completely: it does not count as another entry,
+so the remaining entry is back to the single entry rules. An entry that only
+fails to load (setup error or retry) still counts, because its console may
+come back. If the Thread network of an entry is renamed or re-formed so UniFi
+no longer lists it, a repair issue (**Thread network not found in UniFi**)
+asks you to reconfigure the entry; until then every device counts as outside
+its scope.
+
 Unknown scope means unknown evidence, so nothing is ever added on it. The
 check is repeated right before a commissioning window would be opened, so an
 entry added or reconfigured during a write run still stops it.
@@ -81,6 +89,11 @@ entry is chosen like this, and never guessed:
 3. otherwise, for actions with a device, the one entry responsible for the
    device's Thread network.
 
+Without a config entry, only loaded entries are considered (all of them only
+when none is loaded). `generate_share_code` never needs an entry: when no
+single entry can be told to own the device it uses the default sleepy model
+list and the process wide lock instead of refusing.
+
 Anything else is refused with "it is not clear which one to use". The setup
 doctor has no device, so with several entries it always needs the entry.
 
@@ -99,7 +112,10 @@ doctor has no device, so with several entries it always needs the entry.
   network Home**, so its entity ids differ from the first entry's.
 - Health sensors and the topology: an entry with a scope shows only its own
   Thread network. Point the topology card at the Channel sensor of the entry
-  you want with its `entity` option.
+  you want with its `entity` option. The card picker pre-selects the first
+  topology sensor it finds when several exist, so set `entity` in the card
+  YAML to pick another console. The `missing_device` blueprint has an
+  optional entry input, so you can create one automation per console.
 - Events: `unifi_matter_sync_changed` carries `entry_id`, as before.
 - Diagnostics: per entry, with a `scope` section of booleans and counts
   (never a network name).

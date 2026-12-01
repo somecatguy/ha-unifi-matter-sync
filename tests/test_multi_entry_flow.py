@@ -318,3 +318,61 @@ async def test_reconfigure_form_lists_the_last_polled_networks(
     assert values == [THREAD_NETWORK_ALL, "ExampleBroken", BARN, HOME]
     assert selector.config["custom_value"] is True
     assert _default(dict(result)) == THREAD_NETWORK_ALL
+
+
+async def test_reconfigure_error_redisplay_does_not_show_the_sentinel_as_a_network(
+    hass: HomeAssistant, matter_entry: MockConfigEntry, flow_unifi: FakeUnifiClient
+) -> None:
+    entry = _existing(hass, **{CONF_THREAD_NETWORK: HOME})
+    result = await entry.start_reconfigure_flow(hass)
+    with patch(
+        f"{FLOW}.async_fetch_fingerprint", AsyncMock(side_effect=OSError("down"))
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: entry.data[CONF_HOST],
+                CONF_PORT: entry.data[CONF_PORT],
+                CONF_USERNAME: entry.data[CONF_USERNAME],
+                CONF_PASSWORD: FAKE_PASSWORD,
+                CONF_SITE: entry.data[CONF_SITE],
+                CONF_THREAD_NETWORK: THREAD_NETWORK_ALL,
+            },
+        )
+    assert result["errors"]
+    key = next(k for k in result["data_schema"].schema if k == CONF_THREAD_NETWORK)
+    assert key.default() == THREAD_NETWORK_ALL
+    values = [
+        o["value"] if isinstance(o, dict) else o
+        for o in result["data_schema"].schema[key].config["options"]
+    ]
+    assert values.count(THREAD_NETWORK_ALL) == 1
+
+
+async def test_reconfigure_scope_refreshes_a_derived_label_and_title(
+    hass: HomeAssistant, matter_entry: MockConfigEntry, flow_unifi: FakeUnifiClient
+) -> None:
+    entry = _existing(hass, **{CONF_THREAD_NETWORK: HOME, CONF_ENTRY_LABEL: HOME})
+    hass.config_entries.async_update_entry(entry, title=f"UniFi Matter Sync {HOME}")
+    flow_unifi.controller_id = CONTROLLER_ID
+    result = await _reconfigure(hass, entry, **{CONF_THREAD_NETWORK: BARN})
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_ENTRY_LABEL] == BARN
+    assert entry.title == f"UniFi Matter Sync {BARN}"
+
+
+async def test_reconfigure_keeps_a_custom_or_missing_label(
+    hass: HomeAssistant, matter_entry: MockConfigEntry, flow_unifi: FakeUnifiClient
+) -> None:
+    flow_unifi.controller_id = CONTROLLER_ID
+    custom = _existing(hass, **{CONF_THREAD_NETWORK: HOME, CONF_ENTRY_LABEL: "Mine"})
+    result = await _reconfigure(hass, custom, **{CONF_THREAD_NETWORK: BARN})
+    assert result["reason"] == "reconfigure_successful"
+    assert custom.data[CONF_ENTRY_LABEL] == "Mine"
+    assert custom.title == "UniFi Matter Sync"
+    # A legacy entry has no label and never gets one.
+    legacy = _existing(hass, unique_id=CONTROLLER_B)
+    flow_unifi.controller_id = CONTROLLER_B
+    result = await _reconfigure(hass, legacy, **{CONF_THREAD_NETWORK: HOME})
+    assert result["reason"] == "reconfigure_successful"
+    assert CONF_ENTRY_LABEL not in legacy.data

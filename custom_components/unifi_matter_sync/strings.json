@@ -132,6 +132,7 @@
       },
       "settings": {
         "title": "Settings",
+        "description": "{notice}Change how reports and writes behave for this console.",
         "data": {
           "write_mode": "Write mode",
           "ignored_devices": "Ignored devices",
@@ -140,6 +141,7 @@
           "clear_pending": "Clear pending add attempts for these devices",
           "allow_untested_version_write": "Allow writes on an untested UniFi Network version",
           "allow_fabric_removal": "Allow removing stale UniFi fabrics",
+          "fabric_removal_only_console": "This is my only UniFi console",
           "clear_add_records": "Clear add records for these devices",
           "auto_sync": "Automatic sync",
           "auto_sync_interval": "Automatic sync interval",
@@ -155,6 +157,7 @@
           "clear_pending": "A failed add blocks that device for 30 minutes, and an add whose outcome is unknown blocks it until a later run finds it in UniFi. Pick only devices you have checked in the UniFi UI. Other devices stay blocked.",
           "allow_untested_version_write": "Lets write mode add devices on an untested version. It is bound to the first untested version it is used on and switches itself off when the detected version changes. Off by default.",
           "allow_fabric_removal": "Off by default. Lets the remove_stale_fabric action remove UniFi's fabric (vendor id 5587) from one named device that a fresh check finds in state stale_unifi_fabric. It never runs automatically. This is the only feature that changes a device. A removed fabric cannot be restored: UniFi has to add the device again.",
+          "fabric_removal_only_console": "Off by default. Required in addition to 'Allow removing stale UniFi fabrics'. Confirms that no other UniFi console (also one not set up in Home Assistant) controls your Matter devices, because a device cannot show which console owns a UniFi fabric. Removing the fabric of a second console cuts that console off.",
           "auto_sync": "Off by default. When on, a sync runs 5 minutes after it is switched on or after Home Assistant starts, then every chosen interval. With write mode api it adds at most one confirmed missing device per run; otherwise it only runs the report. After any failed automatic add, automatic adds pause themselves and a repair issue explains why; reports keep running. While paused this toggle shows off: switch it on again and save to resume. Saving it off keeps the pause (and switches automatic sync off).",
           "auto_sync_interval": "How often the automatic sync runs. Only used when automatic sync is on.",
           "clear_add_records": "A device added by this integration, or with a stored mapping, is never added again automatically. Pick only devices you have checked in the UniFi UI. Mappings whose UniFi client is still listed are kept. UniFi usually lists devices added this way as Node N, so a cleared device is not matched by name again; map it manually if it is still in UniFi.",
@@ -336,6 +339,9 @@
     }
   },
   "exceptions": {
+    "update_failed": {
+      "message": "The update failed: {error}"
+    },
     "matter_unavailable": {
       "message": "The Matter integration or its client is not available."
     },
@@ -438,6 +444,21 @@
     "remove_fabric_untested_version": {
       "message": "UniFi Network {version} is untested. Enable 'Allow reports on an untested UniFi Network version' first. Nothing was changed."
     },
+    "remove_fabric_only_console_unconfirmed": {
+      "message": "A device's fabric table cannot show which UniFi console owns a UniFi fabric. Switch on 'This is my only UniFi console' in the integration settings to confirm that no other console controls your devices. Nothing was changed."
+    },
+    "remove_fabric_several_entries": {
+      "message": "More than one UniFi Matter Sync entry exists, so the UniFi fabric could belong to the other console. Removal is only allowed with a single entry. Nothing was changed."
+    },
+    "remove_fabric_untested_version_write": {
+      "message": "Writes on UniFi Network {version} need 'Allow writes on an untested UniFi Network version' in the integration settings, as for every other write. Nothing was changed."
+    },
+    "remove_fabric_console_unsettled": {
+      "message": "The UniFi Network application has just started or its uptime is unknown. Wait at least 15 minutes after it is up, then try again. Nothing was changed."
+    },
+    "remove_fabric_node_list_empty": {
+      "message": "UniFi lists Thread clients but no Matter nodes, which looks like a partly loaded application. Wait and try again. Nothing was changed."
+    },
     "remove_fabric_unifi_unreadable": {
       "message": "UniFi's client list or Matter node list could not be read, so it is not proven that UniFi lost this device. Nothing was changed."
     },
@@ -527,6 +548,10 @@
     "thread_scope_shared": {
       "title": "Thread network shared by two entries ({entry})",
       "description": "Another UniFi entry has the same Thread network as this entry, so it is not clear which console a device on it belongs to. Neither entry reports those devices as missing or adds them. Open the integration, choose Reconfigure and give each entry its own Thread network."
+    },
+    "thread_scope_renamed": {
+      "title": "Thread network not found in UniFi ({entry})",
+      "description": "The Thread network this entry is scoped to is no longer listed by UniFi, so it was probably renamed or re-formed. Every Matter device now counts as outside this entry's scope, so nothing is reported missing or added. Open the integration, choose Reconfigure and pick the Thread network again. This issue clears at the next health poll that finds the network."
     }
   },
   "selector": {

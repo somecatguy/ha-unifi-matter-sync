@@ -107,6 +107,10 @@ event and repair issues for missing devices in
   - **Allow removing stale UniFi fabrics**: off by default. Needed by the
     `remove_stale_fabric` action, the only feature that changes a device;
     see [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
+  - **This is my only UniFi console**: off by default. Also needed by
+    `remove_stale_fabric`: it confirms that no other UniFi console (also one
+    not set up in Home Assistant) controls your devices. Removal is refused
+    when more than one entry exists.
   - **Clear pending add attempts for these devices** and **Clear add records
     for these devices**: both per device, see [Write mode](write-mode.md).
   - **Automatic sync** and **Automatic sync interval**, see
@@ -256,8 +260,9 @@ response_variable: share
 
 ### `unifi_matter_sync.remove_stale_fabric`
 
-Off by default (needs **Allow removing stale UniFi fabrics** in the
-settings). Removes UniFi's stale fabric from one device that is
+Off by default (needs **Allow removing stale UniFi fabrics** and **This is
+my only UniFi console** in the settings, and a single entry; write mode api
+and the untested version write toggle apply as for an add). Removes UniFi's stale fabric from one device that is
 `stale_unifi_fabric` in a fresh check. Check first with a dry run (the
 default):
 
