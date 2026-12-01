@@ -6,7 +6,17 @@ needed before it can be built. Tracked in
 [issue 12](https://github.com/somecatguy/ha-unifi-matter-sync/issues/12).
 [Back to the roadmap](roadmap.md)
 
-## Verdict
+## Update 2026-12-01: closed, the UniFi UI has no rename
+
+The maintainer checked the UniFi Network 11 UI by hand: a Matter node or
+Thread client has no name field or rename option anywhere in the Matter
+settings or the client panel. The only request seen while using the Matter
+page was the add request (`POST .../matter/nodes` with `setup_code`). With no
+rename in the UI there is no rename request to verify, so name sync is not
+possible and issue 12 was closed as not planned. This could change if a later
+UniFi Network version adds a rename. The notes below are kept for that case.
+
+## Verdict (before that check)
 
 **Not buildable yet.** No source documents a UniFi Network 11 request that
 renames a Thread client or a Matter node in a way that is both documented and
