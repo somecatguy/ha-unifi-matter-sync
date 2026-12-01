@@ -29,7 +29,7 @@ from custom_components.unifi_matter_sync.issues import async_create_auto_paused_
 from custom_components.unifi_matter_sync.store import PendingAttempt
 from custom_components.unifi_matter_sync.unifi.api import UnifiConnectionError
 
-from .fakes import FakeMatterClient, FakeUnifiClient
+from .fakes import FakeMatterClient, FakeUnifiClient, flat_schema
 
 UNIFI_FACTORY = "custom_components.unifi_matter_sync.async_create_unifi_client"
 
@@ -43,12 +43,12 @@ async def _open_settings(hass: HomeAssistant, entry: MockConfigEntry) -> dict[st
 
 
 def _keys(result: dict[str, Any]) -> set[str]:
-    return {str(k) for k in result["data_schema"].schema}
+    return {str(k) for k in flat_schema(result["data_schema"])}
 
 
 def _select_options(result: dict[str, Any], key: str) -> list[dict[str, str]]:
-    field = next(k for k in result["data_schema"].schema if str(k) == key)
-    selector = result["data_schema"].schema[field]
+    field = next(k for k in flat_schema(result["data_schema"]) if str(k) == key)
+    selector = flat_schema(result["data_schema"])[field]
     return list(selector.config["options"])
 
 
@@ -126,7 +126,7 @@ async def test_unrelated_save_while_paused_keeps_pause_and_issue(
     await _pause(hass, setup_integration)
     result = await _open_settings(hass, setup_integration)
     default = next(
-        k for k in result["data_schema"].schema if k == OPT_AUTO_SYNC
+        k for k in flat_schema(result["data_schema"]) if k == OPT_AUTO_SYNC
     ).default()
     assert default is False
     await hass.config_entries.options.async_configure(

@@ -58,6 +58,7 @@ from .fakes import (
     FakeMatterClient,
     FakeUnifiClient,
     code_leaks,
+    configure_confirming,
     load_fixture,
 )
 
@@ -104,8 +105,8 @@ async def _settings(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "settings"}
     )
-    await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API, **data}
+    await configure_confirming(
+        hass, result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API, **data}
     )
     await hass.async_block_till_done()
 

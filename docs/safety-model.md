@@ -116,8 +116,7 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
   `remove_stale_fabric` action, which sends one Matter RemoveFabric command
   to one device. It exists so the manual fix for a stale UniFi fabric
   (Manage fabrics in Home Assistant) can be done with the evidence the
-  integration already checks. It is off by default (**Allow removing stale
-  UniFi fabrics**), admin only, one named device per call with
+  integration already checks. It is off by default (**Allow stale fabric removal (cannot be undone)**), admin only, one named device per call with
   `dry_run: false` and `confirm: true`, never run by a report, write run or
   the automatic sync, and never retried. The device must be
   `stale_unifi_fabric` in a match computed in that call (fresh fabric table

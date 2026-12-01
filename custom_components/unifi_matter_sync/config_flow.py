@@ -22,6 +22,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
@@ -116,6 +117,12 @@ from .unifi.client import (
 _LOGGER = logging.getLogger(__name__)
 
 CONF_CONFIRM_FINGERPRINT = "confirm_fingerprint"
+CONF_CONFIRM_RISKY = "confirm_risky"
+# Sections of the Settings form (issue 130). Stored option keys stay flat.
+SECTION_SYNC = "sync"
+SECTION_HEALTH = "health"
+SECTION_DEVICES = "devices"
+SECTION_ADVANCED = "advanced"
 CONF_NODE = "node"
 CONF_THREAD_CLIENT = "thread_client"
 UNMAPPED = "unmapped_choice"
@@ -158,9 +165,6 @@ USER_SCHEMA = probatio.Schema(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
         probatio.Required(CONF_SITE, default=DEFAULT_SITE): TextSelector(),
-        probatio.Required(
-            CONF_WRITE_MODE, default=WRITE_MODE_REPORT_ONLY
-        ): WRITE_MODE_SELECTOR,
     }
 )
 
@@ -237,6 +241,10 @@ def _scope_in_use(
 
 # Prefilled from the entry; the password never is.
 RECONFIGURE_SUGGESTED = (CONF_HOST, CONF_PORT, CONF_USERNAME, CONF_SITE)
+
+CONFIRM_RISKY_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_CONFIRM_RISKY, default=False): BooleanSelector()}
+)
 
 FINGERPRINT_SCHEMA = probatio.Schema(
     {probatio.Required(CONF_CONFIRM_FINGERPRINT, default=False): BooleanSelector()}
@@ -797,12 +805,24 @@ def _store_key_options(
     ]
 
 
+def _flatten_sections(user_input: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the Settings input as one flat dict (sections merged)."""
+    flat: dict[str, Any] = {}
+    for key, value in user_input.items():
+        if isinstance(value, Mapping):
+            flat.update(value)
+        else:
+            flat[key] = value
+    return flat
+
+
 class UnifiMatterSyncOptionsFlow(OptionsFlow):
-    """Options: ignored devices, manual mappings, sleepy models, version gate."""
+    """Options: sync, health, devices, advanced, manual mappings."""
 
     def __init__(self) -> None:
         """Initialize."""
         self._node_key: str | None = None
+        self._settings: dict[str, Any] | None = None
 
     async def _async_nodes(self) -> list[HaMatterNode] | None:
         try:
@@ -829,10 +849,136 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             step_id="init", menu_options=["settings", "map_node"]
         )
 
+    def _current_mode(self, latched: bool) -> str:
+        """Return the write mode the form shows (report only while latched)."""
+        if latched:
+            return WRITE_MODE_REPORT_ONLY
+        return str(
+            self.config_entry.options.get(
+                CONF_WRITE_MODE,
+                self.config_entry.data.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY),
+            )
+        )
+
+    def _new_risks(self, flat: Mapping[str, Any], latched: bool) -> list[str]:
+        """Return the risky settings that this save switches from off to on."""
+        options = self.config_entry.options
+        risks: list[str] = []
+        if (
+            str(flat.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY)) == WRITE_MODE_API
+            and self._current_mode(latched) != WRITE_MODE_API
+        ):
+            risks.append("risk_write_mode")
+        if flat.get(OPT_ALLOW_FABRIC_REMOVAL) and not options.get(
+            OPT_ALLOW_FABRIC_REMOVAL
+        ):
+            risks.append("risk_fabric_removal")
+        if flat.get(OPT_ONLY_UNIFI_CONSOLE) and not options.get(OPT_ONLY_UNIFI_CONSOLE):
+            risks.append("risk_only_console")
+        return risks
+
+    async def async_step_confirm_risky(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for an explicit "I understand" before a risky switch is saved."""
+        flat = self._settings
+        if flat is None:
+            return await self.async_step_settings()
+        runtime = (
+            self.config_entry.runtime_data
+            if self.config_entry.state is ConfigEntryState.LOADED
+            else None
+        )
+        latched = runtime is not None and runtime.store.write_latch is not None
+        if user_input is not None and user_input.get(CONF_CONFIRM_RISKY):
+            return await self._async_save_settings(flat)
+        return self.async_show_form(
+            step_id="confirm_risky",
+            data_schema=CONFIRM_RISKY_SCHEMA,
+            errors={"base": "confirm_risky_required"} if user_input else {},
+            description_placeholders={
+                "risks": await self._async_notice(self._new_risks(flat, latched))
+            },
+        )
+
+    async def _async_save_settings(self, flat: Mapping[str, Any]) -> ConfigFlowResult:
+        """Apply the store side effects and save the options."""
+        options = self.config_entry.options
+        runtime = (
+            self.config_entry.runtime_data
+            if self.config_entry.state is ConfigEntryState.LOADED
+            else None
+        )
+        latched = runtime is not None and runtime.store.write_latch is not None
+        paused = runtime is not None and runtime.store.auto_pause is not None
+        notify_service = str(flat.get(OPT_NOTIFY_SERVICE) or "").strip()
+        write_mode = str(flat.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY))
+        if runtime is not None:
+            # Choosing api while latched is an explicit request to try again.
+            if write_mode == WRITE_MODE_API and latched:
+                await runtime.store.async_clear_write_latch()
+                if options.get(OPT_WRITE_HISTORY):
+                    # Re-armed after a store reset: history starts again.
+                    await runtime.store.async_mark_write_history()
+                ir.async_delete_issue(
+                    self.hass,
+                    DOMAIN,
+                    entry_ids(self.config_entry).issue(ISSUE_WRITE_UNSUPPORTED),
+                )
+            if paused and flat.get(OPT_AUTO_SYNC):
+                # The form showed auto sync off while adds were paused, so
+                # saving it on again is the explicit request to resume.
+                # Saving it off (or any other change) keeps the pause and
+                # its repair issue.
+                await runtime.store.async_clear_auto_pause()
+                ir.async_delete_issue(
+                    self.hass,
+                    DOMAIN,
+                    entry_ids(self.config_entry).issue(ISSUE_AUTO_SYNC_PAUSED),
+                )
+            # Both clears are per device: other devices stay blocked.
+            pending_keys = [str(k) for k in flat.get(OPT_CLEAR_PENDING, [])]
+            if pending_keys:
+                await runtime.store.async_clear_pending(*pending_keys)
+            record_keys = [str(k) for k in flat.get(OPT_CLEAR_ADD_RECORDS, [])]
+            if record_keys:
+                await runtime.store.async_clear_add_records(
+                    record_keys, await self._async_active_client_ids(runtime)
+                )
+        data = {
+            **options,
+            CONF_WRITE_MODE: write_mode,
+            OPT_IGNORED_DEVICES: list(flat.get(OPT_IGNORED_DEVICES, [])),
+            OPT_SLEEPY_MODELS: list(flat.get(OPT_SLEEPY_MODELS, [])),
+            OPT_ALLOW_UNTESTED_VERSION: bool(
+                flat.get(OPT_ALLOW_UNTESTED_VERSION, False)
+            ),
+            OPT_NOTIFY_SERVICE: notify_service,
+            OPT_ALLOW_UNTESTED_VERSION_WRITE: bool(
+                flat.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
+            ),
+            OPT_ALLOW_FABRIC_REMOVAL: bool(flat.get(OPT_ALLOW_FABRIC_REMOVAL, False)),
+            OPT_ONLY_UNIFI_CONSOLE: bool(flat.get(OPT_ONLY_UNIFI_CONSOLE, False)),
+            OPT_AUTO_SYNC: bool(flat.get(OPT_AUTO_SYNC, False)),
+            OPT_AUTO_SYNC_INTERVAL: interval
+            if (interval := str(flat.get(OPT_AUTO_SYNC_INTERVAL, "")))
+            in AUTO_SYNC_INTERVALS
+            else AUTO_SYNC_INTERVAL_DEFAULT,
+        }
+        data[OPT_HEALTH_POLLING], data[OPT_HEALTH_INTERVAL] = health_settings(
+            {**options, **flat}
+        )
+        if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE] or not options.get(
+            OPT_ALLOW_UNTESTED_VERSION_WRITE
+        ):
+            # Switched on now (or off): bind it to the next detected version.
+            data.pop(OPT_UNTESTED_WRITE_VERSION, None)
+        return self.async_create_entry(data=data)
+
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Edit write mode, ignored devices, sleepy models and the version gate."""
+        """Edit the settings, in sections; risky switches need a confirmation."""
         options = self.config_entry.options
         runtime = (
             self.config_entry.runtime_data
@@ -842,79 +988,17 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         latched = runtime is not None and runtime.store.write_latch is not None
         paused = runtime is not None and runtime.store.auto_pause is not None
         errors: dict[str, str] = {}
+        flat: dict[str, Any] = {}
         if user_input is not None:
-            notify_service = str(user_input.get(OPT_NOTIFY_SERVICE) or "").strip()
+            flat = _flatten_sections(user_input)
+            notify_service = str(flat.get(OPT_NOTIFY_SERVICE) or "").strip()
             if notify_service and not NOTIFY_SERVICE_RE.fullmatch(notify_service):
                 errors[OPT_NOTIFY_SERVICE] = "invalid_notify_service"
         if user_input is not None and not errors:
-            write_mode = str(user_input.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY))
-            if runtime is not None:
-                # Choosing api while latched is an explicit request to try again.
-                if write_mode == WRITE_MODE_API and latched:
-                    await runtime.store.async_clear_write_latch()
-                    if options.get(OPT_WRITE_HISTORY):
-                        # Re-armed after a store reset: history starts again.
-                        await runtime.store.async_mark_write_history()
-                    ir.async_delete_issue(
-                        self.hass,
-                        DOMAIN,
-                        entry_ids(self.config_entry).issue(ISSUE_WRITE_UNSUPPORTED),
-                    )
-                if paused and user_input.get(OPT_AUTO_SYNC):
-                    # The form showed auto sync off while adds were paused, so
-                    # saving it on again is the explicit request to resume.
-                    # Saving it off (or any other change) keeps the pause and
-                    # its repair issue.
-                    await runtime.store.async_clear_auto_pause()
-                    ir.async_delete_issue(
-                        self.hass,
-                        DOMAIN,
-                        entry_ids(self.config_entry).issue(ISSUE_AUTO_SYNC_PAUSED),
-                    )
-                # Both clears are per device: other devices stay blocked.
-                pending_keys = [str(k) for k in user_input.get(OPT_CLEAR_PENDING, [])]
-                if pending_keys:
-                    await runtime.store.async_clear_pending(*pending_keys)
-                record_keys = [
-                    str(k) for k in user_input.get(OPT_CLEAR_ADD_RECORDS, [])
-                ]
-                if record_keys:
-                    await runtime.store.async_clear_add_records(
-                        record_keys, await self._async_active_client_ids(runtime)
-                    )
-            data = {
-                **options,
-                CONF_WRITE_MODE: write_mode,
-                OPT_IGNORED_DEVICES: list(user_input.get(OPT_IGNORED_DEVICES, [])),
-                OPT_SLEEPY_MODELS: list(user_input.get(OPT_SLEEPY_MODELS, [])),
-                OPT_ALLOW_UNTESTED_VERSION: bool(
-                    user_input.get(OPT_ALLOW_UNTESTED_VERSION, False)
-                ),
-                OPT_NOTIFY_SERVICE: notify_service,
-                OPT_ALLOW_UNTESTED_VERSION_WRITE: bool(
-                    user_input.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
-                ),
-                OPT_ALLOW_FABRIC_REMOVAL: bool(
-                    user_input.get(OPT_ALLOW_FABRIC_REMOVAL, False)
-                ),
-                OPT_ONLY_UNIFI_CONSOLE: bool(
-                    user_input.get(OPT_ONLY_UNIFI_CONSOLE, False)
-                ),
-                OPT_AUTO_SYNC: bool(user_input.get(OPT_AUTO_SYNC, False)),
-                OPT_AUTO_SYNC_INTERVAL: interval
-                if (interval := str(user_input.get(OPT_AUTO_SYNC_INTERVAL, "")))
-                in AUTO_SYNC_INTERVALS
-                else AUTO_SYNC_INTERVAL_DEFAULT,
-            }
-            data[OPT_HEALTH_POLLING], data[OPT_HEALTH_INTERVAL] = health_settings(
-                {**options, **user_input}
-            )
-            if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE] or not options.get(
-                OPT_ALLOW_UNTESTED_VERSION_WRITE
-            ):
-                # Switched on now (or off): bind it to the next detected version.
-                data.pop(OPT_UNTESTED_WRITE_VERSION, None)
-            return self.async_create_entry(data=data)
+            self._settings = flat
+            if self._new_risks(flat, latched):
+                return await self.async_step_confirm_risky()
+            return await self._async_save_settings(flat)
         nodes = await self._async_nodes()
         notices: list[str] = []
         if runtime is None:
@@ -937,72 +1021,51 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             for k in ignored
             if k not in known
         )
-        current_mode = str(
-            options.get(
-                CONF_WRITE_MODE,
-                self.config_entry.data.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY),
-            )
-        )
-        if latched:
-            current_mode = WRITE_MODE_REPORT_ONLY
+        current_mode = self._current_mode(latched)
         health_enabled, health_interval = health_settings(options)
-        schema = probatio.Schema(
-            {
-                probatio.Required(
-                    CONF_WRITE_MODE, default=current_mode
-                ): WRITE_MODE_SELECTOR,
-                probatio.Optional(OPT_IGNORED_DEVICES, default=ignored): SelectSelector(
-                    SelectSelectorConfig(options=node_options, multiple=True)
+        sync_fields: dict[Any, Any] = {
+            probatio.Required(
+                CONF_WRITE_MODE, default=current_mode
+            ): WRITE_MODE_SELECTOR,
+            probatio.Optional(
+                OPT_AUTO_SYNC,
+                # Shown off while automatic adds are paused: saving it on
+                # resumes them.
+                default=bool(options.get(OPT_AUTO_SYNC, False)) and not paused,
+            ): BooleanSelector(),
+            probatio.Optional(
+                OPT_AUTO_SYNC_INTERVAL,
+                default=str(
+                    options.get(OPT_AUTO_SYNC_INTERVAL, AUTO_SYNC_INTERVAL_DEFAULT)
                 ),
-                probatio.Optional(OPT_SLEEPY_MODELS, default=sleepy): SelectSelector(
-                    SelectSelectorConfig(
-                        options=sorted(set(DEFAULT_SLEEPY_MODELS) | set(sleepy)),
-                        multiple=True,
-                        custom_value=True,
-                    )
-                ),
-                probatio.Optional(
-                    OPT_ALLOW_UNTESTED_VERSION,
-                    default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
-                ): BooleanSelector(),
-                probatio.Optional(
-                    OPT_ALLOW_UNTESTED_VERSION_WRITE,
-                    default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)),
-                ): BooleanSelector(),
-                probatio.Optional(
-                    OPT_ALLOW_FABRIC_REMOVAL,
-                    default=bool(options.get(OPT_ALLOW_FABRIC_REMOVAL, False)),
-                ): BooleanSelector(),
-                probatio.Optional(
-                    OPT_ONLY_UNIFI_CONSOLE,
-                    default=bool(options.get(OPT_ONLY_UNIFI_CONSOLE, False)),
-                ): BooleanSelector(),
-                probatio.Optional(
-                    OPT_AUTO_SYNC,
-                    # Shown off while automatic adds are paused: saving it on
-                    # resumes them.
-                    default=bool(options.get(OPT_AUTO_SYNC, False)) and not paused,
-                ): BooleanSelector(),
-                probatio.Optional(
-                    OPT_AUTO_SYNC_INTERVAL,
-                    default=str(
-                        options.get(OPT_AUTO_SYNC_INTERVAL, AUTO_SYNC_INTERVAL_DEFAULT)
-                    ),
-                ): AUTO_SYNC_INTERVAL_SELECTOR,
-                probatio.Optional(
-                    OPT_NOTIFY_SERVICE,
-                    default=str(options.get(OPT_NOTIFY_SERVICE, "")),
-                ): TextSelector(),
-                probatio.Optional(
-                    OPT_HEALTH_POLLING, default=health_enabled
-                ): BooleanSelector(),
-                probatio.Optional(
-                    OPT_HEALTH_INTERVAL, default=health_interval
-                ): HEALTH_INTERVAL_SELECTOR,
-            }
-        )
+            ): AUTO_SYNC_INTERVAL_SELECTOR,
+            probatio.Optional(
+                OPT_NOTIFY_SERVICE,
+                default=str(options.get(OPT_NOTIFY_SERVICE, "")),
+            ): TextSelector(),
+        }
+        health_fields: dict[Any, Any] = {
+            probatio.Optional(
+                OPT_HEALTH_POLLING, default=health_enabled
+            ): BooleanSelector(),
+            probatio.Optional(
+                OPT_HEALTH_INTERVAL, default=health_interval
+            ): HEALTH_INTERVAL_SELECTOR,
+        }
+        device_fields: dict[Any, Any] = {
+            probatio.Optional(OPT_IGNORED_DEVICES, default=ignored): SelectSelector(
+                SelectSelectorConfig(options=node_options, multiple=True)
+            ),
+            probatio.Optional(OPT_SLEEPY_MODELS, default=sleepy): SelectSelector(
+                SelectSelectorConfig(
+                    options=sorted(set(DEFAULT_SLEEPY_MODELS) | set(sleepy)),
+                    multiple=True,
+                    custom_value=True,
+                )
+            ),
+        }
         if runtime is not None:
-            schema = schema.extend(
+            device_fields.update(
                 {
                     probatio.Optional(OPT_CLEAR_PENDING, default=[]): SelectSelector(
                         SelectSelectorConfig(
@@ -1023,6 +1086,41 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                     ),
                 }
             )
+        # The irreversible switch is last, in a collapsed section.
+        advanced_fields: dict[Any, Any] = {
+            probatio.Optional(
+                OPT_ALLOW_UNTESTED_VERSION,
+                default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
+            ): BooleanSelector(),
+            probatio.Optional(
+                OPT_ALLOW_UNTESTED_VERSION_WRITE,
+                default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)),
+            ): BooleanSelector(),
+            probatio.Optional(
+                OPT_ALLOW_FABRIC_REMOVAL,
+                default=bool(options.get(OPT_ALLOW_FABRIC_REMOVAL, False)),
+            ): BooleanSelector(),
+            probatio.Optional(
+                OPT_ONLY_UNIFI_CONSOLE,
+                default=bool(options.get(OPT_ONLY_UNIFI_CONSOLE, False)),
+            ): BooleanSelector(),
+        }
+        schema = probatio.Schema(
+            {
+                probatio.Optional(SECTION_SYNC, default=dict): section(
+                    probatio.Schema(sync_fields), {"collapsed": False}
+                ),
+                probatio.Optional(SECTION_HEALTH, default=dict): section(
+                    probatio.Schema(health_fields), {"collapsed": True}
+                ),
+                probatio.Optional(SECTION_DEVICES, default=dict): section(
+                    probatio.Schema(device_fields), {"collapsed": True}
+                ),
+                probatio.Optional(SECTION_ADVANCED, default=dict): section(
+                    probatio.Schema(advanced_fields), {"collapsed": True}
+                ),
+            }
+        )
         return self.async_show_form(
             step_id="settings",
             data_schema=schema,

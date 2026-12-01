@@ -22,6 +22,7 @@ DASHES = (chr(0x2014), chr(0x2013))
 # product names. Anything else left in English is an untranslated sentence.
 SAME_AS_ENGLISH = {
     "Port",
+    "Site",
     "UniFi Matter Sync",
     "UniFi Matter Sync {entry}",
 }

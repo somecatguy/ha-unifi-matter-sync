@@ -197,3 +197,46 @@ def single_auto_observation(fake_unifi: FakeUnifiClient) -> Iterator[None]:
         ),
     ):
         yield
+
+
+_SETTINGS_SECTIONS = {
+    "write_mode": "sync",
+    "auto_sync": "sync",
+    "auto_sync_interval": "sync",
+    "notify_service": "sync",
+    "health_polling": "health",
+    "health_interval_minutes": "health",
+    "ignored_devices": "devices",
+    "sleepy_models": "devices",
+    "clear_pending": "devices",
+    "clear_add_records": "devices",
+    "allow_untested_version": "advanced",
+    "allow_untested_version_write": "advanced",
+    "allow_fabric_removal": "advanced",
+    "fabric_removal_only_console": "advanced",
+}
+
+
+@pytest.fixture(autouse=True)
+def nest_settings_input() -> Iterator[None]:
+    """Let tests submit the Settings form as flat keys (it has sections, #130)."""
+    from homeassistant.config_entries import OptionsFlowManager
+
+    original = OptionsFlowManager.async_configure
+
+    async def configure(self: Any, flow_id: str, user_input: Any = None) -> Any:
+        if (
+            isinstance(user_input, dict)
+            and user_input.keys() & _SETTINGS_SECTIONS.keys()
+        ):
+            nested: dict[str, Any] = {}
+            for key, value in user_input.items():
+                if key in _SETTINGS_SECTIONS:
+                    nested.setdefault(_SETTINGS_SECTIONS[key], {})[key] = value
+                else:
+                    nested[key] = value
+            user_input = nested
+        return await original(self, flow_id, user_input)
+
+    with patch.object(OptionsFlowManager, "async_configure", configure):
+        yield

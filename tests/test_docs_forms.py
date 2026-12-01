@@ -12,7 +12,11 @@ COMPONENT = ROOT / "custom_components" / "unifi_matter_sync"
 STRINGS = json.loads((COMPONENT / "strings.json").read_text(encoding="utf-8"))
 EN = json.loads((COMPONENT / "translations" / "en.json").read_text(encoding="utf-8"))
 CONFIGURATION = (ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
-SETTINGS = STRINGS["options"]["step"]["settings"]["data"]
+SETTINGS = {
+    key: label
+    for part in STRINGS["options"]["step"]["settings"]["sections"].values()
+    for key, label in part["data"].items()
+}
 USER = STRINGS["config"]["step"]["user"]
 
 

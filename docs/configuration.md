@@ -92,7 +92,12 @@ event and repair issues for missing devices in
 
 ## Options
 
-- **Settings** fields, in the order of the form:
+- **Settings** fields, in the sections of the form (**Sync and
+  notifications**, **Thread health**, **Devices** and the collapsed
+  **Advanced and dangerous** section). Switching write mode to
+  `api`, **Allow stale fabric removal (cannot be undone)** or **No other UniFi console controls my Matter devices** on shows a
+  confirmation step first (**I understand**); nothing is saved until
+  you confirm:
   - **Write mode**: `report_only` (the default) or `api`, see
     [Write mode](write-mode.md). After the write latch switched write mode off,
     the settings show `report_only`; choosing `api` again clears the latch and
@@ -104,10 +109,10 @@ event and repair issues for missing devices in
   - **Allow reports on an untested UniFi Network version**: off by default.
   - **Allow writes on an untested UniFi Network version**: a separate toggle,
     off by default, bound to the first untested version it is used on.
-  - **Allow removing stale UniFi fabrics**: off by default. Needed by the
+  - **Allow stale fabric removal (cannot be undone)**: off by default. Needed by the
     `remove_stale_fabric` action, the only feature that changes a device;
     see [Stale UniFi fabric](stale-fabric.md#guarded-removal-with-the-remove_stale_fabric-action).
-  - **This is my only UniFi console**: off by default. Also needed by
+  - **No other UniFi console controls my Matter devices**: off by default. Also needed by
     `remove_stale_fabric`: it confirms that no other UniFi console (also one
     not set up in Home Assistant) controls your devices. Removal is refused
     when more than one entry exists.
@@ -260,8 +265,8 @@ response_variable: share
 
 ### `unifi_matter_sync.remove_stale_fabric`
 
-Off by default (needs **Allow removing stale UniFi fabrics** and **This is
-my only UniFi console** in the settings, and a single entry; write mode api
+Off by default (needs **Allow stale fabric removal (cannot be undone)** and
+**No other UniFi console controls my Matter devices** in the settings, and a single entry; write mode api
 and the untested version write toggle apply as for an add). Removes UniFi's stale fabric from one device that is
 `stale_unifi_fabric` in a fresh check. Check first with a dry run (the
 default):

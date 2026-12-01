@@ -59,6 +59,8 @@ from .fakes import (
     FakeMatterClient,
     FakeUnifiClient,
     code_leaks,
+    configure_confirming,
+    flat_schema,
 )
 
 # These tests cover what an automatic run does once an add is allowed; the
@@ -448,11 +450,13 @@ async def test_each_failure_pauses_adds_and_reports_keep_running(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "settings"}
     )
-    schema = result["data_schema"].schema
+    schema = flat_schema(result["data_schema"])
     default = next(k for k in schema if k == OPT_AUTO_SYNC).default()
     assert default is False
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_WRITE_MODE: WRITE_MODE_API, OPT_AUTO_SYNC: True}
+    result = await configure_confirming(
+        hass,
+        result["flow_id"],
+        {CONF_WRITE_MODE: WRITE_MODE_API, OPT_AUTO_SYNC: True},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
