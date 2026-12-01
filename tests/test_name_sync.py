@@ -565,7 +565,8 @@ async def test_a_name_set_in_unifi_is_overwritten(
     await write(hass)
     assert (2000000, "Hall lamp") in fake_unifi.name_calls
     await hass.async_block_till_done()
-    assert seen[0].data["old"] == "Kitchen"
+    kitchen = next(e for e in seen if e.data["node_id"] == 2000000)
+    assert kitchen.data["old"] == "Kitchen"
 
 
 async def test_a_named_device_is_the_only_one_renamed(
