@@ -200,6 +200,21 @@ class ThreadNetworkEntity(CoordinatorEntity[ThreadHealthCoordinator]):
     """Base for entities on the 'Thread network' device."""
 
     _attr_has_entity_name = True
+    # The name part of the entity id of a new registration. Entities that
+    # were renamed in the UI strings keep their original id this way, so the
+    # topology card default (sensor.thread_network_channel) holds for new
+    # installs too. Existing registry entries never change their entity id.
+    _OBJECT_ID_NAMES = {
+        "thread_channel": "Channel",
+        "thread_device_count": "Devices",
+    }
+
+    @property
+    def suggested_object_id(self) -> str | None:
+        """Return the original name based object id where the name changed."""
+        return self._OBJECT_ID_NAMES.get(
+            self._attr_translation_key or "", super().suggested_object_id
+        )
 
     def __init__(
         self,

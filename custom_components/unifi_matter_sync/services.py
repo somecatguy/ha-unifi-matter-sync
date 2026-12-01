@@ -123,7 +123,8 @@ async def _async_owner(
     owners = [
         e
         for e in entries
-        if scope_view(hass, e).classify(node.thread_network) is Ownership.IN
+        if scope_view(hass, e).classify(node.thread_network, node.thread_ext_pan_id)
+        is Ownership.IN
     ]
     if len(owners) != 1:
         raise _refuse("entry_ambiguous")

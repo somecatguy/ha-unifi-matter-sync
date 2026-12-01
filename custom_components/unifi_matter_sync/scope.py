@@ -46,6 +46,7 @@ from homeassistant.core import HomeAssistant
 from .const import (
     CONF_ENTRY_LABEL,
     CONF_SITE,
+    CONF_THREAD_EXT_PAN_ID,
     CONF_THREAD_NETWORK,
     DEFAULT_SITE,
     DOMAIN,
@@ -61,6 +62,7 @@ from .const import (
 )
 from .display import display_name
 from .models import HaMatterNode, MatchResult, MatchState, SkipReason
+from .unifi.api import clean_ext_pan_id
 
 # Thread network names are at most 16 bytes; anything longer or not text is
 # treated as unknown.
@@ -128,6 +130,36 @@ def entry_scope(entry: ConfigEntry[Any]) -> str | None:
     return clean_network(entry.data.get(CONF_THREAD_NETWORK))
 
 
+def entry_scope_id(entry: ConfigEntry[Any]) -> str | None:
+    """Return the extended PAN id stored with the scope, None when unknown.
+
+    Entries from before the id was stored have the name only. An id without
+    a scope name is ignored.
+    """
+    if entry_scope(entry) is None:
+        return None
+    return clean_ext_pan_id(entry.data.get(CONF_THREAD_EXT_PAN_ID))
+
+
+def same_network(
+    name_a: str | None,
+    id_a: str | None,
+    name_b: str | None,
+    id_b: str | None,
+) -> bool | None:
+    """Return whether two Thread network descriptions are the same network.
+
+    Both extended PAN ids known: they decide (equal ids with different names
+    is a renamed network, equal names with different ids are two networks).
+    Otherwise the names decide. None when neither is comparable.
+    """
+    if id_a is not None and id_b is not None:
+        return id_a == id_b
+    if name_a is not None and name_b is not None:
+        return name_a == name_b
+    return None
+
+
 def other_entries(hass: HomeAssistant, entry_id: str) -> list[ConfigEntry[Any]]:
     """Return every other entry of this integration.
 
@@ -147,16 +179,36 @@ def other_entries(hass: HomeAssistant, entry_id: str) -> list[ConfigEntry[Any]]:
 
 @dataclass(frozen=True, slots=True)
 class ScopeView:
-    """The entry's scope and the scopes of every other entry, right now."""
+    """The entry's scope and the scopes of every other entry, right now.
+
+    Scopes are Thread network names; `own_id` and `others_ids` hold the
+    extended PAN id of each scope when it is known (None for an entry from
+    before the id was stored). Where both sides have an id it decides, else
+    the name does (same_network).
+    """
 
     own: str | None = None
     # One item per other entry; None for an entry without a scope.
     others: tuple[str | None, ...] = ()
+    own_id: str | None = None
+    # Parallel to `others`; may be shorter (missing means unknown).
+    others_ids: tuple[str | None, ...] = ()
 
     @property
     def multi(self) -> bool:
         """Return True when another entry of this integration exists."""
         return bool(self.others)
+
+    def _other_pairs(self) -> list[tuple[str | None, str | None]]:
+        ids = self.others_ids + (None,) * (len(self.others) - len(self.others_ids))
+        return list(zip(self.others, ids, strict=False))
+
+    def _own_is_shared(self) -> bool:
+        """Return True when another entry has the same scope as this one."""
+        return any(
+            same_network(self.own, self.own_id, name, xpan) is True
+            for name, xpan in self._other_pairs()
+        )
 
     def write_block(self) -> str | None:
         """Return why this entry may not write, None when it may."""
@@ -164,23 +216,36 @@ class ScopeView:
             return None
         if self.own is None:
             return SCOPE_REQUIRED
-        if self.own in self.others:
+        if self._own_is_shared():
             return SCOPE_SHARED
         return None
 
-    def classify(self, network: str | None) -> Ownership:
-        """Return whether this entry is responsible for a node."""
+    def classify(self, network: str | None, ext_pan_id: str | None = None) -> Ownership:
+        """Return whether this entry is responsible for a node.
+
+        A node reporting a different network (by id when both have one, else
+        by name) is OUT, never IN: a mismatch fails closed.
+        """
         if not self.multi:
-            if self.own is None or network is None or network == self.own:
+            if self.own is None:
                 return Ownership.IN
-            return Ownership.OUT
-        if network is None:
+            same = same_network(self.own, self.own_id, network, ext_pan_id)
+            return Ownership.OUT if same is False else Ownership.IN
+        if network is None and ext_pan_id is None:
             return Ownership.UNKNOWN
         if self.own is None:
-            return Ownership.OUT if network in self.others else Ownership.UNKNOWN
-        if network != self.own:
+            if any(
+                same_network(name, xpan, network, ext_pan_id) is True
+                for name, xpan in self._other_pairs()
+            ):
+                return Ownership.OUT
+            return Ownership.UNKNOWN
+        same = same_network(self.own, self.own_id, network, ext_pan_id)
+        if same is None:
+            return Ownership.UNKNOWN
+        if not same:
             return Ownership.OUT
-        return Ownership.SHARED if self.own in self.others else Ownership.IN
+        return Ownership.SHARED if self._own_is_shared() else Ownership.IN
 
 
 UNSCOPED = ScopeView()
@@ -188,9 +253,12 @@ UNSCOPED = ScopeView()
 
 def scope_view(hass: HomeAssistant, entry: ConfigEntry[Any]) -> ScopeView:
     """Return the scope view of an entry from the current config entries."""
+    others = other_entries(hass, entry.entry_id)
     return ScopeView(
         own=entry_scope(entry),
-        others=tuple(entry_scope(e) for e in other_entries(hass, entry.entry_id)),
+        others=tuple(entry_scope(e) for e in others),
+        own_id=entry_scope_id(entry),
+        others_ids=tuple(entry_scope_id(e) for e in others),
     )
 
 
@@ -201,7 +269,7 @@ def split_nodes(
     kept: list[HaMatterNode] = []
     out: list[HaMatterNode] = []
     for node in nodes:
-        if view.classify(node.thread_network) is Ownership.OUT:
+        if view.classify(node.thread_network, node.thread_ext_pan_id) is Ownership.OUT:
             out.append(node)
         else:
             kept.append(node)
@@ -220,7 +288,7 @@ def apply_scope(
         return tuple(results)
     out: list[MatchResult] = []
     for result in results:
-        owner = view.classify(result.node.thread_network)
+        owner = view.classify(result.node.thread_network, result.node.thread_ext_pan_id)
         if result.state in _SCOPED_STATES and owner in (
             Ownership.UNKNOWN,
             Ownership.SHARED,

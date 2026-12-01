@@ -201,7 +201,13 @@ def test_thread_networks_fixture_good_partial_and_garbage() -> None:
 def test_thread_network_models_keep_no_raw_identifiers() -> None:
     records = load_fixture("unifi_thread_networks.json")["data"]
     networks = [n for r in records if (n := parse_thread_network(r)) is not None]
-    text = json.dumps([asdict(n) for n in networks], default=str) + repr(networks)
+    # The extended PAN id is kept for the scope only: never in a repr.
+    kept = {n.ext_pan_id for n in networks} - {None}
+    assert kept == {"fd00db8000000001", "fd00db8000000002"}
+    text = json.dumps(
+        [{k: v for k, v in asdict(n).items() if k != "ext_pan_id"} for n in networks],
+        default=str,
+    ) + repr(networks)
     for raw in RAW_ONLY:
         assert raw not in text, raw
     # The host name is kept for completeness but stays out of repr.

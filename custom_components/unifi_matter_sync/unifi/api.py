@@ -246,14 +246,43 @@ class ThreadBorderRouter:
         return self.fresh
 
 
+_EXT_PAN_ID_HEX = re.compile(r"[0-9a-f]{16}")
+
+
+def clean_ext_pan_id(value: object) -> str | None:
+    """Return an extended PAN id as 16 lowercase hex digits, None if unusable.
+
+    The Matter side reports it as an integer (Thread Network Diagnostics
+    0/53/4), UniFi as a hex string, possibly with a 0x prefix or separators.
+    All zero is not a real network. The id is never logged or shown.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        text = f"{value:016x}" if 0 < value < 1 << 64 else ""
+    elif isinstance(value, str):
+        text = value.strip().lower().removeprefix("0x")
+        text = text.replace(":", "").replace("-", "").replace(" ", "")
+    else:
+        return None
+    if _EXT_PAN_ID_HEX.fullmatch(text) is None or not text.strip("0"):
+        return None
+    return text
+
+
 @dataclass(frozen=True, slots=True)
 class ThreadNetwork:
-    """One Thread network as listed by UniFi. No extended PAN id or addresses."""
+    """One Thread network as listed by UniFi. No keys or addresses.
+
+    The extended PAN id is kept only to scope entries (scope.py); it is out
+    of repr, so it never reaches a log line.
+    """
 
     name: str
     channel: int | None = None
     device_count: int | None = None
     border_routers: tuple[ThreadBorderRouter, ...] = ()
+    ext_pan_id: str | None = field(default=None, repr=False)
 
     @property
     def border_routers_online(self) -> int:

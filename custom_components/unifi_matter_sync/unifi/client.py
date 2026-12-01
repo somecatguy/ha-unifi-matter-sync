@@ -61,6 +61,7 @@ from .api import (
     UnifiSessionExpired,
     UnifiThreadClient,
     UnifiWriteUnsupported,
+    clean_ext_pan_id,
     manual_code_tag,
     masked_code_tag,
     sanitize_error_code,
@@ -501,8 +502,8 @@ def parse_border_router(record: object) -> ThreadBorderRouter | None:
 def parse_thread_network(record: object) -> ThreadNetwork | None:
     """Map one thread-networks record. Returns None for an unusable element.
 
-    Only the name, channel, device count and border routers are read; the
-    extended PAN id, network key, mesh local prefix and addresses are not.
+    Only the name, extended PAN id, channel, device count and border routers
+    are read; the network key, mesh local prefix and addresses are not.
     """
     if not isinstance(record, Mapping):
         return None
@@ -526,6 +527,9 @@ def parse_thread_network(record: object) -> ThreadNetwork | None:
             _first(record, "device_count", "num_devices", "devices", "clients")
         ),
         border_routers=routers,
+        ext_pan_id=clean_ext_pan_id(
+            _first(record, "extended_pan_id", "ext_pan_id", "extendedPanId", "xpan_id")
+        ),
     )
 
 

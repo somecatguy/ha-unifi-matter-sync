@@ -48,6 +48,7 @@ from .issues import (
     async_sync_scope_renamed_issue,
 )
 from .models import MatchOutcome, MatchState
+from .scope import same_network
 from .topology import BorderRouter, TopologyNode
 from .unifi.api import (
     ParentKind,
@@ -419,25 +420,32 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         if self._failures:
             self._failures = 0
             self.update_interval = self._interval
-        own = self._sync_manager.scope().own
-        # The scope is a stored network name: when UniFi no longer lists it
-        # (renamed or re-formed) every node is silently out of scope.
+        view = self._sync_manager.scope()
+        own = view.own
+        mine: tuple[ThreadNetwork, ...] = ()
+        if own is not None and networks is not None:
+            mine = tuple(
+                n
+                for n in networks
+                if same_network(own, view.own_id, n.name, n.ext_pan_id) is True
+            )
+        # The scope is a stored network (name, and id when known): when UniFi
+        # no longer lists it (re-formed, or renamed and no id stored) every
+        # node is silently out of scope.
         async_sync_scope_renamed_issue(
             self.hass,
-            own is not None
-            and networks is not None
-            and len(networks) > 0
-            and all(n.name != own for n in networks),
+            own is not None and networks is not None and len(networks) > 0 and not mine,
             self._sync_manager.ids,
         )
         if own is not None:
             # Issue 16: the network sensors and the topology show the entry's
             # own Thread network only. A client without a network name stays.
+            # A client carries the name only, so a renamed network's clients
+            # are recognised by the name UniFi lists for the matching id.
             if networks is not None:
-                networks = tuple(n for n in networks if n.name == own)
-            clients = [
-                c for c in clients if c.network_name is None or c.network_name == own
-            ]
+                networks = mine
+            names = {own, *(n.name for n in mine)}
+            clients = [c for c in clients if c.network_name in (None, *names)]
         data = build_health_data(outcome, clients, networks)
         return replace(data, stale_keys=self._stale_keys(frozenset(data.devices)))
 
