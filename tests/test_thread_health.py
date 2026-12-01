@@ -722,7 +722,7 @@ async def test_thread_network_sensors(
     assert state.attributes["network_count"] == 3
     assert state.attributes["networks"][:2] == [
         {"name": "ExampleThread", "channel": 15, "device_count": 5},
-        {"name": "ExampleGuestThread", "channel": 20, "device_count": 2},
+        {"name": "ExampleGuest", "channel": 20, "device_count": 2},
     ]
     assert _state(hass, count) == "7"  # 5 + 2, the broken network has none
     router_state = hass.states.get(routers)

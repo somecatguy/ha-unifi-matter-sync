@@ -84,6 +84,12 @@ _FEATURE_MAP_ATTRIBUTE = 65532
 # Thread Network Diagnostics NetworkName: which Thread network the node is
 # on, used only to tell which config entry is responsible for it.
 _THREAD_NETWORK_NAME = "0/53/2"
+_ROUTING_ROLE = "0/53/1"
+# Thread Network Diagnostics RoutingRole: 2 SleepyEndDevice, 3 EndDevice,
+# 4 REED, 5 Router, 6 Leader (0 unspecified and 1 unassigned mean unknown).
+_ROUTING_ROLE_SLEEPY = 2
+_ROUTING_ROLES_NOT_SLEEPY = frozenset({4, 5, 6})
+_ROUTING_ROLES_KNOWN = frozenset({2, 3, 4, 5, 6})
 _SUPPORTED_FABRICS = "0/62/2"
 _COMMISSIONED_FABRICS = "0/62/3"
 # GeneralDiagnostics NetworkInterfaces. Struct field ids: 6 IPv6Addresses
@@ -743,24 +749,43 @@ async def _async_read_fabrics(
 
 
 def _is_battery_or_icd(attributes: Mapping[str, Any]) -> bool:
+    """Return True when the node is sleepy by what it reports.
+
+    Thread RoutingRole (0/53/1) decides when it is known: Router, Leader and
+    REED are never sleepy, SleepyEndDevice always is. Otherwise an ICD
+    Management attribute on the root endpoint marks it sleepy, and the Power
+    Source Battery bit only counts when no RoutingRole is known (a mains
+    powered router with a backup battery is not sleepy).
+    """
+    role = attributes.get(_ROUTING_ROLE)
+    if isinstance(role, int) and not isinstance(role, bool):
+        if role in _ROUTING_ROLES_NOT_SLEEPY:
+            return False
+        if role == _ROUTING_ROLE_SLEEPY:
+            return True
+    icd = False
+    battery = False
     for path, value in attributes.items():
         parts = path.split("/")
         if len(parts) != 3:
             continue
         try:
-            cluster, attribute = int(parts[1]), int(parts[2])
+            endpoint, cluster, attribute = (int(p) for p in parts)
         except ValueError:
             continue
-        if cluster == _ICD_MANAGEMENT_CLUSTER:
-            return True
-        if (
+        if cluster == _ICD_MANAGEMENT_CLUSTER and endpoint == 0:
+            icd = True
+        elif (
             cluster == _POWER_SOURCE_CLUSTER
             and attribute == _FEATURE_MAP_ATTRIBUTE
             and isinstance(value, int)
             and value & _POWER_SOURCE_BATTERY_BIT
         ):
-            return True
-    return False
+            battery = True
+    if icd:
+        return True
+    role_known = isinstance(role, int) and role in _ROUTING_ROLES_KNOWN
+    return battery and not role_known
 
 
 def model_is_sleepy(vendor: str, model: str, sleepy_models: Iterable[str]) -> bool:

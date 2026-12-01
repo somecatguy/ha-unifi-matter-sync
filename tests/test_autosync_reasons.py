@@ -410,3 +410,12 @@ async def test_run_with_auto_sync_off_says_so(
     await auto.async_run()
     assert auto.state.result == "report"
     assert auto.state.adds_off_reason == "auto_sync_off"
+
+
+def test_earliest_add_is_a_lower_bound_on_the_span() -> None:
+    """With the shortest interval the span never binds: two runs decide."""
+    interval = timedelta(minutes=15)
+    assert earliest_add(0, None, NOW, interval) == NOW + 2 * interval
+    assert earliest_add(1, NOW - interval, NOW, interval) == NOW + interval
+    # A longer span than the run spacing still waits for it.
+    assert earliest_add(1, NOW - timedelta(minutes=1), NOW, interval) == NOW + interval

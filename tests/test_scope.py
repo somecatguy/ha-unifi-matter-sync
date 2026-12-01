@@ -166,6 +166,9 @@ def test_apply_scope_turns_unowned_verdicts_into_skipped() -> None:
         (None, None),
         (42, None),
         ("x" * 65, None),
+        ("x" * 17, None),
+        ("x" * 16, "x" * 16),
+        ("é" * 9, None),
     ],
 )
 def test_clean_network(value: object, expected: str | None) -> None:

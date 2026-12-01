@@ -39,7 +39,7 @@ from .fakes import (
 FLOW = "custom_components.unifi_matter_sync.config_flow"
 SETUP = "custom_components.unifi_matter_sync.async_create_unifi_client"
 HOME = "ExampleThread"
-BARN = "ExampleGuestThread"
+BARN = "ExampleGuest"
 CONTROLLER_B = "00000000-0000-4000-8000-0000000000bb"
 USER_INPUT = {
     CONF_HOST: "192.0.2.2",
@@ -315,6 +315,6 @@ async def test_reconfigure_form_lists_the_last_polled_networks(
     )
     values = [o["value"] for o in selector.config["options"]]
     # No scope first, then the polled names in order.
-    assert values == [THREAD_NETWORK_ALL, "ExampleBrokenThread", BARN, HOME]
+    assert values == [THREAD_NETWORK_ALL, "ExampleBroken", BARN, HOME]
     assert selector.config["custom_value"] is True
     assert _default(dict(result)) == THREAD_NETWORK_ALL

@@ -146,8 +146,12 @@ def earliest_add(
 ) -> datetime:
     """Return the earliest run time at which the debounce allows an add.
 
-    Assumes every later run, one interval apart, confirms the device missing
-    and nothing holds. Without a streak the next run is observation one.
+    This is an "at the earliest" time: it assumes every later run, one
+    interval apart, confirms the device missing and nothing holds, so a console
+    restart (uptime guard), a changed UniFi node count or a run skipped for the
+    write lock only delay it. Without a streak the next run is observation one.
+    With the shortest interval (15 minutes) the span is never the binding
+    condition, so the loop below only matters if the constants change.
     """
     start = first if runs > 0 and first is not None else last_run + interval
     step = max(1, AUTO_ADD_MIN_RUNS - runs)

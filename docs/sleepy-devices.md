@@ -4,12 +4,21 @@ How to add a sleepy or battery device (for example a smoke sensor) to UniFi by h
 
 ## Why they are skipped
 
-Sleepy devices (battery and ICD devices, and the models listed under
+Sleepy devices (devices that report they sleep, and the models listed under
 **Sleepy models** in the options) answer only for a short time after they
 wake. Bulk reports skip them, and write runs add them only when targeted with
 `device_id`. The report row says:
 
 > sleepy; use manual share, guide available: unifi_matter_sync.guide_sleepy_device
+
+How a device is detected as sleepy, from what it reports:
+
+- Thread RoutingRole (0/53/1) of Router, Leader or REED: never sleepy, even
+  with a backup battery.
+- RoutingRole SleepyEndDevice: sleepy.
+- Otherwise an ICD Management attribute on the root endpoint: sleepy.
+- A battery in the Power Source cluster counts only when no RoutingRole is
+  known.
 
 ## The guide service
 

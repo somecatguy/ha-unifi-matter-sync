@@ -116,7 +116,7 @@ def clean_network(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if not text or len(text.encode()) > MAX_NETWORK_NAME * 4:
+    if not text or len(text.encode()) > MAX_NETWORK_NAME:
         return None
     return text
 
