@@ -54,11 +54,15 @@ Not shown to work or to fail. Details are in
 
 - A self hosted UniFi Network application: only UniFi OS consoles are
   supported.
-- More than one UniFi console per Home Assistant: the integration can be set
-  up once ([issue 16](https://github.com/somecatguy/ha-unifi-matter-sync/issues/16)).
 - Devices that are not on Thread, such as Wi-Fi devices: they are outside the
   comparison.
 - Sleepy battery devices in bulk reports and adds: they are skipped by design.
+
+## Not yet verified live
+
+- More than one UniFi console or site per Home Assistant: supported since
+  issue 16 with a Thread network scope per entry, tested with fakes only.
+  See [More than one UniFi console or site](multiple-consoles.md).
 
 ## Report your result
 

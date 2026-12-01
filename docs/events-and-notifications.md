@@ -124,6 +124,19 @@ At most 20 devices get their own issue. If more are missing, one summary issue
 says how many more there are. Repairs are refreshed by every report, so after
 a Home Assistant restart they come back with the next report.
 
+## More than one entry
+
+Every repair issue title names its entry. An entry from before issue 16, and
+a first entry, keep the original ids (for example the notification
+`unifi_matter_sync_report` and the issue `auto_sync_paused`). An entry added
+next to another one carries its entry id in every notification id and issue
+id (for example `unifi_matter_sync_report_` followed by the entry id), and
+its notification titles and notify messages name the entry. The event always
+carries `entry_id`, so an automation can tell the entries apart. One entry's
+report, reload or removal never touches another entry's issues or
+notifications. See
+[More than one UniFi console or site](multiple-consoles.md).
+
 ## Optional notify target
 
 In the options, choose Settings and fill in "Notify service for new missing

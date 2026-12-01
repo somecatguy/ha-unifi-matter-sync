@@ -27,6 +27,10 @@ What the integration reads, what it does and what it never does. [Back to the RE
   devices become missing: see
   [Events and notifications](events-and-notifications.md).
 - A Thread topology card is available, see [Thread topology](thread-topology.md).
+- Can be added once per UniFi console and site. Each entry is responsible
+  for the Matter devices on its own Thread network (its scope), because Home
+  Assistant has one Matter fabric for all consoles. See
+  [More than one UniFi console or site](multiple-consoles.md).
 
 Version history in short: write mode arrived in 0.2 (opt in), IPv6 address
 matching in 0.3 (a manual mapping is only a fallback), the Matter node list
@@ -60,6 +64,12 @@ read in 0.3.1, and the optional automatic sync in 0.4.
   (Settings > Matter). From Home Assistant: the devices of its Matter
   integration, with their model, vendor, availability and, when present,
   the addresses they report.
+- **Which devices an entry compares.** With one entry, every Matter Thread
+  device (or, with a Thread network chosen, the devices that do not report
+  another network). With several entries, only the devices on the entry's
+  own Thread network; a device whose owner is not known is never reported
+  missing or added. See
+  [More than one UniFi console or site](multiple-consoles.md#the-scope-one-thread-network-per-entry).
 - **How matching works.** Manual mappings first, then stored mappings
   learned from earlier name matches, then IPv6 address evidence, then names
   plus vendor and model, then a count per vendor and model. See

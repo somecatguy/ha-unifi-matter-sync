@@ -12,15 +12,35 @@ Setup fields, entities, options and services with their fields. [Back to the REA
 2. The next step shows the console certificate fingerprint. Open the console
    URL in your browser, open the certificate viewer and compare the SHA-256
    fingerprint character by character. Only confirm if they match.
+3. After the login, **Choose the Thread network** lists the Thread networks
+   UniFi reports for this console and site. Pick the one whose Matter devices
+   this entry is responsible for; with exactly one network it is preselected.
+   **All Thread networks (no scope)** compares every Matter Thread device, as
+   before, and is right when this is your only UniFi entry. With more than one
+   entry, an entry without its own Thread network is report only. Two entries
+   cannot have the same network. See
+   [More than one UniFi console or site](multiple-consoles.md).
+
+The integration can be added once per UniFi console and site. Adding the
+same console and site again stops with "already configured".
 
 For the account and its role see
 [UniFi account and permissions](unifi-account-permissions.md).
 
 ## Changing the connection (reconfigure)
 
-To change the console address, port, username, password or site without
-removing the integration, open **Settings > Devices & services > UniFi Matter
-Sync > three dots menu > Reconfigure**. Write mode stays in the options.
+To change the console address, port, username, password, site or Thread
+network without removing the integration, open **Settings > Devices &
+services > UniFi Matter Sync > three dots menu > Reconfigure**. Write mode
+stays in the options.
+
+The **Thread network** field lists the networks of the last Thread health
+poll and the current choice; you can also type a name. A new choice must be
+one UniFi lists after the login, otherwise the form shows "UniFi does not
+list this Thread network". An unchanged choice is kept even when UniFi's
+network list cannot be read. A site that another entry of the same console
+already has stops with "already configured"; the unique id of the entry
+never changes.
 
 1. The form is filled in with the current values, except the password: enter
    it again, also when it did not change.
@@ -37,8 +57,8 @@ Sync > three dots menu > Reconfigure**. Write mode stays in the options.
      equal. Until the login proves otherwise, a new address is treated as a
      possibly different console. The stored mappings, add records and pending
      add attempts belong to the old console.
-4. After the confirmation it logs in, reads the console identity and the
-   Thread client list. If the console is a different one than the configured
+4. After the confirmation it logs in, reads the console identity, the
+   Thread client list and the Thread networks. If the console is a different one than the configured
    console, the flow stops with "This is a different UniFi console than the
    configured one" and nothing changes. To switch to another console, remove
    the integration and add it again.
@@ -113,12 +133,30 @@ event and repair issues for missing devices in
 
 Delete the entry under **Settings > Devices & services > UniFi Matter Sync >
 three dots menu > Delete**. This removes its entities, devices, storage file,
-repair issues and notifications from Home Assistant. It changes nothing in
+repair issues and notifications from Home Assistant. With more than one
+entry, only that entry's own storage file, repair issues and notifications
+go; the other entries keep theirs. It changes nothing in
 UniFi or Matter: devices it added to UniFi, and the dedicated UniFi account,
 stay until you remove them there. Details are in
 [Troubleshooting](troubleshooting.md#removing-the-integration).
 
 ## Services
+
+Every action has an optional `config_entry_id` field (**Config entry**). With
+one entry it can be left out. With more than one entry the action uses the
+entry you name, or, for an action with a device, the one entry whose Thread
+network the device is on; otherwise it refuses with "it is not clear which
+one to use" and changes nothing. The setup doctor needs the entry whenever
+more than one is set up. See
+[More than one UniFi console or site](multiple-consoles.md#actions-with-several-entries).
+
+```yaml
+action: unifi_matter_sync.sync
+data:
+  config_entry_id: 01JEXAMPLEENTRYID0000000000
+  dry_run: true
+response_variable: report
+```
 
 ### `unifi_matter_sync.sync`
 
@@ -190,8 +228,9 @@ response_variable: share
   notification or a log by this integration. If you call it from an
   automation or script with `response_variable`, the response (with the code)
   can end up in the saved automation trace.
-- It is refused while a write run is active, and a write run is refused while
-  a share is being generated.
+- It is refused while a write run of any entry is active, and a write run is
+  refused while a share is being generated: one at a time across all
+  entries.
 - The integration revokes a window only if this call opened it and something
   failed afterwards. If the call succeeds, the window simply expires after the
   timeout.
