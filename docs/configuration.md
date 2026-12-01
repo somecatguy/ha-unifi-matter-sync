@@ -129,6 +129,21 @@ event and repair issues for missing devices in
   the matching UniFi Thread client from a live list. Pick "(no manual
   mapping)" to clear a mapping.
 
+## Languages
+
+The setup and options dialogs, entity names, action descriptions, error
+messages and repair issues are available in English and Swedish. Home
+Assistant picks the language from your user profile. The persistent
+notifications and report texts stay English, because Home Assistant cannot
+translate them. The Swedish text was written with AI help and is open to
+corrections from native speakers.
+
+To add a language, copy `custom_components/unifi_matter_sync/strings.json`
+to `translations/` using the language code as the file name (for example `sv.json`) and translate the values only. Keep
+every key, every placeholder in curly braces and every technical word such
+as `dry_run`, `confirm` and `report_only` unchanged, and use no HTML-like
+text. The test in `tests/test_translations_sv.py` shows what is checked.
+
 ## Removing the integration
 
 Delete the entry under **Settings > Devices & services > UniFi Matter Sync >
