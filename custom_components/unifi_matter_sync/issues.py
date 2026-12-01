@@ -15,7 +15,6 @@ from .const import (
     DOMAIN,
     ISSUE_AUTO_SYNC_PAUSED,
     ISSUE_CERTIFICATE_CHANGED,
-    ISSUE_MATTER_UNAVAILABLE,
     ISSUE_THREAD_SCOPE,
     ISSUE_WRITE_UNSUPPORTED,
 )
@@ -126,14 +125,12 @@ def async_delete_entry_issues(
 ) -> None:
     """Delete the repair issues of one entry that is being removed.
 
-    Only issues this entry owns are deleted. The Matter issue belongs to no
-    entry (there is one Matter server) and goes with the last entry.
+    Only issues this entry owns are deleted while another entry exists. The
+    Matter issue belongs to no entry (there is one Matter server); it and
+    anything else of this integration go with the last entry, as before
+    issue 16.
     """
     registry = ir.async_get(hass)
     for domain, issue_id in list(registry.issues):
-        if domain != DOMAIN:
-            continue
-        if ids.owns_issue(issue_id) or (
-            last_entry and issue_id == ISSUE_MATTER_UNAVAILABLE
-        ):
+        if domain == DOMAIN and (last_entry or ids.owns_issue(issue_id)):
             ir.async_delete_issue(hass, DOMAIN, issue_id)
