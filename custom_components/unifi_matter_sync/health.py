@@ -43,7 +43,10 @@ from .const import (
     OPT_HEALTH_POLLING,
 )
 from .display import display_name
-from .issues import async_create_certificate_issue
+from .issues import (
+    async_create_certificate_issue,
+    async_sync_scope_renamed_issue,
+)
 from .models import MatchOutcome, MatchState
 from .topology import BorderRouter, TopologyNode
 from .unifi.api import (
@@ -347,6 +350,7 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         if not enabled:
             self._cancel_first()
             self.update_interval = None
+            async_sync_scope_renamed_issue(self.hass, False, self._sync_manager.ids)
             # Polling is off: entities show unavailable, not stale values.
             self.data = None
             self.async_update_listeners()
@@ -416,6 +420,16 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
             self._failures = 0
             self.update_interval = self._interval
         own = self._sync_manager.scope().own
+        # The scope is a stored network name: when UniFi no longer lists it
+        # (renamed or re-formed) every node is silently out of scope.
+        async_sync_scope_renamed_issue(
+            self.hass,
+            own is not None
+            and networks is not None
+            and len(networks) > 0
+            and all(n.name != own for n in networks),
+            self._sync_manager.ids,
+        )
         if own is not None:
             # Issue 16: the network sensors and the topology show the entry's
             # own Thread network only. A client without a network name stays.

@@ -16,6 +16,7 @@ from .const import (
     ISSUE_AUTO_SYNC_PAUSED,
     ISSUE_CERTIFICATE_CHANGED,
     ISSUE_THREAD_SCOPE,
+    ISSUE_THREAD_SCOPE_RENAMED,
     ISSUE_WRITE_UNSUPPORTED,
 )
 from .scope import LEGACY_IDS, EntryIds
@@ -90,6 +91,26 @@ def async_sync_scope_issue(
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key=block,
+        translation_placeholders=ids.placeholders(),
+    )
+
+
+@callback
+def async_sync_scope_renamed_issue(
+    hass: HomeAssistant, renamed: bool, ids: EntryIds = LEGACY_IDS
+) -> None:
+    """Create or delete the issue for a Thread network UniFi no longer lists."""
+    issue_id = ids.issue(ISSUE_THREAD_SCOPE_RENAMED)
+    if not renamed:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_THREAD_SCOPE_RENAMED,
         translation_placeholders=ids.placeholders(),
     )
 

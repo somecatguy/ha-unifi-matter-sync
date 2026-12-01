@@ -28,6 +28,15 @@ blueprint:
       default: false
       selector:
         boolean:
+    config_entry:
+      name: UniFi Matter Sync entry
+      description: >-
+        Only react to events of this entry. Leave empty to react to every
+        entry. Create one automation per console to tell consoles apart.
+      default: ""
+      selector:
+        config_entry:
+          integration: unifi_matter_sync
     title:
       name: Title
       default: Missing in UniFi
@@ -41,6 +50,7 @@ variables:
   notify_service: !input notify_service
   persistent_notification: !input persistent_notification
   title: !input title
+  config_entry: !input config_entry
 
 triggers:
   - trigger: event
@@ -50,12 +60,16 @@ triggers:
 
 conditions:
   - condition: template
+    value_template: >-
+      {{ not config_entry or trigger.event.data.entry_id == config_entry }}
+  - condition: template
     value_template: "{{ trigger.event.data.new_missing | default([]) | length is gt 0 }}"
 
 actions:
   - variables:
       message: >-
-        Newly missing in UniFi: {{ trigger.event.data.new_missing | join(', ') }}.
+        Newly missing in UniFi ({{ config_entry_attr(trigger.event.data.entry_id, 'title') | default('UniFi', true) }}):
+        {{ trigger.event.data.new_missing | join(', ') }}.
         {{ trigger.event.data.missing | length }} device(s) missing in total.
   - if:
       - condition: template

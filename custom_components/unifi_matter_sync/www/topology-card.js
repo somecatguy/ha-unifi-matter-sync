@@ -563,15 +563,17 @@ function defineCard() {
     static getStubConfig(hass) {
       let entity = DEFAULT_ENTITY;
       const states = hass && hass.states ? hass.states : {};
-      if (!states[DEFAULT_ENTITY]) {
-        const found = Object.keys(states).find(
-          (id) =>
-            id.startsWith("sensor.") &&
-            states[id] &&
-            states[id].attributes &&
-            Array.isArray(states[id].attributes.topology_nodes),
-        );
-        if (found) entity = found;
+      const found = Object.keys(states).filter(
+        (id) =>
+          id.startsWith("sensor.") &&
+          states[id] &&
+          states[id].attributes &&
+          Array.isArray(states[id].attributes.topology_nodes),
+      );
+      // The legacy default only when it is the single topology sensor; with
+      // several consoles pick the first one found instead.
+      if (found.length > 1 || (found.length === 1 && !states[DEFAULT_ENTITY])) {
+        entity = found[0];
       }
       return { entity };
     }
