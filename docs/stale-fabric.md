@@ -173,6 +173,14 @@ again (with write mode, or by hand with a share code). If UniFi did in fact
 still use the device, removing its fabric cuts UniFi off from it. Home
 Assistant's own fabric and other ecosystems' fabrics are never touched.
 
+**A second UniFi console looks the same.** A device's fabric table only
+shows the vendor id 5587, not which UniFi console owns the entry. A device
+that belongs to a second console (also one that is not set up in Home
+Assistant) and is missing from this console looks stale, and removing its
+fabric cuts that other console off. That is why removal needs **This is my
+only UniFi console** in the settings, and is refused while more than one
+entry exists. The dry run assumes the same, and says so.
+
 ### How to use it
 
 1. Switch on **Allow removing stale UniFi fabrics** in the integration
@@ -196,6 +204,18 @@ device, when it fails:
 
 - **Opt in.** The option is off by default; while it is off every call is
   refused, also a dry run.
+- **Only console.** The option **This is my only UniFi console** must be on
+  and exactly one entry may exist; both also apply to a dry run.
+- **Same gates as an add.** A real removal needs write mode api, no write
+  latch, and on an untested UniFi Network version the separate, version
+  bound write toggle (the report toggle is not enough). A dry run keeps the
+  read tier gate.
+- **Settled console.** Both a dry run and a removal are refused when the UniFi
+  uptime is unknown or below 15 minutes, or when UniFi lists Thread clients
+  but no Matter nodes (the same holds as the automatic add).
+- **Recorded.** Every removal attempt logs the device name and entry id and
+  fires the `unifi_matter_sync_fabric_removed` event (entry id, device,
+  result, error; never a fabric index or id).
 - **Explicit.** Admin only, exactly one `device_id` per call (no list, no
   pattern, no "all"), `confirm: true` and `dry_run: false` to remove. It is
   never called by a report, a write run or the automatic sync, and it never

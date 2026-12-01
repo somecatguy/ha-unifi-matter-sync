@@ -350,6 +350,7 @@ async def test_options_settings(
         OPT_ALLOW_UNTESTED_VERSION_WRITE: False,
         # Issue 15: removing a stale UniFi fabric, off by default.
         "allow_fabric_removal": False,
+        "fabric_removal_only_console": False,
         # v0.4.0: automatic sync, off by default.
         "auto_sync": False,
         "auto_sync_interval": "60",

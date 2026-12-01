@@ -71,6 +71,7 @@ from .const import (
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_NOTIFY_SERVICE,
+    OPT_ONLY_UNIFI_CONSOLE,
     OPT_SLEEPY_MODELS,
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
@@ -830,6 +831,9 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 OPT_ALLOW_FABRIC_REMOVAL: bool(
                     user_input.get(OPT_ALLOW_FABRIC_REMOVAL, False)
                 ),
+                OPT_ONLY_UNIFI_CONSOLE: bool(
+                    user_input.get(OPT_ONLY_UNIFI_CONSOLE, False)
+                ),
                 OPT_AUTO_SYNC: bool(user_input.get(OPT_AUTO_SYNC, False)),
                 OPT_AUTO_SYNC_INTERVAL: interval
                 if (interval := str(user_input.get(OPT_AUTO_SYNC_INTERVAL, "")))
@@ -902,6 +906,10 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 probatio.Optional(
                     OPT_ALLOW_FABRIC_REMOVAL,
                     default=bool(options.get(OPT_ALLOW_FABRIC_REMOVAL, False)),
+                ): BooleanSelector(),
+                probatio.Optional(
+                    OPT_ONLY_UNIFI_CONSOLE,
+                    default=bool(options.get(OPT_ONLY_UNIFI_CONSOLE, False)),
                 ): BooleanSelector(),
                 probatio.Optional(
                     OPT_AUTO_SYNC,

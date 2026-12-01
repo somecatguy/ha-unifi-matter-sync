@@ -48,6 +48,7 @@ from .const import (
     CONSOLE_MIN_UPTIME,
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
+    EVENT_FABRIC_REMOVED,
     ISSUE_UNTESTED_VERSION,
     ISSUE_UNTESTED_VERSION_WRITE,
     LATCH_FABRIC_CHANGED,
@@ -58,6 +59,7 @@ from .const import (
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
+    OPT_ONLY_UNIFI_CONSOLE,
     OPT_SLEEPY_MODELS,
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
@@ -1018,7 +1020,7 @@ class SyncManager:
         Called only by the remove_stale_fabric service, never by a report,
         a write run or the automatic sync. Every check raises a translated
         refusal before anything is sent to the device:
-        - the opt in option is on, and confirm is True unless dry_run;
+        - the opt in option and the only UniFi console option are on, and confirm is True unless dry_run;
         - one explicit device id of Home Assistant's Matter fabric, with the
           stored records bound to that fabric;
         - nothing else holds the lock;
@@ -1037,6 +1039,9 @@ class SyncManager:
             raise fabric_removal.refuse("confirm_required")
         if not isinstance(device_id, str) or not device_id.strip():
             raise fabric_removal.refuse("device_required")
+        if not dry_run:
+            # Irreversible: same write mode, latch and scope rules as an add.
+            self.check_write_allowed()
         async with self.async_exclusive():
             return await self._async_remove_stale_fabric_locked(
                 device_id, dry_run=dry_run
@@ -1054,10 +1059,22 @@ class SyncManager:
         if not matter_source.fabric_removal_supported(hass):
             raise fabric_removal.refuse("unsupported")
         info = await self._client.async_get_controller_info()
-        if info.version not in TESTED_NETWORK_VERSIONS and not self._options.get(
-            OPT_ALLOW_UNTESTED_VERSION, False
-        ):
-            raise fabric_removal.refuse("untested_version", version=str(info.version))
+        if dry_run:
+            # A dry run changes nothing: the read tier gate is enough.
+            if info.version not in TESTED_NETWORK_VERSIONS and not self._options.get(
+                OPT_ALLOW_UNTESTED_VERSION, False
+            ):
+                raise fabric_removal.refuse(
+                    "untested_version", version=str(info.version)
+                )
+        elif self._untested_write_block(info.version) is not None:
+            # The version bound write toggle, as for every other write.
+            raise fabric_removal.refuse(
+                "untested_version_write", version=str(info.version)
+            )
+        if info.uptime is None or info.uptime < CONSOLE_MIN_UPTIME.total_seconds():
+            # Same settling rule as the automatic add (see _hold_reason).
+            raise fabric_removal.refuse("console_unsettled")
         clients = await self._client.async_list_thread_clients()
         # Strict: an error propagates, so the absence is always proven here.
         unifi_nodes = await self._client.async_list_matter_nodes()
@@ -1072,6 +1089,16 @@ class SyncManager:
         if self.ownership(node) is not Ownership.IN:
             # Another console may list it: its absence here proves nothing.
             raise fabric_removal.refuse("out_of_scope")
+        if not unifi_nodes and clients:
+            # Thread clients are listed but no Matter node: a partial load.
+            raise fabric_removal.refuse("node_list_empty")
+        # A fabric table cannot tell which UniFi console owns a UniFi fabric
+        # (issue 115): fail closed unless the user stated it is the only one
+        # and no other entry could be the owner.
+        if not self._options.get(OPT_ONLY_UNIFI_CONSOLE, False):
+            raise fabric_removal.refuse("only_console_unconfirmed")
+        if len(hass.config_entries.async_entries(DOMAIN)) > 1:
+            raise fabric_removal.refuse("several_entries")
         if not node.available:
             raise fabric_removal.refuse("unavailable")
         if node.is_sleepy:
@@ -1117,16 +1144,28 @@ class SyncManager:
             return fabric_removal.FabricRemovalReport(
                 name, fabric_removal.RemovalResult.WOULD_REMOVE
             )
-        _LOGGER.warning("Removing a stale UniFi fabric from one device")
+        _LOGGER.warning("Removing a stale UniFi fabric from device %s", name)
         error = await matter_source.async_remove_fabric(hass, node_id, index)
         # Whatever happened, the cached verdict is out of date now.
         self._fabrics.forget(node_id)
         after = await matter_source.async_read_fabric_table(hass, node_id)
         verdict = fabric_removal.verify_removed(after, own_index)
         _LOGGER.warning(
-            "Stale UniFi fabric removal: %s%s",
+            "Stale UniFi fabric removal on device %s (entry %s): %s%s",
+            name,
+            self._ids.entry_id,
             verdict.value,
             f" ({error})" if error else "",
+        )
+        # Durable, queryable record (logbook, automations): no index or id.
+        hass.bus.async_fire(
+            EVENT_FABRIC_REMOVED,
+            {
+                "entry_id": self._ids.entry_id,
+                "device": name,
+                "result": verdict.value,
+                "error": error,
+            },
         )
         return fabric_removal.FabricRemovalReport(name, verdict, error)
 
