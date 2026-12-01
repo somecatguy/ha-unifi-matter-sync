@@ -54,6 +54,7 @@ from .const import (
     ISSUE_MISSING_PREFIX,
     ISSUE_MISSING_SUMMARY,
     ISSUE_THREAD_SCOPE,
+    ISSUE_THREAD_SCOPE_RENAMED,
     ISSUE_UNTESTED_VERSION,
     ISSUE_UNTESTED_VERSION_WRITE,
     ISSUE_WRITE_UNSUPPORTED,
@@ -97,6 +98,7 @@ _LEGACY_ISSUES = frozenset(
         ISSUE_AUTO_SYNC_PAUSED,
         ISSUE_MISSING_SUMMARY,
         ISSUE_THREAD_SCOPE,
+        ISSUE_THREAD_SCOPE_RENAMED,
     }
 )
 _LEGACY_MISSING = re.compile(re.escape(ISSUE_MISSING_PREFIX) + r"[0-9a-f]{12}")
@@ -127,11 +129,19 @@ def entry_scope(entry: ConfigEntry[Any]) -> str | None:
 
 
 def other_entries(hass: HomeAssistant, entry_id: str) -> list[ConfigEntry[Any]]:
-    """Return every other entry of this integration (any state)."""
+    """Return every other entry of this integration.
+
+    Ignored entries and entries disabled by the user are left out: a disabled
+    entry does nothing, so it neither makes a service call ambiguous nor
+    shares or blocks the scope of a live entry. Entries that are only failing
+    (setup error or retry) still count, they may recover.
+    """
     return [
         e
         for e in hass.config_entries.async_entries(DOMAIN)
-        if e.entry_id != entry_id and e.source != SOURCE_IGNORE
+        if e.entry_id != entry_id
+        and e.source != SOURCE_IGNORE
+        and e.disabled_by is None
     ]
 
 

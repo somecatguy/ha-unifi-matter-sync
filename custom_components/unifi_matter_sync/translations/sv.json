@@ -527,6 +527,10 @@
     "thread_scope_shared": {
       "title": "Thread-nätverk delas av två poster ({entry})",
       "description": "En annan UniFi-post har samma Thread-nätverk som den här posten, så det är oklart vilken konsol en enhet i det hör till. Ingen av posterna rapporterar de enheterna som saknade eller lägger till dem. Öppna integrationen, välj Konfigurera om och ge varje post sitt eget Thread-nätverk."
+    },
+    "thread_scope_renamed": {
+      "title": "Thread-nätverket hittas inte i UniFi ({entry})",
+      "description": "Det Thread-nätverk den här posten är begränsad till listas inte längre av UniFi, så det har troligen bytt namn eller satts upp på nytt. Alla Matter-enheter räknas nu som utanför postens område, så inget rapporteras som saknat eller läggs till. Öppna integrationen, välj Konfigurera om och välj Thread-nätverket igen. Ärendet försvinner vid nästa hälsokontroll som hittar nätverket."
     }
   },
   "selector": {

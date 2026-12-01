@@ -154,6 +154,11 @@ async def _async_resolve(
         entries: list[UnifiMatterSyncConfigEntry] = other_entries(hass, "")
         if not entries:
             raise _refuse("not_loaded")
+        if loaded:
+            # A failing entry cannot serve the call: prefer the loaded ones
+            # and fall back to all of them only when none is loaded.
+            running = [e for e in entries if e.state is ConfigEntryState.LOADED]
+            entries = running or entries
         if len(entries) == 1:
             entry = entries[0]
         elif device_id:
@@ -291,6 +296,29 @@ async def _async_sync(call: ServiceCall) -> dict[str, Any] | None:
     return summarize_report(report) if call.return_response else None
 
 
+async def _async_share_entry(
+    hass: HomeAssistant, call: ServiceCall, device_id: str
+) -> UnifiMatterSyncConfigEntry | None:
+    """Return the entry whose options a share code uses, None for defaults.
+
+    An invalid config_entry_id is refused. Otherwise an entry is only used
+    when exactly one can be told to own the device; when that is unclear
+    (second console without scope, shared scope, device without network
+    name) the default sleepy models and the process wide lock are used,
+    the same as with no entry at all.
+    """
+    if call.data.get(ATTR_CONFIG_ENTRY_ID):
+        return await _async_resolve(hass, call, device_id=device_id, loaded=False)
+    if not other_entries(hass, ""):
+        return None
+    try:
+        return await _async_resolve(hass, call, device_id=device_id, loaded=False)
+    except ServiceValidationError as err:
+        if err.translation_key != "entry_ambiguous":
+            raise
+        return None
+
+
 async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
     hass = call.hass
     if call.data[ATTR_CONFIRM] is not True:
@@ -300,11 +328,7 @@ async def _async_generate_share_code(call: ServiceCall) -> dict[str, Any]:
     device_id = call.data[ATTR_DEVICE_ID]
     # Without any entry the share still works (it is Home Assistant's own
     # Matter device), guarded by the process wide write lock only.
-    entry = (
-        await _async_resolve(hass, call, device_id=device_id, loaded=False)
-        if call.data.get(ATTR_CONFIG_ENTRY_ID) or other_entries(hass, "")
-        else None
-    )
+    entry = await _async_share_entry(hass, call, device_id)
     sleepy = (
         entry.options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS)
         if entry is not None

@@ -89,6 +89,8 @@ from .scope import (
     new_entry_label,
     new_entry_title,
     other_entries,
+    scope_view,
+    split_nodes,
     unique_id_for,
 )
 from .unifi import async_create_unifi_client
@@ -719,12 +721,20 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
 
     async def _async_nodes(self) -> list[HaMatterNode] | None:
         try:
-            return await matter_source.async_get_nodes(
+            nodes = await matter_source.async_get_nodes(
                 self.hass,
                 self.config_entry.options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS),
             )
         except HomeAssistantError:
             return None
+        # Offer only nodes of this entry's Thread network, but keep nodes
+        # that are already stored so existing selections are not lost.
+        kept, out = split_nodes(nodes, scope_view(self.hass, self.config_entry))
+        stored = {
+            *(str(k) for k in self.config_entry.options.get(OPT_IGNORED_DEVICES, [])),
+            *(str(k) for k in self.config_entry.options.get(OPT_MANUAL_MAPPINGS, {})),
+        }
+        return kept + [n for n in out if n.key in stored]
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
