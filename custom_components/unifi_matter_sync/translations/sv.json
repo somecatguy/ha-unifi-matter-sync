@@ -1,0 +1,558 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Anslut till UniFi Network",
+        "description": "Använd ett dedikerat lokalt UniFi-konto (till exempel ha-matter-sync). Skrivläget report_only (standard) rapporterar bara och ändrar aldrig något i UniFi. Skrivläget api låter sync-tjänsten lägga till saknade Matter-enheter på Thread i UniFi, en i taget och bara med dry_run false och confirm true. Skrivläget är nytt och har bara testats mot simulerade svar. Vilken UniFi-roll det kräver är okänt. Nästa steg frågar vilket Thread-nätverk den här posten ansvarar för.",
+        "data": {
+          "host": "Värd",
+          "port": "Port",
+          "username": "Användarnamn",
+          "password": "Lösenord",
+          "site": "Plats (site)",
+          "write_mode": "Skrivläge"
+        },
+        "data_description": {
+          "host": "Adressen till UniFi-konsolen, till exempel 192.0.2.1.",
+          "port": "Konsolens HTTPS-port, vanligtvis 443.",
+          "username": "Namnet på det dedikerade lokala UniFi-kontot, inte din personliga inloggning.",
+          "password": "Kontots lösenord. Det sparas i Home Assistants konfigurationspost och skickas bara till konsolen du angav.",
+          "site": "Namnet på UniFi-platsen (site), vanligtvis default.",
+          "write_mode": "report_only skriver aldrig. api tillåter skyddade tillägg via sync-tjänsten."
+        }
+      },
+      "fingerprint": {
+        "title": "Bekräfta konsolens certifikat",
+        "description": "Konsolen på {host} presenterade ett certifikat med det här SHA-256-fingeravtrycket:\n\n{fingerprint}\n\nÖppna konsolens webbadress i webbläsaren, visa certifikatet och jämför SHA-256-fingeravtrycket tecken för tecken. Bekräfta bara om de är identiska. Fingeravtrycket fästs och varje senare anslutning måste matcha det.",
+        "data": {
+          "confirm_fingerprint": "Fingeravtrycket stämmer med det webbläsaren visar"
+        },
+        "data_description": {
+          "confirm_fingerprint": "Slå på detta först när fingeravtrycket ovan stämde tecken för tecken med det i webbläsaren."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Autentisera mot UniFi igen",
+        "description": "Ange inloggningsuppgifterna för det dedikerade UniFi-kontot igen.",
+        "data": {
+          "username": "Användarnamn",
+          "password": "Lösenord"
+        },
+        "data_description": {
+          "username": "Namnet på det dedikerade lokala UniFi-kontot, inte din personliga inloggning.",
+          "password": "Kontots lösenord. Det sparas i Home Assistants konfigurationspost och skickas bara till konsolen du angav."
+        }
+      },
+      "reauth_fingerprint": {
+        "title": "Konsolens certifikat har ändrats",
+        "description": "Certifikatet för konsolen på {host} har ändrats.\n\nFästat fingeravtryck:\n{old_fingerprint}\n\nNytt fingeravtryck:\n{fingerprint}\n\nBekräfta bara om du själv har bytt certifikatet och det nya fingeravtrycket stämmer med det webbläsaren visar för konsolens webbadress. Om du inte väntade dig ändringen ska du inte bekräfta.",
+        "data": {
+          "confirm_fingerprint": "Det nya fingeravtrycket stämmer med det webbläsaren visar"
+        },
+        "data_description": {
+          "confirm_fingerprint": "Lämna av om du inte själv har bytt certifikatet. Det nya fingeravtrycket fästs först efter en lyckad inloggning på samma konsol."
+        }
+      },
+      "reconfigure": {
+        "title": "Konfigurera UniFi-anslutningen igen",
+        "description": "Ändra konsolens adress, port, konto eller plats (site) utan att ta bort integrationen. Kopplingar, tilläggsposter, väntande tilläggsförsök och alternativ behålls. Ange lösenordet igen, det visas aldrig. Bara konsolens certifikat läses innan det bekräftas. Lösenordet skickas efter det. Om certifikatet eller adressen har ändrats ber nästa steg dig jämföra fingeravtrycket igen. Thread-nätverket avgör vilka Matter-enheter den här posten ansvarar för. Skrivläget ändras i alternativen.",
+        "data": {
+          "host": "Värd",
+          "port": "Port",
+          "username": "Användarnamn",
+          "password": "Lösenord",
+          "site": "Plats (site)",
+          "thread_network": "Thread-nätverk"
+        },
+        "data_description": {
+          "host": "Adressen till samma UniFi-konsol, till exempel 192.0.2.1. En ny adress kräver en ny bekräftelse av fingeravtrycket.",
+          "port": "Konsolens HTTPS-port, vanligtvis 443.",
+          "username": "Namnet på det dedikerade lokala UniFi-kontot, inte din personliga inloggning.",
+          "password": "Kontots lösenord, även om det inte har ändrats. Det sparas i Home Assistants konfigurationspost och skickas till konsolen först efter att dess certifikat har bekräftats.",
+          "site": "Namnet på UniFi-platsen (site), vanligtvis default.",
+          "thread_network": "Det Thread-nätverk den här posten ansvarar för, så som UniFi visar det. Listan innehåller nätverken från den senaste hälsokontrollen av Thread. Ett skrivet namn kontrolleras mot UniFi efter inloggningen. Alla Thread-nätverk betyder ingen avgränsning, vilket bara rapporterar när mer än en UniFi-post är konfigurerad. Två poster kan inte ha samma Thread-nätverk."
+        }
+      },
+      "reconfigure_fingerprint": {
+        "title": "Konsolens certifikat har ändrats",
+        "description": "Konsolen på {host} presenterar nu ett annat certifikat.\n\nFästat fingeravtryck:\n{old_fingerprint}\n\nNytt fingeravtryck:\n{fingerprint}\n\nÖppna konsolens webbadress i webbläsaren, visa certifikatet och jämför SHA-256-fingeravtrycket tecken för tecken. Bekräfta bara om du själv har bytt certifikatet och det nya fingeravtrycket stämmer. Inget skickas till konsolen förrän du bekräftar. Efter bekräftelsen loggar integrationen in och stannar utan ändringar om det är en annan konsol.",
+        "data": {
+          "confirm_fingerprint": "Det nya fingeravtrycket stämmer med det webbläsaren visar"
+        },
+        "data_description": {
+          "confirm_fingerprint": "Lämna av om du inte väntade dig ändringen. Det nya fingeravtrycket fästs först efter en lyckad inloggning på samma konsol."
+        }
+      },
+      "reconfigure_new_console": {
+        "title": "Bekräfta den nya konsoladressen",
+        "description": "Du har ändrat konsolens adress från {old_host} till {host}. Tills motsatsen bevisats behandlas konsolen på {host} som en annan konsol.\n\nFästat fingeravtryck för {old_host}:\n{old_fingerprint}\n\nFingeravtryck från {host}:\n{fingerprint}\n\nÖppna konsolens webbadress på {host} i webbläsaren, visa certifikatet och jämför SHA-256-fingeravtrycket tecken för tecken. Bekräfta bara om det stämmer och {host} är samma konsol som tidigare, till exempel efter en adressändring.\n\nDe sparade kopplingarna, tilläggsposterna och väntande tilläggsförsöken tillhör konsolen på {old_host}. De behålls och är bara korrekta för den konsolen. Efter bekräftelsen loggar integrationen in och stannar utan ändringar om {host} är en annan konsol. Om du vill byta till en annan konsol tar du bort integrationen och lägger till den igen.",
+        "data": {
+          "confirm_fingerprint": "Fingeravtrycket stämmer med det webbläsaren visar för den nya adressen"
+        },
+        "data_description": {
+          "confirm_fingerprint": "Lämna av om du inte är säker på att den nya adressen är samma konsol. Inget skickas dit förrän du bekräftar."
+        }
+      },
+      "scope": {
+        "title": "Välj Thread-nätverk",
+        "description": "UniFi listar {count} Thread-nätverk för den här konsolen och platsen (site). Välj det nätverk vars Matter-enheter den här posten ansvarar för. Home Assistant har en enda Matter-nätverksstruktur för alla konsoler, så en enhet som den här konsolen inte listar kan tillhöra en annan konsol. Med fler än en UniFi-post bedömer en post bara enheterna i sitt eget Thread-nätverk, och en post utan Thread-nätverk rapporterar bara träffar och lägger inte till något.",
+        "data": {
+          "thread_network": "Thread-nätverk"
+        },
+        "data_description": {
+          "thread_network": "Thread-nätverkets namn så som UniFi visar det, jämfört med nätverksnamnet som varje Matter-enhet rapporterar. Välj Alla Thread-nätverk bara om det här är din enda UniFi-post. Med flera poster rapporterar en sådan post bara. Två poster kan inte ha samma Thread-nätverk."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Det gick inte att ansluta",
+      "invalid_auth": "Ogiltig autentisering",
+      "unknown": "Oväntat fel",
+      "certificate_mismatch": "Certifikatet ändrades under anslutningen. Börja om och jämför fingeravtrycket.",
+      "fingerprint_not_confirmed": "Du måste bekräfta fingeravtrycket för att fortsätta.",
+      "thread_network_unknown": "UniFi listar inte det här Thread-nätverket för den här konsolen och platsen (site). Välj ett av de listade nätverken.",
+      "thread_network_in_use": "En annan UniFi-post har redan det här Thread-nätverket. Varje Thread-nätverk kan bara tillhöra en post."
+    },
+    "abort": {
+      "already_configured": "Den här UniFi-konsolen och platsen (site) är redan konfigurerade",
+      "matter_not_loaded": "Matter-integrationen måste vara konfigurerad och inläst först.",
+      "reauth_successful": "Autentiseringen lyckades",
+      "wrong_controller": "Det här är en annan UniFi-konsol än den konfigurerade. Inget har ändrats. Om du vill byta till en annan konsol tar du bort integrationen och lägger till den igen.",
+      "reconfigure_successful": "Omkonfigureringen lyckades"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Alternativ för UniFi Matter Sync",
+        "menu_options": {
+          "settings": "Inställningar",
+          "map_node": "Koppla en enhet manuellt"
+        }
+      },
+      "settings": {
+        "title": "Inställningar",
+        "data": {
+          "write_mode": "Skrivläge",
+          "ignored_devices": "Ignorerade enheter",
+          "sleepy_models": "Sovande modeller",
+          "allow_untested_version": "Tillåt rapporter på en otestad UniFi Network-version",
+          "clear_pending": "Rensa väntande tilläggsförsök för dessa enheter",
+          "allow_untested_version_write": "Tillåt skrivning på en otestad UniFi Network-version",
+          "allow_fabric_removal": "Tillåt borttagning av inaktuella UniFi-nätverksstrukturer",
+          "clear_add_records": "Rensa tilläggsposter för dessa enheter",
+          "auto_sync": "Automatisk synkronisering",
+          "auto_sync_interval": "Intervall för automatisk synkronisering",
+          "notify_service": "Aviseringstjänst för nya saknade enheter",
+          "health_polling": "Hälsokontroll av Thread",
+          "health_interval_minutes": "Intervall för Thread-hälsokontroll"
+        },
+        "data_description": {
+          "ignored_devices": "De här Matter-noderna rapporteras aldrig.",
+          "sleepy_models": "Batteridrivna enheter som matchar de här tillverknings- eller modellorden hoppas över i samlingsrapporter.",
+          "allow_untested_version": "Kör rapporter på en UniFi Network-version som inte har testats. Skrivning kräver den separata inställningen nedan. Av som standard.",
+          "write_mode": "report_only skriver aldrig. api tillåter skyddade tillägg via sync-tjänsten. Om du väljer api igen efter att skrivläget stängts av på grund av ett fel görs ytterligare ett försök.",
+          "clear_pending": "Ett misslyckat tillägg blockerar enheten i 30 minuter, och ett tillägg med okänt resultat blockerar den tills en senare körning hittar den i UniFi. Välj bara enheter du har kontrollerat i UniFi-gränssnittet. Övriga enheter förblir blockerade.",
+          "allow_untested_version_write": "Låter skrivläget lägga till enheter på en otestad version. Inställningen binds till den första otestade versionen den används på och stängs av av sig själv när den upptäckta versionen ändras. Av som standard.",
+          "allow_fabric_removal": "Av som standard. Låter åtgärden remove_stale_fabric ta bort UniFis nätverksstruktur (tillverkar-id 5587) från en namngiven enhet som en ny kontroll hittar i tillståndet stale_unifi_fabric. Den körs aldrig automatiskt. Det här är den enda funktionen som ändrar en enhet. En borttagen nätverksstruktur kan inte återställas: UniFi måste lägga till enheten igen.",
+          "auto_sync": "Av som standard. När den är på körs en synkronisering 5 minuter efter att den slagits på eller efter att Home Assistant startat, och sedan med det valda intervallet. Med skrivläget api lägger den till högst en bekräftad saknad enhet per körning, annars körs bara rapporten. Efter ett misslyckat automatiskt tillägg pausar automatiska tillägg sig själva och ett reparationsärende förklarar varför. Rapporter fortsätter att köras. Under pausen visas den här inställningen som av: slå på den igen och spara för att återuppta. Om du sparar den som av behålls pausen (och automatisk synkronisering stängs av).",
+          "auto_sync_interval": "Hur ofta den automatiska synkroniseringen körs. Används bara när automatisk synkronisering är på.",
+          "clear_add_records": "En enhet som lagts till av den här integrationen, eller som har en sparad koppling, läggs aldrig till automatiskt igen. Välj bara enheter du har kontrollerat i UniFi-gränssnittet. Kopplingar vars UniFi-klient fortfarande listas behålls. UniFi listar oftast enheter som lagts till på det här sättet som Node N, så en rensad enhet matchas inte på namn igen. Koppla den manuellt om den fortfarande finns i UniFi.",
+          "notify_service": "Valfritt. En aviseringstjänst som notify.mobile_app_phone, som anropas när fler enheter blir saknade i UniFi. Meddelandet listar bara enhetsnamn. Lämna tomt för att stänga av.",
+          "health_polling": "På som standard. Läser signal, anslutning, förälder och senast sedd för matchade Thread-enheter samt Thread-nätverket från UniFi, bara läsning. Ett par GET-anrop per avläsning. Stäng av för att stoppa all avläsning. Hälsoentiteterna visas då som otillgängliga.",
+          "health_interval_minutes": "Minuter mellan avläsningar, 1 till 60. Standard 5. Efter fel fördubblas väntetiden, upp till fyra gånger det här värdet."
+        }
+      },
+      "map_node": {
+        "title": "Välj en Home Assistant-enhet",
+        "data": {
+          "node": "Matter-enhet"
+        }
+      },
+      "map_client": {
+        "title": "Välj den matchande UniFi Thread-klienten",
+        "data": {
+          "thread_client": "UniFi Thread-klient"
+        }
+      }
+    },
+    "abort": {
+      "matter_unavailable": "Matter-integrationen är inte tillgänglig.",
+      "cannot_connect": "Det gick inte att ansluta till UniFi.",
+      "not_loaded": "Integrationen måste vara inläst för att kunna lista UniFi-klienter.",
+      "no_nodes": "Inga Matter-enheter hittades."
+    },
+    "error": {
+      "matter_devices_unavailable": "Listan över Matter-enheter är inte tillgänglig, så enheterna visas bara med nodnummer. Du kan fortfarande spara de andra inställningarna, till exempel för att stänga av skrivläget eller automatisk synkronisering.",
+      "clears_need_loaded_entry": "Integrationen är inte inläst, så de två rensningsvalen är dolda. Åtgärda anslutningen först. De andra inställningarna kan sparas.",
+      "invalid_notify_service": "Använd en aviseringstjänst på formen notify.tjänstnamn, till exempel notify.mobile_app_phone. Andra tjänster accepteras inte."
+    }
+  },
+  "device": {
+    "service": {
+      "name": "UniFi Matter Sync"
+    },
+    "thread_network": {
+      "name": "Thread-nätverk"
+    },
+    "service_entry": {
+      "name": "UniFi Matter Sync {entry}"
+    },
+    "thread_network_entry": {
+      "name": "Thread-nätverk {entry}"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "thread_connectivity": {
+        "name": "Thread-anslutning"
+      }
+    },
+    "button": {
+      "dry_run": {
+        "name": "Kör rapport (testkörning)"
+      },
+      "doctor": {
+        "name": "Kör installationskontroll"
+      }
+    },
+    "sensor": {
+      "missing_in_unifi": {
+        "name": "Saknas i UniFi"
+      },
+      "last_auto_sync": {
+        "name": "Senaste automatiska synkronisering"
+      },
+      "thread_signal": {
+        "name": "Thread-signal"
+      },
+      "thread_parent": {
+        "name": "Thread-förälder"
+      },
+      "thread_last_seen": {
+        "name": "Thread senast sedd"
+      },
+      "thread_channel": {
+        "name": "Kanal"
+      },
+      "thread_device_count": {
+        "name": "Enheter"
+      },
+      "thread_border_routers_online": {
+        "name": "Gränsroutrar online"
+      }
+    }
+  },
+  "services": {
+    "sync": {
+      "name": "Synkronisera",
+      "description": "Jämför Matter-enheter på Thread i Home Assistant med UniFi och rapporterar vad som saknas. Med skrivläget api, dry_run false och confirm true lägger den till saknade enheter i UniFi, en i taget.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationspost",
+          "description": "Den UniFi Matter Sync-post som ska användas. Krävs när fler än en post är konfigurerad, om inte enhetens Thread-nätverk tillhör exakt en post."
+        },
+        "dry_run": {
+          "name": "Testkörning",
+          "description": "Rapportera bara. Sätt till false (med confirm true och skrivläget api) för att lägga till enheter."
+        },
+        "confirm": {
+          "name": "Bekräfta",
+          "description": "Måste vara true för att lägga till enheter i UniFi."
+        },
+        "device_id": {
+          "name": "Enhet",
+          "description": "Rapportera om eller lägg till en enskild Matter-enhet. Sovande enheter ingår bara när de väljs uttryckligen."
+        },
+        "max_devices": {
+          "name": "Högsta antal enheter",
+          "description": "Hur många saknade enheter som ska läggas till i den här körningen, 1 till 10. Standard 1."
+        }
+      }
+    },
+    "generate_share_code": {
+      "name": "Skapa delningskod",
+      "description": "Öppnar ett Matter-parkopplingsfönster på en enhet i Matter-serverns standardtid på 300 sekunder och returnerar parkopplingskoden bara i svaret.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationspost",
+          "description": "Den UniFi Matter Sync-post som ska användas. Krävs när fler än en post är konfigurerad, om inte enhetens Thread-nätverk tillhör exakt en post."
+        },
+        "device_id": {
+          "name": "Enhet",
+          "description": "Matter-enheten som ska delas."
+        },
+        "confirm": {
+          "name": "Bekräfta",
+          "description": "Måste vara true för att öppna parkopplingsfönstret."
+        }
+      }
+    },
+    "remove_stale_fabric": {
+      "name": "Ta bort inaktuell UniFi-nätverksstruktur",
+      "description": "Av som standard och bara för administratörer. Tar efter en ny kontroll bort UniFis inaktuella nätverksstruktur (tillverkar-id 5587) från en Matter-enhet som UniFi bevisligen har tappat. Kräver 'Tillåt borttagning av inaktuella UniFi-nätverksstrukturer' i inställningarna, dry_run false och confirm true. Aldrig Home Assistants egen nätverksstruktur eller en annan tillverkares. Kan inte ångras.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationspost",
+          "description": "Den UniFi Matter Sync-post som ska användas. Krävs när fler än en post är konfigurerad, om inte enhetens Thread-nätverk tillhör exakt en post."
+        },
+        "device_id": {
+          "name": "Enhet",
+          "description": "Den enda Matter-enhet som UniFis inaktuella nätverksstruktur ska tas bort från."
+        },
+        "confirm": {
+          "name": "Bekräfta",
+          "description": "Måste vara true för att ta bort nätverksstrukturen. Behövs inte vid en testkörning."
+        },
+        "dry_run": {
+          "name": "Testkörning",
+          "description": "Kör bara kontrollerna och säg om nätverksstrukturen skulle tas bort. Standard true. Sätt till false (med confirm true) för att ta bort den."
+        }
+      }
+    },
+    "doctor": {
+      "name": "Installationskontroll",
+      "description": "Skrivskyddad förkontroll av hela kedjan: Matter, UniFi, kontots roll, skrivläge och automatisk synkronisering. Returnerar en status, en detalj och ett åtgärdstips per kontroll och skickar en sammanfattning som avisering. Ändrar ingenting.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationspost",
+          "description": "Den UniFi Matter Sync-post som ska kontrolleras. Krävs när fler än en post är konfigurerad."
+        }
+      }
+    },
+    "guide_sleepy_device": {
+      "name": "Guida tillägg av sovande enhet",
+      "description": "Kontrollerar att en sovande eller batteridriven enhet bekräftat saknas i UniFi och returnerar stegvisa instruktioner för att lägga till den för hand. Skrivskyddad: den öppnar inget parkopplingsfönster, hanterar aldrig en parkopplingskod och ändrar ingenting.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationspost",
+          "description": "Den UniFi Matter Sync-post som ska användas. Krävs när fler än en post är konfigurerad, om inte enhetens Thread-nätverk tillhör exakt en post."
+        },
+        "device_id": {
+          "name": "Enhet",
+          "description": "Den sovande Matter-enhet som ska läggas till för hand."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "matter_unavailable": {
+      "message": "Matter-integrationen eller dess klient är inte tillgänglig."
+    },
+    "confirm_required": {
+      "message": "Sätt confirm till true för att öppna ett parkopplingsfönster."
+    },
+    "device_not_matter": {
+      "message": "Den valda enheten är inte en Matter-nodenhet."
+    },
+    "commissioning_window_failed": {
+      "message": "Det gick inte att öppna parkopplingsfönstret."
+    },
+    "present_offline": {
+      "message": "UniFi listar en parkopplad nod för den här modellen som saknar aktiv Thread-klient. Lades inte till"
+    },
+    "orphan_surplus": {
+      "message": "UniFi listar redan {count} parkopplade noder av den här modellen utan aktiv Thread-klient. Kontrollera vilken enhet som saknas. Lades inte till automatiskt"
+    },
+    "node_list_unavailable": {
+      "message": "UniFis lista över Matter-noder är inte tillgänglig."
+    },
+    "missing_unconfirmed": {
+      "message": "Att enheten saknas i UniFi är inte bekräftat: andra enheter av den här modellen matchades via IPv6-adress, och den här enheten har ingen egen adressbevisning som utesluter UniFi. Den läggs aldrig till automatiskt. Kontrollera UniFi-gränssnittet och koppla den sedan manuellt eller dela den för hand."
+    },
+    "evidence_conflict": {
+      "message": "Den här enheten delar IPv6-adress med en UniFi-klient som inte kan paras ihop med den (annan tillverkar- eller modelltext, eller fler än en träff), så UniFi har den förmodligen. Den läggs aldrig till automatiskt. Kontrollera UniFi-gränssnittet och koppla den sedan manuellt i alternativen."
+    },
+    "missing_unconfirmed_name": {
+      "message": "Att enheten saknas i UniFi är inte bekräftat: en annan enhet av den här modellen matchades via namn eller en inlärd koppling, och namn kan vara ombytta. Den läggs aldrig till automatiskt. Kontrollera UniFi-gränssnittet och koppla den sedan manuellt eller dela den för hand."
+    },
+    "unifi_fabric_unconfirmed": {
+      "message": "Den här enheten har UniFis nätverksstruktur, och UniFis listor bevisar inte att UniFi har tappat den. Den läggs aldrig till automatiskt. Kontrollera först UniFis lista över Matter-enheter. Ta bara bort Ubiquitis nätverksstruktur om UniFi inte listar den här enheten."
+    },
+    "stale_unifi_fabric": {
+      "message": "Den här enheten har fortfarande UniFis nätverksstruktur, fast UniFi varken listar en Thread-klient eller en Matter-nod för den. Kontrollera först UniFis lista över Matter-enheter. Bara om enheten inte finns där tar du bort den inaktuella Ubiquiti-nätverksstrukturen i Home Assistant (enhetsmenyn, Hantera nätverksstrukturer) och kör sedan rapporten igen."
+    },
+    "commissioning_window_busy": {
+      "message": "Enheten är upptagen: ett parkopplingsfönster är redan öppet eller ett parkopplingsförsök pågår fortfarande ({error_class}). Vänta tills det är klart och försök igen. Inget skickades till UniFi."
+    },
+    "commissioning_window_pake": {
+      "message": "Enheten avvisade parkopplingsfönstrets parametrar ({error_class}). Inget skickades till UniFi."
+    },
+    "commissioning_window_not_open": {
+      "message": "Enheten rapporterar att inget parkopplingsfönster är öppet ({error_class}). Inget skickades till UniFi."
+    },
+    "commissioning_window_open_failed": {
+      "message": "Home Assistants Matter-server kunde inte öppna ett parkopplingsfönster ({error_class}). Inget skickades till UniFi."
+    },
+    "report_failed": {
+      "message": "Rapporten kunde inte skapas. Kontrollera reparationerna och loggen."
+    },
+    "not_loaded": {
+      "message": "UniFi Matter Sync är inte inläst."
+    },
+    "doctor_running": {
+      "message": "Installationskontrollen körs redan. Vänta på dess avisering."
+    },
+    "certificate_changed": {
+      "message": "UniFi-konsolens certifikat stämmer inte med det fästa fingeravtrycket."
+    },
+    "invalid_auth": {
+      "message": "UniFi avvisade inloggningsuppgifterna."
+    },
+    "cannot_connect": {
+      "message": "Det gick inte att ansluta till UniFi."
+    },
+    "write_mode_not_enabled": {
+      "message": "Skrivläget är report_only. Sätt skrivläget till api i alternativen för att lägga till enheter, eller använd dry_run: true."
+    },
+    "write_latched": {
+      "message": "Skrivläget stängdes av efter att UniFi svarade {reason} på Network {version}. Använd generate_share_code och lägg till enheter i UniFi-gränssnittet, eller välj skrivläget api i alternativen för att försöka igen."
+    },
+    "confirm_required_for_write": {
+      "message": "Sätt confirm till true tillsammans med dry_run: false för att lägga till enheter i UniFi."
+    },
+    "sync_in_progress": {
+      "message": "En synkronisering körs redan. Vänta tills den är klar."
+    },
+    "apply_failed": {
+      "message": "Skrivkörningen kunde inte slutföras. Kontrollera reparationerna och loggen."
+    },
+    "session_throttled": {
+      "message": "UniFi-sessionen har gått ut och en ny inloggning är begränsad. Försök igen om ungefär en minut."
+    },
+    "remove_fabric_disabled": {
+      "message": "Borttagning av inaktuella UniFi-nätverksstrukturer är avstängd. Slå först på 'Tillåt borttagning av inaktuella UniFi-nätverksstrukturer' i integrationens inställningar. Inget har ändrats."
+    },
+    "remove_fabric_confirm_required": {
+      "message": "Sätt dry_run till false och confirm till true för att ta bort den inaktuella UniFi-nätverksstrukturen. Inget har ändrats."
+    },
+    "remove_fabric_device_required": {
+      "message": "Ange exakt en Matter-enhet med device_id. Inget har ändrats."
+    },
+    "remove_fabric_ha_fabric_unknown": {
+      "message": "Home Assistants Matter-nätverksstruktur kunde inte identifieras, eller så har ingen rapport körts på den ännu. Kör rapporten en gång och försök sedan igen. Inget har ändrats."
+    },
+    "remove_fabric_unsupported": {
+      "message": "Den här Matter-servern kan inte läsa nätverksstrukturtabeller eller skicka kommandot RemoveFabric. Inget har ändrats."
+    },
+    "remove_fabric_untested_version": {
+      "message": "UniFi Network {version} är otestad. Slå först på 'Tillåt rapporter på en otestad UniFi Network-version'. Inget har ändrats."
+    },
+    "remove_fabric_unifi_unreadable": {
+      "message": "UniFis klientlista eller lista över Matter-noder kunde inte läsas, så det är inte bevisat att UniFi har tappat den här enheten. Inget har ändrats."
+    },
+    "remove_fabric_unavailable": {
+      "message": "Enheten är otillgänglig, så dess nätverksstrukturtabell kan inte läsas från enheten. Inget har ändrats."
+    },
+    "remove_fabric_sleepy": {
+      "message": "Enheten är sovande eller batteridriven. Den här åtgärden tar inte bort dess nätverksstruktur. Använd Hantera nätverksstrukturer i Home Assistant medan den är vaken. Inget har ändrats."
+    },
+    "remove_fabric_pending": {
+      "message": "Ett tilläggsförsök för den här enheten väntar fortfarande. Kontrollera UniFi-gränssnittet och rensa först det väntande försöket i inställningarna. Inget har ändrats."
+    },
+    "remove_fabric_add_record": {
+      "message": "Den här enheten har en tilläggspost, så UniFi kan fortfarande lista den. Kontrollera UniFi-gränssnittet och rensa först tilläggsposten i inställningarna. Inget har ändrats."
+    },
+    "remove_fabric_table_unknown": {
+      "message": "Enhetens nätverksstrukturtabell kunde inte läsas från enheten just nu, eller innehåller en post som inte går att läsa. Inget har ändrats."
+    },
+    "remove_fabric_not_stale": {
+      "message": "En ny kontroll hittar den här enheten i tillståndet {state}, inte stale_unifi_fabric. Bara en enhet som har UniFis nätverksstruktur medan UniFi bevisligen har tappat den kan komma i fråga. Inget har ändrats."
+    },
+    "remove_fabric_own_unknown": {
+      "message": "Home Assistants egen nätverksstruktur kunde inte identifieras med säkerhet på den här enheten. Inget har ändrats."
+    },
+    "remove_fabric_none": {
+      "message": "Enhetens nätverksstrukturtabell innehåller ingen nätverksstruktur med UniFis tillverkar-id 5587. Inget har ändrats."
+    },
+    "remove_fabric_several": {
+      "message": "Enhetens nätverksstrukturtabell innehåller fler än en nätverksstruktur med UniFis tillverkar-id 5587, så det är oklart vilken som är inaktuell. Kontrollera den i Home Assistant (enhetsmenyn, Hantera nätverksstrukturer). Inget har ändrats."
+    },
+    "entry_ambiguous": {
+      "message": "Fler än en UniFi Matter Sync-post är konfigurerad och det är oklart vilken som ska användas. Välj konfigurationspost i åtgärden. Inget har ändrats."
+    },
+    "entry_not_found": {
+      "message": "Den valda konfigurationsposten är inte en UniFi Matter Sync-post. Inget har ändrats."
+    },
+    "write_running_elsewhere": {
+      "message": "En annan UniFi Matter Sync-post lägger till eller ändrar en enhet just nu. Bara en körs åt gången. Försök igen när den är klar."
+    },
+    "thread_scope_required": {
+      "message": "Fler än en UniFi-post är konfigurerad och den här posten har inget Thread-nätverk. Den bara rapporterar tills du väljer dess Thread-nätverk med Konfigurera om. Inget har ändrats."
+    },
+    "thread_scope_shared": {
+      "message": "En annan UniFi-post har samma Thread-nätverk som den här posten, så det är oklart vilken konsol en enhet tillhör. Ge varje post sitt eget Thread-nätverk med Konfigurera om. Inget har ändrats."
+    },
+    "remove_fabric_out_of_scope": {
+      "message": "Den här posten ansvarar inte för enheten: den finns i ett annat Thread-nätverk, eller så kan fler än en UniFi-post äga den. Använd posten för enhetens Thread-nätverk. Inget har ändrats."
+    }
+  },
+  "issues": {
+    "matter_unavailable": {
+      "title": "Matter-integrationen är inte tillgänglig",
+      "description": "UniFi Matter Sync kunde inte nå Matter-klienten i Matter-integrationen. Den förblir i läget bara rapportering och gör ingenting förrän Matter är tillgänglig igen."
+    },
+    "certificate_changed": {
+      "title": "UniFi-konsolens certifikat har ändrats ({entry})",
+      "description": "UniFi-konsolens certifikat stämmer inte längre med det fästa fingeravtrycket. Ingen anslutning görs. Autentisera integrationen igen och jämför det nya fingeravtrycket med webbläsaren innan du bekräftar det."
+    },
+    "untested_version": {
+      "title": "Otestad UniFi Network-version ({entry})",
+      "description": "UniFi Network {version} har inte testats med den här integrationen (testade: {tested}). Rapporter och skrivning är pausade tills du slår på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
+    },
+    "write_unsupported": {
+      "title": "UniFis skrivläge har stängts av ({entry})",
+      "description": "Skrivläget är avstängt för den här posten ({reason}, UniFi Network {version}). Orsaker: http_403, http_404 eller http_405 (UniFi nekade tillägget), unexpected_response eller unknown_status följt av statusnamnet (UniFi svarade på ett sätt som den här versionen inte förstår), store_reset (de lokala tilläggsposterna är borta, så en enhet kan läggas till två gånger), matter_fabric_changed (Home Assistants Matter-nätverksstruktur har ändrats, till exempel efter en återställning av Matter-servern. De sparade kopplingarna och tilläggsposterna tillhör den gamla nätverksstrukturen och tillämpas inte längre, så kontrollera i UniFi Network-gränssnittet vilka enheter UniFi redan har). Integrationen förblir i läget bara rapportering. Använd generate_share_code och lägg till enheter i UniFi Network-gränssnittet. När du har kontrollerat orsaken väljer du skrivläget api i alternativen för att försöka igen."
+    },
+    "auto_sync_paused": {
+      "title": "Automatiska tillägg pausade ({entry})",
+      "description": "Ett automatiskt tillägg slutade med {reason} (kod {code}), så automatiska tillägg är pausade. Automatiska rapporter fortsätter att köras och inget annat ändras. En misslyckad enhet förblir också blockerad enligt de vanliga reglerna för väntande försök. Kontrollera enheten och UniFi Network-gränssnittet. För att återuppta öppnar du integrationens alternativ, Inställningar, slår på Automatisk synkronisering igen (den visas som av under pausen) och sparar. Om du sparar inställningarna med Automatisk synkronisering av behålls pausen."
+    },
+    "untested_version_write": {
+      "title": "Skrivning pausad på otestad UniFi Network-version ({entry})",
+      "description": "UniFi Network {version} har inte testats med skrivläget (testade: {tested}). Ingen enhet läggs till förrän du slår på 'Tillåt skrivning på en otestad UniFi Network-version' i alternativen. Inställningen stängs av av sig själv när den upptäckta versionen ändras."
+    },
+    "missing_device": {
+      "title": "Matter-enhet saknas i UniFi ({entry})",
+      "description": "{name} ({model}) är känd av Home Assistant men inte av UniFi. Lägg till den i UniFi Network-appen, eller använd sync-tjänsten i skrivläge. Det här ärendet försvinner när nästa rapport hittar den i UniFi."
+    },
+    "missing_summary": {
+      "title": "Fler Matter-enheter saknas i UniFi ({entry})",
+      "description": "{count} fler Matter-enheter saknas i UniFi än vad som listas som separata ärenden. Se rapportaviseringen eller sensorn Saknas i UniFi för hela listan."
+    },
+    "thread_scope_required": {
+      "title": "Thread-nätverk inte valt ({entry})",
+      "description": "Fler än en UniFi-post är konfigurerad och den här posten har inget Thread-nätverk. Home Assistant har en enda Matter-nätverksstruktur för alla konsoler, så en enhet som den här konsolen inte listar kan tillhöra en annan konsol. Tills ett Thread-nätverk har valts rapporterar den här posten inte enheter som saknade, lägger inte till något och dess automatiska synkronisering kör bara rapporter. Öppna integrationen, välj Konfigurera om och välj den här konsolens Thread-nätverk."
+    },
+    "thread_scope_shared": {
+      "title": "Thread-nätverk delas av två poster ({entry})",
+      "description": "En annan UniFi-post har samma Thread-nätverk som den här posten, så det är oklart vilken konsol en enhet i det hör till. Ingen av posterna rapporterar de enheterna som saknade eller lägger till dem. Öppna integrationen, välj Konfigurera om och ge varje post sitt eget Thread-nätverk."
+    }
+  },
+  "selector": {
+    "auto_sync_interval": {
+      "options": {
+        "15": "15 minuter",
+        "60": "1 timme",
+        "360": "6 timmar",
+        "1440": "24 timmar"
+      }
+    },
+    "write_mode": {
+      "options": {
+        "report_only": "Bara rapportering (skriver aldrig)",
+        "api": "API (skyddade tillägg via sync-tjänsten)"
+      }
+    },
+    "thread_client": {
+      "options": {
+        "unmapped_choice": "(ingen manuell koppling)"
+      }
+    },
+    "thread_network": {
+      "options": {
+        "all_thread_networks": "Alla Thread-nätverk (ingen avgränsning)"
+      }
+    }
+  }
+}
