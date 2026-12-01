@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.update_coordinator import UpdateFailed
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -103,3 +105,36 @@ async def test_real_client_factory_uses_dedicated_session(hass: HomeAssistant) -
     kwargs = create.call_args.kwargs
     assert kwargs["cookie_jar"].__class__.__name__ == "CookieJar"
     assert "verify_ssl" not in kwargs
+
+
+async def test_setup_failure_after_login_closes_the_client(
+    hass: HomeAssistant, matter_entry: MockConfigEntry, config_entry: MockConfigEntry
+) -> None:
+    client = FakeUnifiClient()
+    with patch(
+        "custom_components.unifi_matter_sync.MappingStore.async_load",
+        AsyncMock(side_effect=ValueError("corrupt storage")),
+    ):
+        await _setup_with(hass, config_entry, client)
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert "login" in client.calls
+    assert client.closed
+
+
+async def test_coordinators_are_named_per_entry_and_errors_are_translated(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    runtime = setup_integration.runtime_data
+    assert setup_integration.entry_id in runtime.coordinator.name
+    assert setup_integration.entry_id in runtime.health.name
+    with patch.object(
+        runtime.sync_manager,
+        "async_plan",
+        AsyncMock(side_effect=HomeAssistantError("x")),
+    ):
+        await runtime.coordinator.async_refresh()
+    err = runtime.coordinator.last_exception
+    assert isinstance(err, UpdateFailed)
+    assert err.translation_domain == DOMAIN
+    assert err.translation_key == "update_failed"
+    assert err.translation_placeholders == {"error": "x"}

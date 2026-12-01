@@ -72,7 +72,11 @@ async def test_settings_without_matter_shows_the_form_and_saves(
     result = await _open_settings(hass, setup_integration)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "settings"
-    assert result["errors"] == {"base": "matter_devices_unavailable"}
+    # A note in the description, not a form error (nothing was submitted).
+    assert not result["errors"]
+    assert result["description_placeholders"]["notice"].startswith(
+        "The Matter device list is not available"
+    )
     # Stored keys are still shown, by node number.
     assert _select_options(result, OPT_IGNORED_DEVICES) == [
         {"value": "6", "label": "node 6"}
@@ -180,7 +184,10 @@ async def test_not_loaded_hides_the_clears_and_still_saves(
 ) -> None:
     result = await _open_settings(hass, retry_entry)
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "clears_need_loaded_entry"}
+    assert not result["errors"]
+    assert result["description_placeholders"]["notice"].startswith(
+        "The integration is not loaded"
+    )
     keys = _keys(result)
     assert OPT_CLEAR_PENDING not in keys
     assert OPT_CLEAR_ADD_RECORDS not in keys
