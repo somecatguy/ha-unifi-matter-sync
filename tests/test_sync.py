@@ -110,7 +110,7 @@ async def test_dry_run_report(
     create.assert_called_once()
     message = create.call_args.args[1]
     assert create.call_args.kwargs["notification_id"] == NOTIFICATION_ID
-    assert "| Device | Vendor / Model | State | Reason |" in message
+    assert "**Missing in UniFi (" in message
     assert "Globe lamp" in message
     assert "2 of 3 present; map manually in options" in message
     for forbidden in ("fd00:db8", "02:00:5e", "1000001", "FAKE", "192.0.2"):
