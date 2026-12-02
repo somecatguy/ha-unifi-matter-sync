@@ -67,15 +67,27 @@ _SCRUB = (
     re.compile(r"\d{4}-\d{2}-\d{2}[T ][0-9:.+]+"),
     re.compile(r"[0-9a-fA-F]{32}"),
     re.compile(r"[0-9A-HJKMNP-TV-Z]{26}"),
+    # Decimals, such as elapsed seconds: the fraction digits are random.
+    re.compile(r"\d*\.\d+"),
+    # Dashed UUIDs: a four digit group can equal a run of the code.
+    re.compile(
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    ),
 )
+# A leaked fragment of the code (the last four digits, a segment) shows up as a
+# short digit token. Longer tokens (epoch milliseconds, node ids) and digits
+# inside hex ids are random, so only a long shared run counts there.
+_SHORT_TOKEN = 8
+_LONG_RUN = 8
 
 
 def code_leaks(text: str, code: str = FAKE_MANUAL_CODE) -> list[str]:
     """Return every form of the fake code found in text.
 
     Checks the code itself, common formatted variants (4-3-4 with dashes or
-    spaces) and, after scrubbing random ids and timestamps, every run of 4 or
-    more consecutive digits of the code.
+    spaces) and, after scrubbing random ids and timestamps, every run of 4
+    digits of the code that stands alone as a short digit token and every run
+    of 8 digits anywhere.
     """
     found = []
     for form in (
@@ -88,9 +100,20 @@ def code_leaks(text: str, code: str = FAKE_MANUAL_CODE) -> list[str]:
     scrubbed = text
     for pattern in _SCRUB:
         scrubbed = pattern.sub(" ", scrubbed)
-    found.extend(
-        code[i : i + 4] for i in range(len(code) - 3) if code[i : i + 4] in scrubbed
-    )
+    short = [
+        token
+        for token in re.findall(r"[0-9A-Za-z]+", scrubbed)
+        if token.isdigit() and len(token) <= _SHORT_TOKEN
+    ]
+    runs = re.findall(r"\d+", scrubbed)
+    for i in range(len(code) - 3):
+        gram = code[i : i + 4]
+        if any(gram in token for token in short):
+            found.append(gram)
+    for i in range(len(code) - _LONG_RUN + 1):
+        gram = code[i : i + _LONG_RUN]
+        if any(gram in run for run in runs):
+            found.append(gram)
     return found
 
 

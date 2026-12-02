@@ -783,3 +783,21 @@ def test_f15_code_leak_helper_detects_fragments() -> None:
         code_leaks("2026-01-01T00:00:00.582604+00:00 0123456789abcdef0123456789abcdef")
         == []
     )
+
+
+def test_code_leak_helper_ignores_random_ids_and_timestamps() -> None:
+    """Issue 146: random ids and times must not look like a leaked fragment."""
+    for noise in (
+        "node 12a8260f-6041-4b2c-9d3e-0f1e2d3c4b5a done",  # dashed UUID groups
+        "ts 1796508260123 ms",  # epoch milliseconds
+        "id abc8260def and 6041abcd",  # digits inside a short hex id
+        "fabric 00000000000000AA site 5826x",
+    ):
+        assert code_leaks(noise) == [], noise
+
+
+def test_code_leak_helper_still_catches_standalone_fragments() -> None:
+    assert code_leaks("last four 6041")
+    assert code_leaks("masked *******6041")
+    assert code_leaks("value=58260 here")  # a longer fragment of the code
+    assert code_leaks("n 7391582604 n")  # ten digits of the code, one token
