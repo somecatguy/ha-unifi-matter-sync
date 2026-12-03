@@ -27,6 +27,9 @@ used while the toggle is on.
   is the normal guarded write run with **at most one device per run**. It
   uses exactly the same checks as a manual write run, see
   [Write mode](write-mode.md).
+- With **Sync Home Assistant names to UniFi** on, each run then renames the
+  differing UniFi nodes, see
+  [Name sync](name-sync.md#automatic-renaming).
 - A run is skipped quietly while a manual report, write run or share code is
   active. Runs never overlap, and a failing run never stops the schedule.
 - The sensor "Last automatic sync" shows when the last automatic run happened

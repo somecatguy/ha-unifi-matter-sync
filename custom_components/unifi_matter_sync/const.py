@@ -161,6 +161,7 @@ ATTR_MAX_DEVICES: Final = "max_devices"
 # Notification
 NOTIFICATION_ID: Final = "unifi_matter_sync_report"
 AUTO_NOTIFICATION_ID: Final = "unifi_matter_sync_auto_add"
+AUTO_NAMES_NOTIFICATION_ID: Final = "unifi_matter_sync_auto_names"
 DOCTOR_NOTIFICATION_ID: Final = "unifi_matter_sync_doctor"
 GUIDE_NOTIFICATION_ID: Final = "unifi_matter_sync_sleepy_guide"
 

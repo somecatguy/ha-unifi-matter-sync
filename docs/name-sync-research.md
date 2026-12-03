@@ -182,8 +182,9 @@ needed. What was built, against what was planned:
 - **Off by default.** An options flow setting, with a `data_description`
   that explains what is written. Changed after review by the maintainer:
   Home Assistant is the master, so it does overwrite a name set in UniFi.
-- **Never automatic.** (Built: no schedule.) Only a service, `unifi_matter_sync.sync_names`,
-  admin only, with a required `confirm` and a `dry_run` mode that returns a
+- **Never automatic.** Changed later by the maintainer: with `name_sync` on,
+  automatic sync runs rename too. The service `unifi_matter_sync.sync_names`
+  is admin only, with a required `confirm` and a `dry_run` mode that returns a
   preview (device, current UniFi name, proposed name) without sending
   anything.
 - **Per run.** Changed after review: a call renames every matched device

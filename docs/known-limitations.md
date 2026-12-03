@@ -95,8 +95,8 @@ what is unverified and what is known not to work.
   fabric. Any of these failing makes the action refuse or report `unknown`,
   never remove another fabric.
 - UniFi picks the name of an added device (an add request sends no name).
-  The opt in `sync_names` action ([Name sync](name-sync.md)) can copy the
-  Home Assistant name afterwards. **Name sync is verified only against
+  The opt in [Name sync](name-sync.md) can copy the Home Assistant name
+  afterwards. **Name sync is verified only against
   fakes.** The request is the maintainer's capture from the UniFi UI, but
   not verified by the integration on a console: UniFi's response body and
   status, the lowest account role, the maximum name length and allowed

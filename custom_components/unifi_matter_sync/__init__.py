@@ -17,6 +17,7 @@ from homeassistant.helpers.typing import ConfigType
 from .autosync import AutoSync
 from .card import async_register_card
 from .const import (
+    AUTO_NAMES_NOTIFICATION_ID,
     AUTO_NOTIFICATION_ID,
     DOCTOR_NOTIFICATION_ID,
     DOMAIN,
@@ -206,6 +207,7 @@ async def async_remove_entry(
     for notification_id in (
         NOTIFICATION_ID,
         AUTO_NOTIFICATION_ID,
+        AUTO_NAMES_NOTIFICATION_ID,
         DOCTOR_NOTIFICATION_ID,
         GUIDE_NOTIFICATION_ID,
     ):

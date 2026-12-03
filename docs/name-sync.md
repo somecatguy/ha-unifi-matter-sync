@@ -9,8 +9,8 @@ renames that UniFi node to the name you gave the device in Home Assistant.
 Home Assistant name whenever the two names differ, **also when you set the
 UniFi name by hand**. There is no "keep my UniFi name" switch. The old name of
 every renamed node is written to the log and to an event, so you can put it
-back by hand. It is **off by default**, never runs by itself and has no
-schedule. Tracked in
+back by hand. It is **off by default**. When on, it runs with every
+[automatic sync](automatic-sync.md) run and on demand. Tracked in
 [issue 12](https://github.com/somecatguy/ha-unifi-matter-sync/issues/12).
 
 **Verified against fakes only.** The request is the one rename the maintainer
@@ -36,7 +36,7 @@ Thread clients, Wi-Fi clients or areas, so those are not synced.
 
 In the integration settings, **Advanced and dangerous**:
 
-- **Allow copying Home Assistant names to UniFi** (`name_sync`), off by
+- **Sync Home Assistant names to UniFi** (`name_sync`), off by
   default. Needed for everything below. Turning it on asks for a confirmation
   that says Home Assistant will overwrite UniFi names. While it is on, every
   report shows a **Name sync preview** section; a report itself never renames
@@ -47,6 +47,20 @@ no write latch, a clear Thread network scope with more than one entry, and a
 tested UniFi Network version (or the separate untested write toggle). It takes
 the same process wide write lock as an add, so it never runs at the same time
 as an add, a share code or a fabric removal of any entry.
+
+## Automatic renaming
+
+With **Automatic sync** also on, every run renames all differing nodes after
+its report or add, with the same rules and checks as a real run of the action
+(no preview or `confirm`). A name changed in Home Assistant therefore reaches
+UniFi within one interval, and a name set by hand in UniFi is replaced at the
+next run. Without automatic sync nothing is renamed by itself.
+
+A run that may not write (write mode `report_only`, write latch, blocked
+scope, lock held) renames nothing. If a rename is `refused`, `not_changed` or
+`unknown`, automatic renaming pauses with a notification until the
+integration is reloaded, so the same name is not sent on every run. Automatic
+adds being paused does not pause renaming.
 
 ## Preview
 
@@ -139,7 +153,7 @@ Everything below is unknown. The code treats each as "stop and report".
 - Whether other Network versions than 11.0.104 behave the same.
 
 Not built: syncing areas (no UniFi field is known), renaming Thread clients or
-Wi-Fi clients, and any schedule. See [Name sync research](name-sync-research.md)
+Wi-Fi clients, and renaming at the moment a device is renamed. See [Name sync research](name-sync-research.md)
 for the sources and the capture steps that would settle the rest.
 
 ## Related
