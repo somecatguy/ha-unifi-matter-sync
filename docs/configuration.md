@@ -109,8 +109,8 @@ event and repair issues for missing devices in
   - **Allow reports on an untested UniFi Network version**: off by default.
   - **Allow writes on an untested UniFi Network version**: a separate toggle,
     off by default, bound to the first untested version it is used on.
-  - **Allow copying Home Assistant names to UniFi**: off by default. Needed
-    by the `sync_names` action. Home Assistant is then the master: matched
+  - **Sync Home Assistant names to UniFi**: off by default. Renames on every
+    automatic sync run, and is needed by the `sync_names` action. Home Assistant is then the master: matched
     UniFi Matter nodes get the Home Assistant name, replacing any name set in
     UniFi (write mode `api` also needed). While it is on, the report shows a
     name preview. See [Name sync](name-sync.md).

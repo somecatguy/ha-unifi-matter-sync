@@ -116,7 +116,7 @@ Ready made blueprints (with import buttons) and more examples are in
 ## The name event
 
 Event type: `unifi_matter_sync_name_synced`. Fired after every real name
-change attempt of the `sync_names` action ([Name sync](name-sync.md)), also
+change attempt of [Name sync](name-sync.md) (action or automatic run), also
 when UniFi refused it. Fields: `entry_id`, `node_id` (the UniFi Matter node
 id), `old` (the UniFi name before, or null), `new` (the name sent) and
 `result` (`renamed`, `not_changed`, `unknown` or `refused`). The names are

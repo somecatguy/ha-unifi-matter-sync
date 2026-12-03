@@ -147,7 +147,9 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
   overwrites UniFi names when it is on.** The `sync_names` action sets the
   name of each matched UniFi Matter node to the name of its Home Assistant
   device whenever the two differ, **also a name you set by hand in UniFi**.
-  It is off by default (**Allow copying Home Assistant names to UniFi**),
+  Automatic sync runs do the same without a preview or `confirm`, and pause
+  after a refused or unverified rename.
+  It is off by default (**Sync Home Assistant names to UniFi**),
   needs write mode `api`, the write latch and the process wide write lock
   like an add, shows a preview first, needs `confirm: true` for a real run,
   renames the nodes one after the other, reads the node list again before

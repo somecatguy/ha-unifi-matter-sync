@@ -14,9 +14,11 @@ import json
 import logging
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import aiohttp
+from homeassistant.components import persistent_notification
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 import pytest
@@ -30,6 +32,7 @@ from custom_components.unifi_matter_sync.const import (
     OPT_MANUAL_MAPPINGS,
     OPT_NAME_SYNC,
     WRITE_MODE_API,
+    WRITE_MODE_REPORT_ONLY,
 )
 from custom_components.unifi_matter_sync.models import (
     HaMatterNode,
@@ -534,7 +537,8 @@ async def test_real_run_renames_every_differing_device_in_order_and_reads_back(
     # The old names are in the log, for a revert by hand.
     assert caplog.text.count("'LAMPA G95 806lm'") >= 2
     await hass.async_block_till_done()
-    assert [e.data for e in seen] == [
+    # The listener runs in the executor, so arrival order is not guaranteed.
+    assert sorted((e.data for e in seen), key=lambda d: d["node_id"]) == [
         {
             "entry_id": name_entry.entry_id,
             "node_id": 2000000 + i,
@@ -841,3 +845,56 @@ def test_only_sync_manager_sends_a_name() -> None:
         if "async_set_matter_node_name(" in p.read_text() and p.parent.name != "unifi"
     ]
     assert callers == ["sync.py"]
+
+
+# --------------------------------------------------------------- automatic
+
+
+async def auto_run(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    await entry.runtime_data.auto_sync.async_run()
+    await hass.async_block_till_done()
+
+
+async def test_automatic_run_renames_when_the_option_is_on(
+    hass: HomeAssistant, name_entry: MockConfigEntry, fake_unifi: FakeUnifiClient
+) -> None:
+    await auto_run(hass, name_entry)
+    assert len(fake_unifi.name_calls) == 2
+    # Nothing differs any more: the next run sends nothing.
+    await auto_run(hass, name_entry)
+    assert len(fake_unifi.name_calls) == 2
+
+
+@pytest.mark.parametrize(
+    "change", [{OPT_NAME_SYNC: False}, {CONF_WRITE_MODE: WRITE_MODE_REPORT_ONLY}]
+)
+async def test_automatic_run_renames_nothing_when_not_allowed(
+    hass: HomeAssistant,
+    name_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    change: dict[str, Any],
+) -> None:
+    hass.config_entries.async_update_entry(
+        name_entry, options={**name_entry.options, **change}
+    )
+    await hass.async_block_till_done()
+    await auto_run(hass, name_entry)
+    assert fake_unifi.name_calls == []
+
+
+async def test_automatic_renaming_pauses_when_the_name_does_not_change(
+    hass: HomeAssistant, name_entry: MockConfigEntry, fake_unifi: FakeUnifiClient
+) -> None:
+    async def ignored(node_id: int, name: str) -> None:
+        fake_unifi.name_calls.append((node_id, name))
+
+    with patch.object(fake_unifi, "async_set_matter_node_name", ignored):
+        await auto_run(hass, name_entry)
+        sent = len(fake_unifi.name_calls)
+        assert sent
+        await auto_run(hass, name_entry)
+    assert len(fake_unifi.name_calls) == sent
+    assert any(
+        "auto_names" in key
+        for key in persistent_notification._async_get_or_create_notifications(hass)
+    )

@@ -10,8 +10,11 @@ when write mode is api, write mode is not latched and automatic adds are not
 paused; otherwise it is the plain read-only report. Any non-success outcome
 of an automatic add pauses automatic adds (persisted) and raises the
 auto_sync_paused repair issue; read-only reports keep running. Only class
-names are logged. Notifications and the sensor hold only names, outcome
-keywords, sanitized codes and counts, never a pairing code or an address.
+names are logged. With the name_sync option on, every run then also copies
+Home Assistant names to UniFi through the same guarded path as the sync_names
+action. A rename that is refused or does not verify pauses automatic renaming
+until the entry is reloaded, so the same name is not sent on every run.
+Notifications and the sensor hold only names, outcome keywords, sanitized codes and counts, never a pairing code or an address.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     AUTO_ADD_MIN_RUNS,
     AUTO_ADD_MIN_SPAN,
+    AUTO_NAMES_NOTIFICATION_ID,
     AUTO_NOTIFICATION_ID,
     AUTO_SYNC_FIRST_DELAY,
     AUTO_SYNC_INTERVAL_DEFAULT,
@@ -40,6 +44,7 @@ from .const import (
     DOMAIN,
     OPT_AUTO_SYNC,
     OPT_AUTO_SYNC_INTERVAL,
+    OPT_NAME_SYNC,
     READD_MIN_RUNS,
     WRITE_MODE_API,
 )
@@ -55,6 +60,7 @@ from .models import (
     SkipReason,
     SyncReport,
 )
+from .name_sync import NameResult
 from .unifi.api import UnifiAuthError, UnifiCertificateChanged
 
 if TYPE_CHECKING:
@@ -76,6 +82,11 @@ PAUSE_OUTCOMES = frozenset(
     }
 )
 AUTO_TITLE = "UniFi Matter Sync automatic add"
+AUTO_NAMES_TITLE = "UniFi Matter Sync automatic name sync"
+# Outcomes of a sent rename that stop automatic renaming.
+NAME_PAUSE_RESULTS = frozenset(
+    {NameResult.NOT_CHANGED, NameResult.UNKNOWN, NameResult.REFUSED}
+)
 # How long unload waits for a cancelled run to settle (store writes, and a
 # revoke of at most REVOKE_TIMEOUT when nothing was sent).
 SHUTDOWN_TIMEOUT = 15.0
@@ -297,6 +308,8 @@ class AutoSync:
         self._unsub_interval: CALLBACK_TYPE | None = None
         self._task: asyncio.Task[None] | None = None
         self._listeners: list[Callable[[], None]] = []
+        # Memory only, like the refusal latch of the name PUT.
+        self._names_paused = False
         self.state = AutoRunState()
 
     @property
@@ -431,7 +444,49 @@ class AutoSync:
             _LOGGER.warning("Automatic sync run failed: %s", type(err).__name__)
             self._finish("error", None)
             return
+        await self._async_sync_names()
         self._finish(result, report, devices, adds_off)
+
+    async def _async_sync_names(self) -> None:
+        """Copy names to UniFi when the option is on. Never raises."""
+        if self._names_paused or not self._entry.options.get(OPT_NAME_SYNC, False):
+            return
+        manager = self._entry.runtime_data.sync_manager
+        try:
+            report = await manager.async_sync_names(None, confirm=True, dry_run=False)
+        except ServiceValidationError as err:
+            # Writes not allowed, blocked or busy: nothing was sent, except
+            # for a refusal of the PUT itself.
+            if err.translation_key == "name_sync_refused":
+                self._pause_names(NameResult.REFUSED)
+            else:
+                _LOGGER.debug("Automatic name sync skipped: %s", err.translation_key)
+            return
+        except UnifiCertificateChanged:
+            self._reauth("certificate_changed")
+            return
+        except UnifiAuthError:
+            self._reauth("invalid_auth")
+            return
+        except Exception as err:  # noqa: BLE001 - a run must never break the timer
+            _LOGGER.warning("Automatic name sync failed: %s", type(err).__name__)
+            return
+        for change in report.changes:
+            if change.result in NAME_PAUSE_RESULTS:
+                self._pause_names(change.result)
+                return
+
+    def _pause_names(self, result: NameResult) -> None:
+        self._names_paused = True
+        _LOGGER.warning("Automatic name sync paused: %s", result.value)
+        ids = self._entry.runtime_data.sync_manager.ids
+        persistent_notification.async_create(
+            self._hass,
+            f"Automatic name sync is paused: {result.value}. Check the names in "
+            "the UniFi Network app, then reload the integration to try again.",
+            title=ids.notification_title(AUTO_NAMES_TITLE),
+            notification_id=ids.notification(AUTO_NAMES_NOTIFICATION_ID),
+        )
 
     def _reauth(self, reason: str) -> None:
         if reason == "certificate_changed":
