@@ -6,10 +6,12 @@ See the [compatibility matrix](compatibility.md) for what has been tested,
 what is unverified and what is known not to work.
 
 - **Matter internals are unverified on the target release.** The integration
-  reads `hass.config_entries.async_loaded_entries("matter")[0].runtime_data.adapter.matter_client`.
+  gets the Matter client with Home Assistant's public helper
+  `homeassistant.components.matter.helpers.get_matter(hass).matter_client`.
   This exists in the Home Assistant 2026.10.4 source used by the test harness,
-  but has not been verified against a live 2026.11.x install. If it is
-  missing, the integration fails closed with a repair issue.
+  but has not been verified against a live 2026.11.x install. If the Matter
+  integration is not loaded or the client is missing, the integration fails
+  closed with a repair issue.
 - **Commissioning window API** (live-sensitive, not yet verified live) is
   always `MatterClient.open_commissioning_window(node_id)` with default
   arguments (enhanced commissioning, 300 seconds, 1000 iterations in
