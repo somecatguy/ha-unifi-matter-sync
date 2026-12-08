@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -125,6 +126,67 @@ def add_ha_nodes(
         )
         result[node_id] = device.id
     return result
+
+
+@dataclass(frozen=True)
+class FakeChildDevice:
+    """The fields of a 2026.12 ChildDeviceEntry that matter_source may read.
+
+    The test harness runs an older Home Assistant without child devices, so
+    they are served by the fake_children fixture instead of the registry.
+    Like the real ones they are not in DeviceRegistry.devices.
+    """
+
+    id: str
+    identifiers: frozenset[tuple[str, str]]
+    parent_device_id: str | None
+    name: str | None = None
+    name_by_user: str | None = None
+
+
+def child_identifier(
+    node_id: int, endpoint: int = 1, fabric: str = FAKE_FABRIC
+) -> tuple[str, str]:
+    """Return the identifier HA 2026.12 gives a child device of a node."""
+    return ("matter", f"deviceid_{fabric}-{node_id:016X}-MatterNodeDevice-{endpoint}")
+
+
+@pytest.fixture
+def fake_children(hass: HomeAssistant) -> Iterator[dict[str, FakeChildDevice]]:
+    """Let DeviceRegistry.async_get return the fake child devices added here."""
+    registry = dr.async_get(hass)
+    children: dict[str, FakeChildDevice] = {}
+    original = registry.async_get
+
+    def _get(device_id: str, *args: Any, **kwargs: Any) -> Any:
+        if device_id in children:
+            return children[device_id]
+        return original(device_id, *args, **kwargs)
+
+    with patch.object(registry, "async_get", side_effect=_get):
+        yield children
+
+
+def add_child(
+    children: dict[str, FakeChildDevice],
+    parent_device_id: str | None,
+    node_id: int,
+    endpoint: int = 1,
+    *,
+    identifier: tuple[str, str] | None = None,
+    name: str = "Socket 1",
+) -> str:
+    """Add a fake child device and return its device id."""
+    device_id = f"child{len(children)}"
+    children[device_id] = FakeChildDevice(
+        id=device_id,
+        identifiers=frozenset(
+            {identifier or child_identifier(node_id, endpoint)},
+        ),
+        parent_device_id=parent_device_id,
+        name=name,
+    )
+    return device_id
 
 
 @pytest.fixture

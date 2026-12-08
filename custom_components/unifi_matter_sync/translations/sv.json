@@ -505,6 +505,9 @@
     "remove_fabric_device_required": {
       "message": "Ange exakt en Matter-enhet med device_id. Inget har ändrats."
     },
+    "remove_fabric_child_device": {
+      "message": "Den valda enheten är en del av en Matter-enhet, till exempel ett uttag på en grenkontakt. Att ta bort en fabric påverkar hela enheten, så välj huvudenheten i stället. Inget har ändrats."
+    },
     "remove_fabric_ha_fabric_unknown": {
       "message": "Home Assistants Matter-fabric kunde inte identifieras, eller så har ingen rapport körts på den ännu. Kör rapporten en gång och försök sedan igen. Inget har ändrats."
     },

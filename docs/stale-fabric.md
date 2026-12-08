@@ -228,6 +228,11 @@ device, when it fails:
   loops or retries.
 - **One thing at a time.** Refused while a report, write run or share code
   holds the lock, and holds that lock itself.
+- **The node device itself.** A child device (Home Assistant 2026.12 and
+  later, for example one socket of a power strip) is refused with "select
+  the main device instead", never resolved to its node, because the removal
+  acts on the whole device. A bridged device is refused as not a Matter node
+  device.
 - **Home Assistant's fabric known.** The device must belong to Home
   Assistant's current Matter fabric (its compressed fabric id), and the
   stored records must be bound to that fabric (run a report once first).

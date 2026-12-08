@@ -56,7 +56,10 @@ what `matter_source.py` relies on:
   objects.
 - Our device registry identifier pattern parses exactly what
   `get_node_device_identifier(server_info, node_id)` builds, and skips bridged
-  endpoint devices.
+  endpoint devices. The child device pattern (issue 159) is checked against
+  `get_child_device_identifier`, which only exists from Home Assistant
+  2026.12 on: with the older core of the test harness that test skips, and
+  child devices are covered by fakes in `tests/test_child_devices.py`.
 - `MatterClient.get_nodes` is a plain method, `get_matter_fabrics(node_id)`,
   `open_commissioning_window(node_id)` (all other parameters defaulted) and
   `send_device_command(node_id, endpoint_id, command, timed_request_timeout_ms)`

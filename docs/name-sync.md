@@ -114,7 +114,9 @@ response_variable: renamed
 ```
 
 - **All differing nodes, one after the other**, under the write lock, or only
-  the device you name with `device_id`.
+  the device you name with `device_id`. A child device (Home Assistant
+  2026.12 and later, for example one socket of a power strip) stands for its
+  node: the name sent is the node device's name, never the child's.
 - The node list is read again before each request. If a node changed since
   the plan so it no longer differs, it is skipped (`changed_since_preview`).
 - Each request is sent once and **never retried**, whatever the answer. The

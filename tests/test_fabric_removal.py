@@ -73,7 +73,7 @@ from custom_components.unifi_matter_sync.unifi.api import (
     UnifiThreadClient,
 )
 
-from .conftest import add_ha_nodes
+from .conftest import FakeChildDevice, add_child, add_ha_nodes
 from .fakes import (
     FAKE_FABRIC,
     FAKE_LABEL,
@@ -1437,6 +1437,37 @@ async def test_refuses_device_of_another_fabric_or_not_matter(
     )
     await _refused(hass, "device_not_matter", device_id="no-such-device", confirm=False)
     _nothing_sent(fake_matter_client)
+
+
+async def test_refuses_child_device_and_bridged_device(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    matter_entry: MockConfigEntry,
+    stale_device: str,
+    fake_children: dict[str, FakeChildDevice],
+    fake_matter_client: RemovalMatterClient,
+) -> None:
+    """Issue 159: a child device (2026.12) is refused, never resolved to its
+    node, because the removal is irreversible and acts on the whole node."""
+    child = add_child(fake_children, stale_device, STALE)
+    assert matter_source.node_id_for_device(hass, child) == STALE
+    for data in ({"dry_run": False, "confirm": True}, {"confirm": False}):
+        err = await _refused(
+            hass, "remove_fabric_child_device", device_id=child, **data
+        )
+        assert not _leaks(str(err))
+    bridged = dr.async_get(hass).async_get_or_create(
+        config_entry_id=matter_entry.entry_id,
+        identifiers={("matter", f"deviceid_{FAKE_FABRIC}-{STALE:016X}-2")},
+        name="Bridged twin",
+    )
+    await _refused(
+        hass, "device_not_matter", device_id=bridged.id, dry_run=False, confirm=True
+    )
+    _nothing_sent(fake_matter_client)
+    # The node device itself is still accepted.
+    response = await _remove(hass, device_id=stale_device, confirm=False)
+    assert response["result"] == "would_remove"
 
 
 async def test_refuses_device_not_in_node_list(

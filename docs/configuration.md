@@ -193,6 +193,17 @@ data:
 response_variable: report
 ```
 
+Which device to pick for `device_id`: the Matter node device. From Home
+Assistant 2026.12 on, the Matter integration can split one device into child
+devices, for example one per socket of a power strip. A child device stands
+for its whole node: the report, an add, a share code, the sleepy device guide
+and name sync act on the node, and the name used is always the node device's
+name, never the child's. `remove_stale_fabric` refuses a child device (it
+cannot be undone, so pick the main device on purpose). A bridged device
+(a device behind a Matter bridge) is refused by every action, because
+acting on it would act on the whole bridge. Child devices are handled from
+the Home Assistant source, not yet verified on a live 2026.12 install.
+
 ### `unifi_matter_sync.sync`
 
 Report (dry run, the default):
