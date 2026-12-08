@@ -788,3 +788,70 @@ async def test_n1_uncertain_outcomes_keep_post_sent(post_response: Any) -> None:
     )
     assert result.status is AddStatus.TIMEOUT
     assert attempt.post_sent is True
+
+
+# ------------------------------------------------- Network 11.1 node statuses
+
+
+@pytest.mark.parametrize("status", ["PROVISIONING", "UNVERIFIED"])
+async def test_unfinished_node_blocks_a_new_add(status: str) -> None:
+    session = FakeSession([login_ok(), history(node(status))])
+    with pytest.raises(UnifiAddInProgress):
+        await make(session, Clock()).async_add_matter_device(share(), "n")
+    assert posts(session) == []
+
+
+async def test_poll_through_provisioning_succeeds() -> None:
+    session = FakeSession(
+        [
+            login_ok(),
+            history(),
+            FakeResponse(202, node("QUEUED")),
+            history(node("QUEUED")),
+            history(node("PROVISIONING")),
+            history(node("COMMISSIONED")),
+        ]
+    )
+    result = await make(session, Clock()).async_add_matter_device(share(), "n")
+    assert result.status is AddStatus.COMMISSIONED
+
+
+async def test_unverified_until_the_deadline_is_a_timeout() -> None:
+    session = FakeSession(
+        [login_ok(), history(), FakeResponse(202, node())]
+        + [history(node("UNVERIFIED")) for _ in range(20)]
+    )
+    result = await make(session, Clock()).async_add_matter_device(share(seconds=0), "n")
+    assert result.status is AddStatus.TIMEOUT
+    assert result.node_id == 1000099
+
+
+@pytest.mark.parametrize(
+    ("status", "sent_code", "code", "latch"),
+    [
+        ("REMOVED", None, "NODE_REMOVED", None),
+        ("FAILED", "NO_SETUP_CODE", "NO_SETUP_CODE", "no_setup_code"),
+        (
+            "FAILED",
+            "MATTER_CONTROLLER_UNREACHABLE",
+            "MATTER_CONTROLLER_UNREACHABLE",
+            None,
+        ),
+    ],
+)
+async def test_ended_node_error_code_and_latch(
+    status: str, sent_code: str | None, code: str, latch: str | None
+) -> None:
+    session = FakeSession(
+        [
+            login_ok(),
+            history(),
+            FakeResponse(202, node()),
+            history(node(status, client_id=None, error_code=sent_code)),
+        ]
+    )
+    with pytest.raises(UnifiCommissioningFailed) as err:
+        await make(session, Clock()).async_add_matter_device(share(), "n")
+    assert err.value.error_code == code
+    assert err.value.latch_reason == latch
+    assert len(posts(session)) == 1

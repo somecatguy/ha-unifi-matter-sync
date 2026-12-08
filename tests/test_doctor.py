@@ -901,3 +901,20 @@ def test_render_shows_hints_only_for_findings() -> None:
     assert "Overall: **warning**" in text
     assert overall([checks[2]]) is CheckStatus.OK
     assert timedelta(seconds=BUDGET) <= timedelta(minutes=2)
+
+
+async def test_checked_version_is_ok_and_says_so(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    with (
+        patch.object(doctor, "TESTED_NETWORK_VERSIONS", frozenset()),
+        patch.object(
+            doctor, "CONTRACT_CHECKED_NETWORK_VERSIONS", frozenset({"11.0.104"})
+        ),
+    ):
+        response = await _run(hass)
+    check = _by_key(response)["network_version"]
+    assert check["status"] == "ok"
+    assert "was checked automatically" in check["detail"]
+    assert "not tested on it" in check["detail"]
+    assert check["docs"].endswith("compatibility.md#checked-automatically")

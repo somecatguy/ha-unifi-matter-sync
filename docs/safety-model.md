@@ -40,7 +40,10 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
   error codes are reduced to `[A-Z0-9_]` (anything else becomes `OTHER`)
   before they are logged or shown. Tests check this at DEBUG level and on
   every error path.
-- **Version gate.** Only UniFi Network 11.0.104 has been tested. Any other
+- **Version gate.** UniFi Network 11.0.104 has been tested with real
+  devices. The versions listed under
+  [Checked automatically](compatibility.md#checked-automatically) passed the
+  automatic API checks; adding a real device is not proven on them. Any other
   version creates a repair issue and pauses reports until you enable "Allow
   reports on an untested UniFi Network version". Writes on an untested
   version need a second, separate toggle, "Allow writes on an untested UniFi
