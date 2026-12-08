@@ -200,7 +200,7 @@ async def test_bundle_has_counts_and_states(
     await hass.services.async_call("unifi_matter_sync", "sync", {}, blocking=True)
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
     versions = diag["versions"]
-    assert versions["integration"] == "1.4.0"
+    assert versions["integration"] == "1.4.1"
     assert versions["home_assistant"]
     assert versions["unifi_network"] == "11.0.104"
     settings = diag["settings"]
