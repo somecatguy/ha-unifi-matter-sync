@@ -12,6 +12,7 @@ there they must run (the CI log shows them as passed, not skipped).
 
 from __future__ import annotations
 
+import annotationlib
 import dataclasses
 import importlib
 import inspect
@@ -109,6 +110,14 @@ async def test_get_matter_client_reads_real_entry_data(hass: HomeAssistant) -> N
     loaded.assert_called_once_with("matter")
 
 
+async def test_get_matter_not_loaded_is_guarded(hass: HomeAssistant) -> None:
+    """get_matter raises IndexError without a loaded entry; we return None."""
+    with patch.object(hass.config_entries, "async_loaded_entries", return_value=[]):
+        with pytest.raises(IndexError):
+            ha_helpers.get_matter(hass)
+        assert matter_source.peek_matter_client(hass) is None
+
+
 def test_ha_matter_domain_constant() -> None:
     """The domain we look up is the domain of the real component."""
     from homeassistant.components.matter import const
@@ -130,6 +139,49 @@ def test_ha_device_identifier_format() -> None:
     match = matter_source._NODE_IDENTIFIER.match(identifier)
     assert match is not None
     assert int(match.group("node"), 16) == 0x2A
+
+
+@pytest.mark.parametrize(
+    ("fabric", "node_id"),
+    [(0xABCDEF0123456789, 0x2A), (1, 1), (2**64 - 1, 2**64 - 1)],
+)
+def test_identifier_pattern_matches_get_node_device_identifier(
+    fabric: int, node_id: int
+) -> None:
+    """Our pattern parses exactly what HA's public helper builds for a node."""
+    server_info = SimpleNamespace(compressed_fabric_id=fabric)
+    domain, identifier = ha_helpers.get_node_device_identifier(server_info, node_id)
+    assert domain == matter_source.MATTER_DOMAIN
+    match = matter_source._NODE_IDENTIFIER.match(identifier)
+    assert match is not None
+    # The fabric as _server_fabric formats it, so stored scopes keep matching.
+    client = SimpleNamespace(server_info=server_info)
+    assert match.group("fabric").upper() == matter_source._server_fabric(client)
+    assert int(match.group("node"), 16) == node_id
+
+
+def test_identifier_pattern_skips_bridged_endpoint_devices() -> None:
+    """A bridged endpoint's device id is not a node identifier for us."""
+    server_info = SimpleNamespace(compressed_fabric_id=0xABCDEF0123456789)
+    endpoint = SimpleNamespace(
+        node=SimpleNamespace(node_id=0x2A, get_compose_parent=lambda _ep: None),
+        endpoint_id=3,
+        is_bridged_device=True,
+    )
+    device_id = ha_helpers.get_device_id(server_info, endpoint)
+    assert device_id.endswith("-3")
+    assert matter_source._NODE_IDENTIFIER.match(f"deviceid_{device_id}") is None
+
+
+def test_ha_helper_signatures() -> None:
+    """get_matter(hass) and get_node_device_identifier(server_info, node_id)."""
+    fmt = annotationlib.Format.STRING
+    get_matter = inspect.signature(ha_helpers.get_matter, annotation_format=fmt)
+    assert list(get_matter.parameters) == ["hass"]
+    identifier = inspect.signature(
+        ha_helpers.get_node_device_identifier, annotation_format=fmt
+    )
+    assert list(identifier.parameters) == ["server_info", "node_id"]
 
 
 def test_ha_open_window_call_matches_ours() -> None:

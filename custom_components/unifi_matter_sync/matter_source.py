@@ -5,7 +5,7 @@ its client is missing, a translated HomeAssistantError is raised and a repair
 issue is created, so the integration stays in report-only mode.
 
 Accessed internals (unverified on the target HA version, see README):
-- hass.config_entries.async_loaded_entries("matter")[0].runtime_data.adapter.matter_client
+- homeassistant.components.matter.helpers.get_matter(hass).matter_client
 - MatterClient.get_nodes(), MatterClient.open_commissioning_window(node_id),
   always with default arguments (believed, not verified, to be what Home
   Assistant's own share button uses; live-sensitive, not yet verified live)
@@ -49,6 +49,7 @@ import logging
 import re
 from typing import Any, Final, NoReturn
 
+from homeassistant.components.matter.helpers import get_matter
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
@@ -248,8 +249,8 @@ def peek_matter_client(hass: HomeAssistant) -> Any:
     """Return the Matter client, or None. Never raises, never touches issues."""
     client: Any = None
     try:
-        entries = hass.config_entries.async_loaded_entries(MATTER_DOMAIN)
-        client = entries[0].runtime_data.adapter.matter_client
+        # get_matter raises IndexError when no Matter entry is loaded.
+        client = get_matter(hass).matter_client
     except AttributeError, IndexError, KeyError:
         client = None
     if client is None or not callable(getattr(client, "get_nodes", None)):

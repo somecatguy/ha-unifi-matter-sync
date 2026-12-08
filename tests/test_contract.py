@@ -132,6 +132,16 @@ def test_matter_internals_only_in_matter_source() -> None:
         assert "homeassistant.components.matter" not in text, path
 
 
+def test_no_matter_runtime_data_access() -> None:
+    # Another integration's runtime_data is private: the Matter client comes
+    # from the public get_matter helper (asked for in the HACS review).
+    for path in PACKAGE.rglob("*.py"):
+        assert "runtime_data.adapter" not in path.read_text(), path
+    source = (PACKAGE / "matter_source.py").read_text()
+    assert "runtime_data" not in source
+    assert "from homeassistant.components.matter.helpers import get_matter" in source
+
+
 def test_matching_is_pure() -> None:
     text = (PACKAGE / "matching.py").read_text()
     assert "homeassistant" not in text
