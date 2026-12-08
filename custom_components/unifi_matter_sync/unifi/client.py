@@ -943,7 +943,7 @@ class UnifiClient:
         Before the POST: UnifiInvalidSetupCode (bad code, nothing sent),
         UnifiAddInProgress, UnifiWriteUnsupported (403, 404, 405) and the
         usual connection and auth errors. After the POST may have been
-        accepted: UnifiCommissioningFailed for a FAILED node, and
+        accepted: UnifiCommissioningFailed for a FAILED or REMOVED node, and
         UnifiAddOutcomeUnknown for every other error. Returns COMMISSIONED, or
         TIMEOUT once the window plus 30 s has passed. Nothing is ever deleted.
         """
@@ -1051,7 +1051,7 @@ class UnifiClient:
         latch_reason: str | None,
         code_tag: str | None = None,
     ) -> AddResult:
-        """Poll the node list until COMMISSIONED, FAILED or the deadline.
+        """Poll the node list until COMMISSIONED, FAILED, REMOVED or the deadline.
 
         Without a node id from the add response, a new node is adopted only
         when its masked setup code ends in the digits of the code just sent
@@ -1096,10 +1096,15 @@ class UnifiClient:
                         status=AddStatus.COMMISSIONED,
                         latch_reason=latch_reason,
                     )
-                if node.status == endpoints.NODE_STATUS_FAILED:
-                    raise UnifiCommissioningFailed(
-                        node.error_code, node.node_id, latch_reason
-                    )
+                if node.status in endpoints.NODE_STATUSES_ENDED:
+                    code = node.error_code
+                    if code is None and node.status == endpoints.NODE_STATUS_REMOVED:
+                        code = endpoints.ERROR_NODE_REMOVED
+                    if code == endpoints.ERROR_NO_SETUP_CODE:
+                        # UniFi did not find the code in the add body: the
+                        # request contract changed and every add would fail.
+                        latch_reason = latch_reason or endpoints.LATCH_NO_SETUP_CODE
+                    raise UnifiCommissioningFailed(code, node.node_id, latch_reason)
             if self._clock() >= deadline:
                 return AddResult(
                     success=False,

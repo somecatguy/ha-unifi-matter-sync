@@ -29,10 +29,11 @@ Addresses are evidence only and never appear in a result.
 Last, a MISSING node whose own fabric table still holds UniFi's fabric is
 never added. It becomes STALE_UNIFI_FABRIC only when the absence from UniFi is
 reliable: the node list was read in this run, every node record that is not
-FAILED belongs to a matched client, the run has no unresolved conflict, the
-node is confirmed missing and no unmatched client could be it. Otherwise it is
-missing_unconfirmed with a message that never tells the user to remove a
-fabric before checking UniFi. An unreadable fabric table changes nothing.
+FAILED or REMOVED belongs to a matched client, the run has no unresolved
+conflict, the node is confirmed missing and no unmatched client could be it.
+Otherwise it is missing_unconfirmed with a message that never tells the user to
+remove a fabric before checking UniFi. An unreadable fabric table changes
+nothing.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ from .models import (
     SkipReason,
 )
 from .unifi.api import MatterNode, UnifiThreadClient
-from .unifi.endpoints import NODE_STATUS_COMMISSIONED, NODE_STATUS_FAILED
+from .unifi.endpoints import NODE_STATUS_COMMISSIONED, NODE_STATUSES_ENDED
 
 VENDOR_ALIASES: Mapping[str, str] = {
     "ikea of sweden": "ikea",
@@ -275,7 +276,8 @@ def orphan_models(
     counted only beyond the live clients of the same model that no node
     record references (the model of a client is its own model text or the
     model of the HA node it matched, from `client_models`). Nodes without a
-    device name are ignored. FAILED and in progress nodes are not presence.
+    device name are ignored. Ended (FAILED, REMOVED) and in progress nodes are
+    not presence.
     """
     clients = list(clients)
     live = {str(c.thread_client_id) for c in clients}
@@ -776,7 +778,7 @@ class _AbsenceEvidence:
         thread = other = False
         matched = {str(cid) for cid in consumed}
         for unifi_node in node_list or ():
-            if unifi_node.status == NODE_STATUS_FAILED:
+            if unifi_node.status in NODE_STATUSES_ENDED:
                 continue
             cid = unifi_node.client_id
             if cid is not None and str(cid) in matched:

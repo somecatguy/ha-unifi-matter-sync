@@ -60,7 +60,7 @@ from .unifi.api import (
     UnifiWriteUnsupported,
 )
 from .unifi.client import normalize_fingerprint
-from .unifi.endpoints import TESTED_NETWORK_VERSIONS
+from .unifi.endpoints import CONTRACT_CHECKED_NETWORK_VERSIONS, TESTED_NETWORK_VERSIONS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -498,6 +498,17 @@ class _Doctor:
                 "network_version",
                 CheckStatus.OK,
                 f"UniFi Network {version} is a tested version.",
+            )
+            return
+        if info.version in CONTRACT_CHECKED_NETWORK_VERSIONS:
+            self._add(
+                "network_version",
+                CheckStatus.OK,
+                f"UniFi Network {version} was checked automatically: reads, "
+                "statuses and the add request behave as on a tested version. "
+                "Adding a real device was not tested on it.",
+                None,
+                "compatibility.md#checked-automatically",
             )
             return
         options = self._entry.options

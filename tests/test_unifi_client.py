@@ -19,12 +19,14 @@ from custom_components.unifi_matter_sync.unifi.api import (
     UnifiConnectionError,
     UnifiError,
     UnifiRateLimited,
+    UnifiWriteUnsupported,
 )
 from custom_components.unifi_matter_sync.unifi.client import (
     UnifiClient,
     async_fetch_fingerprint,
     format_fingerprint,
     normalize_fingerprint,
+    parse_matter_node,
     parse_thread_client,
 )
 
@@ -451,3 +453,13 @@ async def test_fetch_fingerprint_errors() -> None:
         pytest.raises(UnifiConnectionError),
     ):
         await async_fetch_fingerprint("192.0.2.1", 443)
+
+
+def test_parse_matter_node_accepts_every_11_1_status() -> None:
+    records = load_fixture("unifi_matter_nodes_11_1.json")
+    parsed = {parse_matter_node(r).status for r in records}
+    assert parsed == endpoints.KNOWN_NODE_STATUSES
+    assert {"PROVISIONING", "UNVERIFIED", "REMOVED"} <= parsed
+    with pytest.raises(UnifiWriteUnsupported) as err:
+        parse_matter_node({**records[0], "status": "ARCHIVED"})
+    assert err.value.reason == "unknown_status:ARCHIVED"

@@ -523,3 +523,15 @@ def test_render_without_fabric_evidence_has_no_fabric_line() -> None:
     text = render_report(SyncReport(created_at=NOW, controller_version="x"))
     assert "Fabric table" not in text
     assert "Missing, but" not in text
+
+
+def test_removed_record_does_not_block_stale_but_unverified_does() -> None:
+    removed = un(1000001, device_name=PLUG_MODEL, status="REMOVED", client_id="")
+    _, res = run([stale(1)], [], unifi_nodes=[removed])
+    assert res[1].state is STALE
+
+    # Not presence (the orphan rule ignores it), but the absence is unproven.
+    unverified = un(1000001, device_name=PLUG_MODEL, status="UNVERIFIED", client_id="")
+    outcome, res = run([stale(1)], [], unifi_nodes=[unverified])
+    assert outcome.orphan_nodes == 0
+    assert (res[1].state, res[1].unconfirmed) == (MatchState.MISSING, True)

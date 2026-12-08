@@ -15,7 +15,23 @@ from __future__ import annotations
 
 from typing import Final
 
+# Verified by hand with real devices: report and write mode.
 TESTED_NETWORK_VERSIONS: Final[frozenset[str]] = frozenset({"11.0.104"})
+
+# Checked automatically by tools/certify (see docs/compatibility.md): every
+# read parses, the web UI declares the same Matter statuses, error codes and
+# requests, and a fake pairing code ends FAILED with COMMISSIONING_REJECTED.
+# Adding a real device is NOT proven on these versions. tools/certify adds
+# one line per version inside this tuple, sorted; keep this exact format.
+_CONTRACT_CHECKED: Final[tuple[str, ...]] = (
+    # certified versions
+)
+CONTRACT_CHECKED_NETWORK_VERSIONS: Final[frozenset[str]] = frozenset(_CONTRACT_CHECKED)
+
+# Versions on which reports and writes run without the untested toggles.
+ALLOWED_NETWORK_VERSIONS: Final[frozenset[str]] = (
+    TESTED_NETWORK_VERSIONS | CONTRACT_CHECKED_NETWORK_VERSIONS
+)
 
 NETWORK_PREFIX: Final = "/proxy/network"
 
@@ -64,15 +80,52 @@ ALLOWED_REQUESTS: Final[frozenset[tuple[str, str]]] = frozenset(
 
 THREAD_CLIENT_TYPE: Final = "MATTER_THREAD"
 
-# Matter node statuses seen on Network 11.0.104. Anything else latches write
-# mode off, because the add flow cannot reason about an unknown state.
+# Matter node statuses. QUEUED, COMMISSIONING, COMMISSIONED and FAILED were
+# seen on Network 11.0.104; PROVISIONING, UNVERIFIED and REMOVED are declared
+# by the 11.1 web UI. Anything else latches write mode off, because the add
+# flow cannot reason about an unknown state.
 NODE_STATUS_QUEUED: Final = "QUEUED"
 NODE_STATUS_COMMISSIONING: Final = "COMMISSIONING"
+NODE_STATUS_PROVISIONING: Final = "PROVISIONING"
 NODE_STATUS_COMMISSIONED: Final = "COMMISSIONED"
 NODE_STATUS_FAILED: Final = "FAILED"
+NODE_STATUS_UNVERIFIED: Final = "UNVERIFIED"
+NODE_STATUS_REMOVED: Final = "REMOVED"
+# Not finished in UniFi: no new add starts while a node is in one of these,
+# and the add poll keeps waiting. The 11.1 UI refuses to remove QUEUED,
+# COMMISSIONING and UNVERIFIED nodes and to rename QUEUED, COMMISSIONING and
+# PROVISIONING nodes, so all four count as not finished.
 NODE_STATUSES_IN_PROGRESS: Final[frozenset[str]] = frozenset(
-    {NODE_STATUS_QUEUED, NODE_STATUS_COMMISSIONING}
+    {
+        NODE_STATUS_QUEUED,
+        NODE_STATUS_COMMISSIONING,
+        NODE_STATUS_PROVISIONING,
+        NODE_STATUS_UNVERIFIED,
+    }
+)
+# Finished without a device in UniFi: never presence, never in progress.
+NODE_STATUSES_ENDED: Final[frozenset[str]] = frozenset(
+    {NODE_STATUS_FAILED, NODE_STATUS_REMOVED}
 )
 KNOWN_NODE_STATUSES: Final[frozenset[str]] = frozenset(
-    {*NODE_STATUSES_IN_PROGRESS, NODE_STATUS_COMMISSIONED, NODE_STATUS_FAILED}
+    {*NODE_STATUSES_IN_PROGRESS, NODE_STATUS_COMMISSIONED, *NODE_STATUSES_ENDED}
 )
+
+# error_code values declared by the 11.1 web UI. They are shown sanitized;
+# only NO_SETUP_CODE changes the flow (it latches write mode off).
+ERROR_COMMISSIONING_REJECTED: Final = "COMMISSIONING_REJECTED"
+ERROR_MATTER_CONTROLLER_UNREACHABLE: Final = "MATTER_CONTROLLER_UNREACHABLE"
+ERROR_COMMISSIONING_TIMED_OUT: Final = "COMMISSIONING_TIMED_OUT"
+ERROR_NO_SETUP_CODE: Final = "NO_SETUP_CODE"
+KNOWN_ERROR_CODES: Final[frozenset[str]] = frozenset(
+    {
+        ERROR_COMMISSIONING_REJECTED,
+        ERROR_MATTER_CONTROLLER_UNREACHABLE,
+        ERROR_COMMISSIONING_TIMED_OUT,
+        ERROR_NO_SETUP_CODE,
+    }
+)
+# Set by this integration, never by UniFi: our node turned REMOVED without
+# an error code.
+ERROR_NODE_REMOVED: Final = "NODE_REMOVED"
+LATCH_NO_SETUP_CODE: Final = "no_setup_code"

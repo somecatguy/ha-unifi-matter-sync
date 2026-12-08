@@ -186,3 +186,40 @@ def test_tested_versions_single_source() -> None:
         if "11.0.104" in p.read_text() and p.name != "endpoints.py"
     ]
     assert hits == []
+
+
+def test_contract_checked_versions_format() -> None:
+    checked = endpoints._CONTRACT_CHECKED
+    for version in checked:
+        assert re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,4}", version), version
+    assert list(checked) == sorted(
+        set(checked), key=lambda v: tuple(int(p) for p in v.split("."))
+    )
+    assert not endpoints.TESTED_NETWORK_VERSIONS & set(checked)
+    assert frozenset(checked) == endpoints.CONTRACT_CHECKED_NETWORK_VERSIONS
+    assert (
+        endpoints.TESTED_NETWORK_VERSIONS | set(checked)
+        == endpoints.ALLOWED_NETWORK_VERSIONS
+    )
+
+
+def test_node_status_sets() -> None:
+    assert {
+        "QUEUED",
+        "COMMISSIONING",
+        "PROVISIONING",
+        "COMMISSIONED",
+        "FAILED",
+        "UNVERIFIED",
+        "REMOVED",
+    } == endpoints.KNOWN_NODE_STATUSES
+    assert not endpoints.NODE_STATUSES_IN_PROGRESS & endpoints.NODE_STATUSES_ENDED
+    assert endpoints.NODE_STATUS_COMMISSIONED not in (
+        endpoints.NODE_STATUSES_IN_PROGRESS | endpoints.NODE_STATUSES_ENDED
+    )
+    assert {
+        "COMMISSIONING_REJECTED",
+        "MATTER_CONTROLLER_UNREACHABLE",
+        "COMMISSIONING_TIMED_OUT",
+        "NO_SETUP_CODE",
+    } == endpoints.KNOWN_ERROR_CODES

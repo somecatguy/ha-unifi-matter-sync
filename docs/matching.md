@@ -107,8 +107,9 @@ add it a second time, which UniFi rejected (`COMMISSIONING_REJECTED`).
 Each report and each write run therefore also reads the UniFi Matter node
 list (a GET request that was already allowed). An **orphan node** is a node
 with status COMMISSIONED whose client id is missing or not in the live
-Thread client list. Nodes with status FAILED, QUEUED or COMMISSIONING are
-not presence, and nodes without a device name are ignored. UniFi names these
+Thread client list. Nodes that are not COMMISSIONED (FAILED, REMOVED, or
+still in progress: QUEUED, COMMISSIONING, PROVISIONING, UNVERIFIED) are not
+presence, and nodes without a device name are ignored. UniFi names these
 nodes after the Matter model (product) name and knows no vendor, so they are
 compared with the Home Assistant model, never with a name you gave the
 device.

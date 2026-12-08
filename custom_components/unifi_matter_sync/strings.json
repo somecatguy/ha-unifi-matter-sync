@@ -610,7 +610,7 @@
     },
     "untested_version": {
       "title": "Reports paused: untested UniFi Network version ({entry})",
-      "description": "UniFi Network {version} has not been tested (tested: {tested}), so reports and writes are paused. To go on at your own risk, turn on 'allow untested version' in the integration options."
+      "description": "UniFi Network {version} has not been tested (tested or checked: {tested}), so reports and writes are paused. To go on at your own risk, turn on 'allow untested version' in the integration options."
     },
     "write_unsupported_refused": {
       "title": "UniFi write mode switched off ({entry})",
@@ -650,7 +650,7 @@
     },
     "untested_version_write": {
       "title": "Writes paused on untested UniFi Network version ({entry})",
-      "description": "UniFi Network {version} has not been tested with write mode (tested: {tested}). No device is added until you enable 'allow writes on an untested UniFi Network version' in the options. The toggle switches itself off when the detected version changes."
+      "description": "UniFi Network {version} has not been tested with write mode (tested or checked: {tested}). No device is added until you enable 'allow writes on an untested UniFi Network version' in the options. The toggle switches itself off when the detected version changes."
     },
     "missing_device": {
       "title": "Matter device missing in UniFi ({entry})",
