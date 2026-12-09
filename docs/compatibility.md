@@ -32,12 +32,34 @@ Notes:
 - IPv6 matching was verified on one install, see
   [Known limitations](known-limitations.md).
 
+## Checked automatically
+
+The UniFi Network versions in the table below passed the automatic
+certification run in `tools/certify` on the maintainer's console. Reports and
+write mode run on them without the untested version toggles. The run checks
+that every list the integration reads parses with the integration's own code,
+that the Network web UI declares the same Matter node statuses, error codes
+and requests as the last checked version, and that a fake pairing code ends as
+FAILED with COMMISSIONING_REJECTED. The run then renames and removes that node
+again (the integration itself never removes anything).
+
+**Certification does not prove that adding a real device works.** No real
+device is commissioned. If an add fails on one of these versions, please open
+a compatibility report.
+
+<!-- BEGIN checked versions -->
+| UniFi Network | Checked on | Result |
+|---|---|---|
+<!-- END checked versions -->
+
 ## Unverified
 
 Not shown to work or to fail. Details are in
 [Known limitations](known-limitations.md).
 
-- UniFi Network versions other than 11.0.104.
+- UniFi Network versions other than 11.0.104. The versions under
+  [Checked automatically](#checked-automatically) passed the API checks only;
+  adding a real device is not verified on them.
 - Consoles other than the UCG Ultra.
 - Home Assistant versions other than 2026.10 (2026.10.0 is the minimum the
   integration declares).

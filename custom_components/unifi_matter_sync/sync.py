@@ -20,7 +20,7 @@ Apply rules, all enforced here:
 - a failure, timeout, commissioning window error or unexpected error aborts
   the run;
 - an attempt whose POST may have reached UniFi stays blocked until reconcile
-  or a manual clear; a FAILED attempt blocks for ADD_PENDING_TTL.
+  or a manual clear; a FAILED or REMOVED attempt blocks for ADD_PENDING_TTL.
 """
 
 from __future__ import annotations
@@ -141,10 +141,10 @@ from .unifi.api import (
     sanitize_error_code,
 )
 from .unifi.endpoints import (
+    ALLOWED_NETWORK_VERSIONS,
     NODE_STATUS_COMMISSIONED,
-    NODE_STATUS_FAILED,
+    NODE_STATUSES_ENDED,
     NODE_STATUSES_IN_PROGRESS,
-    TESTED_NETWORK_VERSIONS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -899,7 +899,7 @@ class SyncManager:
         options = self._options
         info = await self._client.async_get_controller_info()
         warnings: list[str] = []
-        if info.version not in TESTED_NETWORK_VERSIONS:
+        if info.version not in ALLOWED_NETWORK_VERSIONS:
             if not read_only:
                 ir.async_create_issue(
                     self._hass,
@@ -910,7 +910,7 @@ class SyncManager:
                     translation_key=ISSUE_UNTESTED_VERSION,
                     translation_placeholders=self._ids.placeholders(
                         version=info.version,
-                        tested=", ".join(sorted(TESTED_NETWORK_VERSIONS)),
+                        tested=", ".join(sorted(ALLOWED_NETWORK_VERSIONS)),
                     ),
                 )
             if not options.get(OPT_ALLOW_UNTESTED_VERSION, False):
@@ -1360,7 +1360,7 @@ class SyncManager:
         info = await self._client.async_get_controller_info()
         if dry_run:
             # A dry run changes nothing: the read tier gate is enough.
-            if info.version not in TESTED_NETWORK_VERSIONS and not self._options.get(
+            if info.version not in ALLOWED_NETWORK_VERSIONS and not self._options.get(
                 OPT_ALLOW_UNTESTED_VERSION, False
             ):
                 raise fabric_removal.refuse(
@@ -1708,7 +1708,7 @@ class SyncManager:
 
     def _untested_write_block(self, version: str | None) -> str | None:
         """Return a blocked reason when writes on this version are not allowed."""
-        if version in TESTED_NETWORK_VERSIONS:
+        if version in ALLOWED_NETWORK_VERSIONS:
             ir.async_delete_issue(
                 self._hass, DOMAIN, self._ids.issue(ISSUE_UNTESTED_VERSION_WRITE)
             )
@@ -1732,7 +1732,7 @@ class SyncManager:
                 translation_key=ISSUE_UNTESTED_VERSION_WRITE,
                 translation_placeholders=self._ids.placeholders(
                     version=str(version),
-                    tested=", ".join(sorted(TESTED_NETWORK_VERSIONS)),
+                    tested=", ".join(sorted(ALLOWED_NETWORK_VERSIONS)),
                 ),
             )
             return (
@@ -2057,7 +2057,7 @@ class SyncManager:
                     key, dt_util.utcnow(), node_id, version, node.client_id
                 )
                 changed = True
-            elif node.status == NODE_STATUS_FAILED:
+            elif node.status in NODE_STATUSES_ENDED:
                 await self._store.async_set_pending(
                     key,
                     PendingAttempt(

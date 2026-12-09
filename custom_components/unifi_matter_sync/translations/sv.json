@@ -613,7 +613,7 @@
     },
     "untested_version": {
       "title": "Rapporter pausade: otestad UniFi Network-version ({entry})",
-      "description": "UniFi Network {version} har inte testats (testade: {tested}), så rapporter och skrivning är pausade. För att fortsätta på egen risk slår du på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
+      "description": "UniFi Network {version} har inte testats (testade eller kontrollerade: {tested}), så rapporter och skrivning är pausade. För att fortsätta på egen risk slår du på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
     },
     "write_unsupported_refused": {
       "title": "UniFis skrivläge har stängts av ({entry})",
@@ -653,7 +653,7 @@
     },
     "untested_version_write": {
       "title": "Skrivning pausad på otestad UniFi Network-version ({entry})",
-      "description": "UniFi Network {version} har inte testats med skrivläget (testade: {tested}). Ingen enhet läggs till förrän du slår på 'Tillåt skrivning på en otestad UniFi Network-version' i alternativen. Inställningen stängs av av sig själv när den upptäckta versionen ändras."
+      "description": "UniFi Network {version} har inte testats med skrivläget (testade eller kontrollerade: {tested}). Ingen enhet läggs till förrän du slår på 'Tillåt skrivning på en otestad UniFi Network-version' i alternativen. Inställningen stängs av av sig själv när den upptäckta versionen ändras."
     },
     "missing_device": {
       "title": "Matter-enhet saknas i UniFi ({entry})",

@@ -28,6 +28,8 @@ device. The values are:
 `timeout`, `outcome_unknown`, `failed` (with the UniFi `error_code`),
 `window_failed`, `missing_unconfirmed`, `in_progress_elsewhere`,
 `write_unsupported`, `error` and `not_attempted`.
+`in_progress_elsewhere` means a UniFi Matter node is QUEUED, COMMISSIONING,
+PROVISIONING or UNVERIFIED, so no new add is started.
 
 The response also holds `aborted`, `latched_reason` and `guidance`, plus the
 counts `ipv6_evidence`, `missing_unconfirmed`, `present_offline`,

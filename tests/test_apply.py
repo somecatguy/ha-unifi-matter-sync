@@ -16,6 +16,7 @@ from homeassistant.helpers import issue_registry as ir
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.unifi_matter_sync import sync
 from custom_components.unifi_matter_sync.const import (
     CONF_WRITE_MODE,
     DOMAIN,
@@ -833,3 +834,82 @@ async def test_report_only_entry_data_refuses_manager(
     with pytest.raises(ServiceValidationError) as err:
         await manager.async_apply(None, confirm=True)
     assert err.value.translation_key == "write_mode_not_enabled"
+
+
+async def test_unverified_node_means_in_progress_elsewhere(
+    hass: HomeAssistant,
+    api_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    fake_unifi.matter_nodes = [
+        MatterNode(1000050, None, "UNVERIFIED", None, 1700000000000, None)
+    ]
+    response = await _apply(hass)
+    assert _outcomes(response) == [("Globe lamp", "in_progress_elsewhere")]
+    assert fake_matter_client.open_calls == []
+    assert "add" not in fake_unifi.calls
+
+
+@pytest.mark.parametrize(
+    ("status", "unresolved"), [("REMOVED", False), ("UNVERIFIED", True)]
+)
+async def test_pending_attempt_by_node_status(
+    hass: HomeAssistant,
+    api_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    status: str,
+    unresolved: bool,
+) -> None:
+    fake_unifi.add_outcomes = [
+        AddResult(success=False, node_id=1000101, status=AddStatus.TIMEOUT)
+    ]
+    await _apply(hass)
+    fake_unifi.matter_nodes = [
+        MatterNode(1000101, None, status, None, 1700000000000, None)
+    ]
+    await _apply(hass)
+    store = api_entry.runtime_data.store
+    assert store.pending["6"].unifi_node_id == 1000101
+    assert store.pending["6"].unresolved is unresolved
+    assert fake_unifi.calls.count("add") == 1
+
+
+async def test_no_setup_code_latches_write_mode(
+    hass: HomeAssistant,
+    api_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+) -> None:
+    fake_unifi.add_outcomes = [
+        UnifiCommissioningFailed("NO_SETUP_CODE", 1000101, "no_setup_code")
+    ]
+    response = await _apply(hass)
+    assert _outcomes(response) == [("Globe lamp", "failed")]
+    assert response["latched_reason"] == "no_setup_code"
+    store = api_entry.runtime_data.store
+    assert store.write_latch == {"reason": "no_setup_code", "version": "11.0.104"}
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_WRITE_UNSUPPORTED)
+    assert issue is not None
+    assert issue.translation_key == "write_unsupported_unexpected"
+
+
+async def test_checked_version_runs_without_toggles(
+    hass: HomeAssistant,
+    api_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A version that is allowed only because it is in the checked tier.
+    monkeypatch.setattr(sync, "ALLOWED_NETWORK_VERSIONS", frozenset({"11.9.999"}))
+    fake_unifi.version = "11.9.999"
+    response = await _apply(hass)
+    assert not response.get("blocked_reason")
+    assert _outcomes(response) == [("Globe lamp", "added")]
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue(DOMAIN, ISSUE_UNTESTED_VERSION) is None
+    assert registry.async_get_issue(DOMAIN, ISSUE_UNTESTED_VERSION_WRITE) is None
+
+    fake_unifi.version = "11.9.1000"
+    response = await _apply(hass)
+    assert response["blocked_reason"]
+    assert fake_unifi.calls.count("add") == 1
