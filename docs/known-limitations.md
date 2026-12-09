@@ -12,6 +12,12 @@ what is unverified and what is known not to work.
   but has not been verified against a live 2026.11.x install. If the Matter
   integration is not loaded or the client is missing, the integration fails
   closed with a repair issue.
+- **Matter child devices** (Home Assistant 2026.12 and later, for example one
+  device per socket of a power strip) are handled from the Home Assistant
+  2026.12.0 source and checked against its real device registry outside the
+  test harness, but not yet on a live install with such a device. A child
+  device resolves to its node for every action except `remove_stale_fabric`,
+  which refuses it. See [Configuration](configuration.md#services).
 - **Commissioning window API** (live-sensitive, not yet verified live) is
   always `MatterClient.open_commissioning_window(node_id)` with default
   arguments (enhanced commissioning, 300 seconds, 1000 iterations in

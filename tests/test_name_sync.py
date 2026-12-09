@@ -60,6 +60,7 @@ from custom_components.unifi_matter_sync.unifi.client import (
     parse_matter_node,
 )
 
+from .conftest import FakeChildDevice, add_child
 from .fakes import (
     FAKE_FINGERPRINT,
     FAKE_PASSWORD,
@@ -580,6 +581,23 @@ async def test_a_named_device_is_the_only_one_renamed(
     ha_nodes: dict[int, str],
 ) -> None:
     await write(hass, device_id=ha_nodes[2])
+    assert fake_unifi.name_calls == [(2000001, "Desk lamp")]
+
+
+async def test_a_child_device_renames_its_node_with_the_node_name(
+    hass: HomeAssistant,
+    name_entry: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
+    fake_children: dict[str, FakeChildDevice],
+) -> None:
+    """Issue 159: a child device (2026.12) targets its node; its own name
+    ("Socket 1") is never written to UniFi."""
+    child = add_child(fake_children, ha_nodes[2], 2, name="Socket 1")
+    preview = await names(hass, device_id=child)
+    assert [d["name"] for d in preview["devices"]] == ["Desk lamp"]
+    assert "Socket 1" not in repr(preview)
+    await write(hass, device_id=child)
     assert fake_unifi.name_calls == [(2000001, "Desk lamp")]
 
 

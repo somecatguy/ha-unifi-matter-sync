@@ -30,6 +30,10 @@ Accessed internals (unverified on the target HA version, see README):
   RemoveFabric command. These values live in memory for one service call;
   they are never stored, logged or returned.
 - Device registry identifiers ("matter", "deviceid_<fabric>-<node>-MatterNodeDevice")
+- From Home Assistant 2026.12 on, child device identifiers ("matter",
+  "deviceid_<fabric>-<node>-MatterNodeDevice-<endpoint>") and
+  ChildDeviceEntry.parent_device_id, only to resolve a service target that is
+  a child device to its node device (issue 159). Read from source, not live.
 - MatterClient.server_info.compressed_fabric_id (the value Home Assistant puts
   in those identifiers), read tolerantly. When it is missing, the fabric is
   taken from the identifiers of the current nodes only when they all agree.
@@ -73,6 +77,16 @@ _LOGGER = logging.getLogger(__name__)
 
 _NODE_IDENTIFIER = re.compile(
     r"^deviceid_(?P<fabric>[0-9A-Fa-f]{16})-(?P<node>[0-9A-Fa-f]{16})-MatterNodeDevice$"
+)
+# Home Assistant 2026.12 can split a node into child devices, for example one
+# per socket of a power strip (helpers.get_child_device_identifier): the
+# identifier is the node's with "-<endpoint>" appended, the entry is a
+# ChildDeviceEntry whose parent_device_id is the node device, and it is not in
+# DeviceRegistry.devices. Bridged devices ("deviceid_<fabric>-<node>-<endpoint>")
+# match neither pattern and stay refused.
+_CHILD_IDENTIFIER = re.compile(
+    r"^deviceid_(?P<fabric>[0-9A-Fa-f]{16})-(?P<node>[0-9A-Fa-f]{16})"
+    r"-MatterNodeDevice-(?P<endpoint>[0-9]+)$"
 )
 
 # Attribute paths are "<endpoint>/<cluster>/<attribute>".
@@ -815,7 +829,12 @@ def _server_fabric(client: Any) -> str | None:
 
 
 def _registry_identities(hass: HomeAssistant) -> list[tuple[str, int, dr.DeviceEntry]]:
-    """Return (fabric, node id, device) for every Matter node identifier."""
+    """Return (fabric, node id, device) for every Matter node identifier.
+
+    Only node devices count: child devices (2026.12 and later) are not in
+    DeviceRegistry.devices and their identifiers do not match, so a node
+    keeps mapping to its node device and never gains a second claimant.
+    """
     found: list[tuple[str, int, dr.DeviceEntry]] = []
     devices: Any = dr.async_get(hass).devices
     # HA 2026.10 exposes a Collection of entries; older versions a mapping.
@@ -885,28 +904,73 @@ def _node_devices(hass: HomeAssistant, fabric: str | None) -> dict[int, dr.Devic
     return result
 
 
+def _identified_node(
+    device: Any, pattern: re.Pattern[str], fabric: str | None
+) -> tuple[str, int] | None:
+    """Return (fabric, node id) from the device's first matching identifier.
+
+    When Home Assistant's fabric is known, identifiers of another fabric
+    (left over after a Matter server reset) do not count.
+    """
+    for domain, identifier in getattr(device, "identifiers", ()):
+        if domain == MATTER_DOMAIN and (match := pattern.match(identifier)):
+            device_fabric = match.group("fabric").upper()
+            if fabric is not None and device_fabric != fabric:
+                continue
+            return device_fabric, int(match.group("node"), 16)
+    return None
+
+
+def _resolve_device(hass: HomeAssistant, device_id: str) -> tuple[int, bool] | None:
+    """Return (node id, is a child device) for an HA device id, or None.
+
+    A child device (Home Assistant 2026.12 and later) resolves to its node
+    only when its parent is the node device of the same fabric and node, so
+    a child never stands for anything but its own node. Its name is never
+    read: names always come from the node device (see async_get_nodes).
+    """
+    registry = dr.async_get(hass)
+    device = registry.async_get(device_id)
+    if device is None:
+        return None
+    try:
+        fabric = current_fabric(hass)
+    except HomeAssistantError:
+        fabric = None
+    if (node := _identified_node(device, _NODE_IDENTIFIER, fabric)) is not None:
+        return node[1], False
+    if (child := _identified_node(device, _CHILD_IDENTIFIER, fabric)) is None:
+        return None
+    # parent_device_id only exists on ChildDeviceEntry (2026.12 and later):
+    # on older versions this is never reached with a parent.
+    parent_id = getattr(device, "parent_device_id", None)
+    if not isinstance(parent_id, str) or parent_id == device.id:
+        return None
+    parent = registry.async_get(parent_id)
+    if parent is None or _identified_node(parent, _NODE_IDENTIFIER, fabric) != child:
+        return None
+    return child[1], True
+
+
 def node_id_for_device(hass: HomeAssistant, device_id: str) -> int:
     """Return the Matter node id for an HA device id.
 
     When Home Assistant's fabric is known, a device of another fabric (left
     over after a Matter server reset) is refused like a non Matter device.
+    A child device resolves to its node (share, add, report and name sync
+    act on the whole node anyway); a bridged device is refused.
     """
-    device = dr.async_get(hass).async_get(device_id)
-    if device is not None:
-        try:
-            fabric = current_fabric(hass)
-        except HomeAssistantError:
-            fabric = None
-        for domain, identifier in device.identifiers:
-            if domain == MATTER_DOMAIN and (
-                match := _NODE_IDENTIFIER.match(identifier)
-            ):
-                if fabric is not None and match.group("fabric").upper() != fabric:
-                    continue
-                return int(match.group("node"), 16)
+    if (resolved := _resolve_device(hass, device_id)) is not None:
+        return resolved[0]
     raise ServiceValidationError(
         translation_domain=DOMAIN, translation_key="device_not_matter"
     )
+
+
+def is_child_device(hass: HomeAssistant, device_id: str) -> bool:
+    """Return True when the device id is a child device of a Matter node."""
+    resolved = _resolve_device(hass, device_id)
+    return resolved is not None and resolved[1]
 
 
 def _info(node: Any, attr: str) -> str:

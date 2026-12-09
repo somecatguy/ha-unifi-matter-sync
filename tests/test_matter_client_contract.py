@@ -171,6 +171,35 @@ def test_identifier_pattern_skips_bridged_endpoint_devices() -> None:
     device_id = ha_helpers.get_device_id(server_info, endpoint)
     assert device_id.endswith("-3")
     assert matter_source._NODE_IDENTIFIER.match(f"deviceid_{device_id}") is None
+    # Nor a child device identifier (issue 159): a bridged device stays refused.
+    assert matter_source._CHILD_IDENTIFIER.match(f"deviceid_{device_id}") is None
+
+
+@pytest.mark.parametrize("endpoint_id", [1, 2, 13, 65534])
+def test_child_identifier_pattern_matches_ha_helper(endpoint_id: int) -> None:
+    """Issue 159: our child pattern parses what HA 2026.12+ builds for a child.
+
+    get_child_device_identifier only exists from Home Assistant 2026.12 on;
+    on older harness versions this skips (there are no child devices there).
+    """
+    if not hasattr(ha_helpers, "get_child_device_identifier"):
+        pytest.skip("Home Assistant before 2026.12 has no Matter child devices")
+    server_info = SimpleNamespace(compressed_fabric_id=0xABCDEF0123456789)
+    endpoint = SimpleNamespace(
+        node=SimpleNamespace(node_id=0x2A, get_compose_parent=lambda _ep: None),
+        endpoint_id=endpoint_id,
+        is_bridged_device=False,
+    )
+    domain, identifier = ha_helpers.get_child_device_identifier(server_info, endpoint)
+    assert domain == matter_source.MATTER_DOMAIN
+    assert matter_source._NODE_IDENTIFIER.match(identifier) is None
+    match = matter_source._CHILD_IDENTIFIER.match(identifier)
+    assert match is not None
+    assert int(match.group("node"), 16) == 0x2A
+    assert int(match.group("endpoint")) == endpoint_id
+    # The child's node part is exactly its parent node device's identifier.
+    _, node_identifier = ha_helpers.get_node_device_identifier(server_info, 0x2A)
+    assert identifier == f"{node_identifier}-{endpoint_id}"
 
 
 def test_ha_helper_signatures() -> None:
