@@ -1,5 +1,13 @@
 {
   "entity": {
+    "binary_sensor": {
+      "thread_border_router_stale": {
+        "default": "mdi:router-wireless-off"
+      },
+      "thread_unknown_fabric": {
+        "default": "mdi:shield-alert-outline"
+      }
+    },
     "button": {
       "dry_run": {
         "default": "mdi:text-box-search-outline"
@@ -11,6 +19,9 @@
     "sensor": {
       "missing_in_unifi": {
         "default": "mdi:lan-disconnect"
+      },
+      "report_status": {
+        "default": "mdi:clipboard-check-outline"
       },
       "last_auto_sync": {
         "default": "mdi:calendar-sync"
@@ -26,6 +37,12 @@
       },
       "thread_border_routers_online": {
         "default": "mdi:router-wireless"
+      },
+      "thread_fabrics": {
+        "default": "mdi:shield-link-variant-outline"
+      },
+      "unifi_drift": {
+        "default": "mdi:compare-horizontal"
       }
     }
   },

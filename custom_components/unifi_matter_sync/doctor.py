@@ -6,11 +6,12 @@ tests:
 
 - Read only. UniFi is asked only through the client's existing read methods
   (sysinfo, the active client list, the Matter node list, the Thread
-  networks), which may log in the way every report does. Nothing is added,
-  no commissioning window is opened, no device is read (the Matter side
-  comes from the Matter server's cache), no repair issue is created or
-  deleted, and the store, the options, the debounce and the coordinators are
-  left alone.
+  networks), which may log in the way every report does. The drift checks
+  compare those same lists and the Matter server's cache; they read
+  nothing more. Nothing is added, no commissioning window is opened, no
+  device is read (the Matter side comes from the Matter server's cache), no
+  repair issue is created or deleted, and the store, the options, the
+  debounce and the coordinators are left alone.
 - Nothing secret. A detail holds counts, fixed words, a sanitised UniFi
   Network version or a reason keyword, and for a failure only the error class
   name: never a host, username, password, fingerprint, code, address, id,
@@ -48,15 +49,19 @@ from .const import (
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
+from .drift import DriftSummary, HaThreadReport, compute_drift, ha_network_counts
 from .models import SyncReport
 from .scope import SCOPE_REQUIRED, SCOPE_SHARED, entry_ids, scope_view
 from .store import MappingStore
 from .unifi.api import (
+    MatterNode,
+    ThreadNetwork,
     UnifiAuthError,
     UnifiCertificateChanged,
     UnifiClientProtocol,
     UnifiControllerInfo,
     UnifiRateLimited,
+    UnifiThreadClient,
     UnifiWriteUnsupported,
 )
 from .unifi.client import normalize_fingerprint
@@ -103,6 +108,8 @@ CHECKS: Final[dict[str, str]] = {
     "matter_node_list": "UniFi Matter node list",
     "thread_networks": "UniFi Thread networks",
     "thread_scope": "Thread network scope",
+    "unifi_drift": "UniFi list drift",
+    "ha_thread_dataset": "Thread network seen by Home Assistant",
     "unifi_role": "UniFi role",
     "write_mode": "Write mode",
     "automatic_sync": "Automatic sync",
@@ -210,6 +217,11 @@ class _Doctor:
         # Filled by the Matter and UniFi checks for the scope check.
         self._matter: matter_source.MatterPreflight | None = None
         self._unifi_networks: frozenset[str] | None = None
+        # The lists the UniFi checks read, for the drift checks.
+        self._clients: list[UnifiThreadClient] | None = None
+        self._nodes: list[MatterNode] | None = None
+        self._networks: list[ThreadNetwork] | None = None
+        self._non_thread_ids: frozenset[str] = frozenset()
 
     def _add(
         self,
@@ -235,6 +247,8 @@ class _Doctor:
         self._check_matter()
         await self._check_unifi()
         self._check_scope()
+        self._check_drift()
+        self._check_ha_thread()
         self._check_settings()
         self._check_stale_fabric()
         return [self._checks[key] for key in CHECKS if key in self._checks]
@@ -533,7 +547,9 @@ class _Doctor:
         clients, err = await self._read(client.async_list_thread_clients)
         if isinstance(err, UnifiCertificateChanged):
             return self._stop_on_certificate()
+        self._clients = clients
         if clients is not None:
+            self._non_thread_ids = client.non_thread_client_ids()
             self._add(
                 "client_list",
                 CheckStatus.OK if clients else CheckStatus.WARNING,
@@ -555,10 +571,12 @@ class _Doctor:
         nodes, err = await self._read(client.async_list_matter_nodes)
         if isinstance(err, UnifiCertificateChanged):
             return self._stop_on_certificate()
+        self._nodes = nodes
         self._check_node_list(nodes, err)
         networks, err = await self._read(client.async_list_thread_networks)
         if isinstance(err, UnifiCertificateChanged):
             return self._stop_on_certificate()
+        self._networks = networks
         if networks is not None:
             self._unifi_networks = frozenset(n.name for n in networks)
             routers = sum(n.border_routers_online for n in networks)
@@ -713,6 +731,80 @@ class _Doctor:
             "Scoped to one Thread network." + counts,
         )
 
+    # ------------------------------------------------------------------ drift
+
+    def _ha_reports(self) -> tuple[HaThreadReport, ...] | None:
+        matter = self._matter
+        if matter is None or not matter.readable:
+            return None
+        return matter.thread_reports
+
+    def _check_drift(self) -> None:
+        """Compare the UniFi lists read above. Counts only."""
+        if self._clients is None or self._nodes is None:
+            self._skip(
+                "unifi_drift",
+                "Not checked: the UniFi client list and Matter node list were "
+                "not both read.",
+            )
+            return
+        drift = compute_drift(
+            self._nodes,
+            self._clients,
+            self._networks,
+            None,
+            self._non_thread_ids,
+        )
+        detail = _drift_detail(drift)
+        if drift.total:
+            self._add(
+                "unifi_drift",
+                CheckStatus.WARNING,
+                detail,
+                "Compare the Matter devices and the Thread network page in the "
+                "UniFi UI; a node without a client is often a device that "
+                "left the network or a leftover record.",
+                "thread-health.md#drift",
+            )
+            return
+        self._add("unifi_drift", CheckStatus.OK, detail)
+
+    def _check_ha_thread(self) -> None:
+        """Compare the Thread network the Matter nodes report with UniFi's."""
+        reports = self._ha_reports()
+        if reports is None or self._networks is None:
+            self._skip(
+                "ha_thread_dataset",
+                "Not checked: the Matter nodes or the UniFi Thread networks "
+                "were not read.",
+            )
+            return
+        unknown, unlisted, channel = ha_network_counts(reports, self._networks)
+        reporting = len(reports) - unknown
+        if reporting == 0:
+            self._skip(
+                "ha_thread_dataset",
+                "Not checked: no Matter Thread node reports its Thread network.",
+            )
+            return
+        detail = (
+            f"{reporting} Matter Thread node(s) report a Thread network: "
+            f"{unlisted} on a network UniFi does not list, {channel} on "
+            f"another channel than UniFi lists. {unknown} report none."
+        )
+        if unlisted or channel:
+            self._add(
+                "ha_thread_dataset",
+                CheckStatus.WARNING,
+                detail,
+                "Home Assistant's Matter devices may be on another Thread "
+                "network than the one UniFi runs. Compare the Thread network "
+                "in Home Assistant's Thread settings with UniFi's.",
+                "thread-health.md#drift",
+            )
+            return
+        self._add("ha_thread_dataset", CheckStatus.OK, detail)
+
     # --------------------------------------------------------------- settings
 
     def _check_settings(self) -> None:
@@ -818,6 +910,21 @@ class _Doctor:
             )
         else:
             self._add("stale_fabric", CheckStatus.OK, detail)
+
+
+def _drift_detail(drift: DriftSummary) -> str:
+    """Return the drift counts as one sentence. Counts only."""
+    not_commissioned = sum(drift.not_commissioned.values())
+    return (
+        f"{drift.commissioned} of {drift.nodes_total} UniFi Matter node(s) "
+        f"commissioned, {drift.clients_total} Thread client(s). "
+        f"{drift.commissioned_without_client} commissioned without a Thread "
+        f"client, {drift.device_count_mismatch} network(s) whose device count "
+        f"differs from the client list, {drift.channel_mismatch} on another "
+        f"channel. {not_commissioned} not commissioned, "
+        f"{drift.controller_other} commissioned by another controller, "
+        f"{drift.controller_unknown} with an unknown controller."
+    )
 
 
 def _entry(hass: HomeAssistant) -> ConfigEntry:

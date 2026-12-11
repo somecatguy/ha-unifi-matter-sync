@@ -127,6 +127,17 @@ DEVICE_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
 )
 # First poll after setup, so the Matter integration has loaded.
 HEALTH_FIRST_DELAY: Final = timedelta(seconds=60)
+# Opt in: each health poll also reads the UniFi Matter node list (one more
+# GET) for the drift sensor. Off by default.
+OPT_HEALTH_READ_NODES: Final = "health_read_nodes"
+HEALTH_READ_NODES_DEFAULT: Final = False
+# Opt in: a fabric UniFi lists that is not in the stored baseline raises a
+# repair issue. Off by default; the baseline is taken silently either way.
+OPT_FABRIC_ALERTS: Final = "fabric_alerts"
+FABRIC_ALERTS_DEFAULT: Final = False
+# A border router counts as stale when UniFi says it is not fresh, or last
+# saw it longer ago than this.
+BORDER_ROUTER_STALE_AFTER: Final = timedelta(minutes=30)
 
 DEFAULT_SLEEPY_MODELS: Final[tuple[str, ...]] = ("BILRESA", "HEIMAN Smoke")
 
@@ -195,6 +206,9 @@ ISSUE_THREAD_SCOPE: Final = "thread_scope"
 # The entry's Thread network is no longer listed by UniFi (renamed or
 # re-formed): every node would silently be out of scope.
 ISSUE_THREAD_SCOPE_RENAMED: Final = "thread_scope_renamed"
+# A Matter fabric on the Thread network that is not in the baseline
+# (fabric_alerts on). Not fixable here.
+ISSUE_UNKNOWN_FABRIC: Final = "unknown_fabric"
 MAX_MISSING_ISSUES: Final = 20
 LATCH_STORE_RESET: Final = "store_reset"
 # Home Assistant's Matter fabric changed (Matter server reset or reinstall):

@@ -153,11 +153,15 @@
             "description": "Läser bara signal och anslutning för matchade Thread-enheter.",
             "data": {
               "health_polling": "Hälsokontroll av Thread",
-              "health_interval_minutes": "Intervall för Thread-hälsokontroll"
+              "health_interval_minutes": "Intervall för Thread-hälsokontroll",
+              "health_read_nodes": "Läs UniFis lista över Matter-noder för avvikelsesensorn",
+              "fabric_alerts": "Varna för okända Matter-fabrics"
             },
             "data_description": {
               "health_polling": "På som standard. Läser signal, anslutning och förälder från UniFi, bara läsning. Stäng av för att stoppa avläsningen. Hälsoentiteterna visas då som otillgängliga.",
-              "health_interval_minutes": "Minuter mellan avläsningar, 1 till 60. Standard 5. Efter fel fördubblas väntetiden, upp till fyra gånger det här värdet."
+              "health_interval_minutes": "Minuter mellan avläsningar, 1 till 60. Standard 5. Efter fel fördubblas väntetiden, upp till fyra gånger det här värdet.",
+              "health_read_nodes": "Av som standard. Varje hälsoavläsning läser då också UniFis lista över Matter-noder (en extra begäran som bara läser) och jämför den med klientlistan, Thread-nätverken och det Thread-nätverk som dina Matter-enheter rapporterar. Aktivera sensorn UniFi-avvikelser för att se resultatet.",
+              "fabric_alerts": "Av som standard. Den första avläsningen som ser Matter-fabrics på Thread-nätverket sparar dem som kända, utan varning. Med detta på ger en fabric utanför den uppsättningen ett reparationsärende som också listar de fabrics som godtogs då."
             }
           },
           "devices": {
@@ -257,6 +261,12 @@
     "binary_sensor": {
       "thread_connectivity": {
         "name": "Thread-anslutning"
+      },
+      "thread_border_router_stale": {
+        "name": "Gränsrouter inaktuell"
+      },
+      "thread_unknown_fabric": {
+        "name": "Okänd Matter-fabric"
       }
     },
     "button": {
@@ -270,6 +280,16 @@
     "sensor": {
       "missing_in_unifi": {
         "name": "Saknas i UniFi"
+      },
+      "report_status": {
+        "name": "Rapportstatus",
+        "state": {
+          "not_run": "Ej körd",
+          "ok": "Körd utan fel",
+          "blocked_untested_version": "Blockerad: otestad UniFi-version",
+          "blocked_write": "Blockerad: skrivning ej tillåten",
+          "blocked_other": "Blockerad: annan orsak"
+        }
       },
       "last_auto_sync": {
         "name": "Senaste automatiska synkronisering"
@@ -291,6 +311,12 @@
       },
       "thread_border_routers_online": {
         "name": "Gränsroutrar online"
+      },
+      "thread_fabrics": {
+        "name": "Matter-fabrics"
+      },
+      "unifi_drift": {
+        "name": "UniFi-avvikelser"
       }
     }
   },
@@ -609,11 +635,34 @@
     },
     "certificate_changed": {
       "title": "UniFi-konsolens certifikat har ändrats ({entry})",
-      "description": "Konsolens certifikat stämmer inte längre med det du bekräftade, så ingen anslutning görs. Öppna integrationen, välj Autentisera igen och jämför det nya fingeravtrycket med webbläsaren innan du bekräftar det."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "UniFi-konsolens certifikat har ändrats ({entry})",
+            "description": "Konsolens certifikat stämmer inte längre med det du bekräftade, så ingen anslutning görs. Skicka för att starta Autentisera igen, och jämför sedan det nya fingeravtrycket med webbläsaren innan du bekräftar det."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Integrationsposten hittades inte. Öppna integrationen och välj Autentisera igen.",
+          "reauth_started": "Autentisera igen har startats. Slutför det under Inställningar, Enheter och tjänster; ärendet försvinner när anslutningen fungerar igen."
+        }
+      }
     },
     "untested_version": {
       "title": "Rapporter pausade: otestad UniFi Network-version ({entry})",
-      "description": "UniFi Network {version} har inte testats (testade eller kontrollerade: {tested}), så rapporter och skrivning är pausade. För att fortsätta på egen risk slår du på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Slå på rapporter för UniFi Network {version} ({entry})",
+            "description": "UniFi Network {version} har inte testats (testade eller kontrollerade: {tested}), så rapporter och skrivning är pausade. Skicka för att slå på 'Tillåt rapporter på en otestad UniFi Network-version' på egen risk. Det gäller bara rapporter: ingen enhet läggs till på en otestad version om du inte också slår på 'Tillåt skrivning på en otestad UniFi Network-version' i alternativen."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Integrationsposten är inte laddad. Ladda om den och försök igen.",
+          "untested_write_on": "Inget ändrades: 'Tillåt skrivning på en otestad UniFi Network-version' är på, så nästa automatiska körning kan lägga till enheter på den här versionen. Slå på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen, där båda inställningarna visas tillsammans.",
+          "api_auto_sync": "Inget ändrades: skrivläget tillåter att saknade enheter läggs till och automatisk synkronisering är på, så nästa automatiska körning kan lägga till enheter på den här versionen. Slå på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen, där skrivläge och automatisk synkronisering visas tillsammans."
+        }
+      }
     },
     "write_unsupported_refused": {
       "title": "UniFis skrivläge har stängts av ({entry})",
@@ -674,6 +723,21 @@
     "thread_scope_renamed": {
       "title": "Thread-nätverket hittas inte i UniFi ({entry})",
       "description": "UniFi listar inte längre den här postens Thread-nätverk, så det har troligen bytt namn eller satts upp på nytt. Under tiden rapporteras inget som saknat och inget läggs till. Öppna integrationen, välj Konfigurera om och välj Thread-nätverket igen."
+    },
+    "unknown_fabric": {
+      "title": "Okänd Matter-fabric på Thread-nätverket ({entry})",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Okänd Matter-fabric på Thread-nätverket ({entry})",
+            "description": "UniFi listar en Matter-fabric som inte fanns när de kända sparades: {fabrics}. En ny fabric kan vara en styrenhet som du nyss har lagt till, eller en som du inte känner till. Redan kända: {known}. Kontrollera styrenheterna i dina Matter-appar. Skicka bara om du känner till varje listad fabric: de läggs till bland de kända och ger inte längre den här varningen."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Integrationsposten är inte laddad. Ladda om den och försök igen.",
+          "no_unknown_fabric": "Den senaste Thread-hälsoavläsningen listar ingen okänd fabric, så inget lades till bland de kända."
+        }
+      }
     }
   },
   "selector": {

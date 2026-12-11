@@ -23,7 +23,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import UnifiMatterSyncConfigEntry
 from .display import display_name
-from .health import HealthData, ThreadHealthCoordinator
+from .health import (
+    MAX_LISTED_FABRICS,
+    HealthData,
+    ThreadHealthCoordinator,
+    fabric_label,
+)
 from .health_entity import (
     ThreadDeviceEntity,
     ThreadNetworkEntity,
@@ -67,6 +72,8 @@ def async_setup_health_sensors(
             ThreadBorderRoutersOnlineSensor(
                 coordinator, entry, "thread_border_routers_online"
             ),
+            ThreadFabricsSensor(coordinator, entry, "thread_fabrics"),
+            UnifiDriftSensor(coordinator, entry, "unifi_drift"),
         ]
     )
     async_setup_device_entities(
@@ -214,7 +221,11 @@ class ThreadBorderRoutersOnlineSensor(ThreadNetworkEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return border router names, models and reachability only."""
+        """Return border router names, models, reachability and Thread version.
+
+        No timestamp: last seen changes every poll and is shown only on the
+        disabled by default stale binary sensor.
+        """
         routers = [r for n in self.networks for r in n.border_routers]
         return {
             "border_routers_total": len(routers),
@@ -223,7 +234,94 @@ class ThreadBorderRoutersOnlineSensor(ThreadNetworkEntity, SensorEntity):
                     "name": display_name(r.name),
                     "model": display_name(r.model_name) if r.model_name else None,
                     "online": r.online,
+                    "thread_version": r.thread_version,
                 }
                 for r in routers
             ],
         }
+
+
+class ThreadFabricsSensor(ThreadNetworkEntity, SensorEntity):
+    """Matter fabrics UniFi lists for the Thread network, over all networks.
+
+    Unavailable when no network record carries a fabric list (the field is
+    not verified live on every Network version).
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def _fabrics(self) -> list[Any] | None:
+        lists = [n.fabrics for n in self.networks if n.fabrics is not None]
+        return [f for fabrics in lists for f in fabrics] if lists else None
+
+    @property
+    def available(self) -> bool:
+        """Unavailable when no network lists fabrics."""
+        return super().available and self._fabrics is not None
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the number of fabrics."""
+        fabrics = self._fabrics
+        return len(fabrics) if fabrics is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return display safe labels and vendors only, capped."""
+        fabrics = self._fabrics or []
+        return {
+            "fabrics": [
+                {
+                    "label": fabric_label(f),
+                    "vendor_id": f.vendor_id,
+                    "vendor_name": display_name(f.vendor_name)
+                    if f.vendor_name
+                    else None,
+                }
+                for f in fabrics[:MAX_LISTED_FABRICS]
+            ],
+            "fabrics_not_listed": max(0, len(fabrics) - MAX_LISTED_FABRICS),
+        }
+
+
+class UnifiDriftSensor(ThreadNetworkEntity, SensorEntity):
+    """Disagreements between UniFi's lists and Home Assistant (drift.py).
+
+    Needs the health_read_nodes option, so it is disabled by default and
+    unavailable until a poll has read the UniFi Matter node list. Counts and
+    keywords only.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def available(self) -> bool:
+        """Unavailable without a drift result from the last poll."""
+        data = self.coordinator.data
+        return (
+            self.coordinator.last_update_success
+            and data is not None
+            and data.drift is not None
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the number of disagreements."""
+        data = self.coordinator.data
+        drift = data.drift if data is not None else None
+        return drift.total if drift is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return every counter of the drift check."""
+        data = self.coordinator.data
+        drift = data.drift if data is not None else None
+        if drift is None:
+            return {}
+        counts = drift.as_dict()
+        counts.pop("drift")
+        return counts

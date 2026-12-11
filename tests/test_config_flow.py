@@ -362,6 +362,9 @@ async def test_options_settings(
         "auto_sync_interval": "60",
         OPT_HEALTH_POLLING: True,
         OPT_HEALTH_INTERVAL: 5,
+        # Drift and fabric alerts, off by default and written explicitly.
+        "health_read_nodes": False,
+        "fabric_alerts": False,
     }
 
 

@@ -55,8 +55,10 @@ from .const import (
     DEFAULT_SITE,
     DEFAULT_SLEEPY_MODELS,
     DOMAIN,
+    FABRIC_ALERTS_DEFAULT,
     HEALTH_INTERVAL_MAX,
     HEALTH_INTERVAL_MIN,
+    HEALTH_READ_NODES_DEFAULT,
     ISSUE_AUTO_SYNC_PAUSED,
     ISSUE_WRITE_UNSUPPORTED,
     MATTER_DOMAIN,
@@ -68,8 +70,10 @@ from .const import (
     OPT_AUTO_SYNC_INTERVAL,
     OPT_CLEAR_ADD_RECORDS,
     OPT_CLEAR_PENDING,
+    OPT_FABRIC_ALERTS,
     OPT_HEALTH_INTERVAL,
     OPT_HEALTH_POLLING,
+    OPT_HEALTH_READ_NODES,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_NAME_SYNC,
@@ -982,6 +986,12 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         data[OPT_HEALTH_POLLING], data[OPT_HEALTH_INTERVAL] = health_settings(
             {**options, **flat}
         )
+        data[OPT_HEALTH_READ_NODES] = bool(
+            flat.get(OPT_HEALTH_READ_NODES, HEALTH_READ_NODES_DEFAULT)
+        )
+        data[OPT_FABRIC_ALERTS] = bool(
+            flat.get(OPT_FABRIC_ALERTS, FABRIC_ALERTS_DEFAULT)
+        )
         if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE] or not options.get(
             OPT_ALLOW_UNTESTED_VERSION_WRITE
         ):
@@ -1005,6 +1015,8 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         flat: dict[str, Any] = {}
         current_mode = self._current_mode(latched)
         health_enabled, health_interval = health_settings(options)
+        read_nodes = bool(options.get(OPT_HEALTH_READ_NODES, HEALTH_READ_NODES_DEFAULT))
+        fabric_alerts = bool(options.get(OPT_FABRIC_ALERTS, FABRIC_ALERTS_DEFAULT))
         ignored = list(options.get(OPT_IGNORED_DEVICES, []))
         sleepy = list(options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS))
         # What the form shows for each field: the stored options (not the
@@ -1023,6 +1035,8 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             SECTION_HEALTH: {
                 OPT_HEALTH_POLLING: health_enabled,
                 OPT_HEALTH_INTERVAL: health_interval,
+                OPT_HEALTH_READ_NODES: read_nodes,
+                OPT_FABRIC_ALERTS: fabric_alerts,
             },
             SECTION_DEVICES: {
                 OPT_IGNORED_DEVICES: ignored,
@@ -1107,6 +1121,12 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             probatio.Optional(
                 OPT_HEALTH_INTERVAL, default=health_interval
             ): HEALTH_INTERVAL_SELECTOR,
+            probatio.Optional(
+                OPT_HEALTH_READ_NODES, default=read_nodes
+            ): BooleanSelector(),
+            probatio.Optional(
+                OPT_FABRIC_ALERTS, default=fabric_alerts
+            ): BooleanSelector(),
         }
         device_fields: dict[Any, Any] = {
             probatio.Optional(OPT_IGNORED_DEVICES, default=ignored): SelectSelector(

@@ -162,11 +162,18 @@ off.
 
 ## Sensor attributes
 
-The "Missing in UniFi" sensor has two attributes after a report has run:
+The "Missing in UniFi" sensor has these attributes after a report has run:
 
 | Attribute | Meaning |
 |---|---|
-| `missing_devices` | List of the names of the missing devices |
-| `last_report` | Time of the report as an ISO 8601 timestamp |
+| `blocked` | `false` for a normal report, `true` when the report was blocked |
+| `missing_devices` | List of the names of the missing devices (not blocked only) |
+| `blocked_reason` | Keyword for why it was blocked: `untested_version`, `fabric_unknown`, `fabric_changed`, `write_latched`, `scope_write` or `untested_version_write` (blocked only) |
+| `controller_version` | The UniFi Network version that was seen (blocked only) |
+| `last_report` | Time of the report as an ISO 8601 timestamp (not stored in the recorder history) |
 
-They are absent until a report has run and while the last report was blocked.
+They are absent until a report has run. The sensor state stays unknown while
+the last report was blocked. The diagnostic sensor "Report status" shows
+`not_run`, `ok`, `blocked_untested_version`, `blocked_write` or
+`blocked_other`, so an automation or dashboard can tell a blocked report from
+a report with no data yet.

@@ -80,6 +80,7 @@ from .issues import (
     async_create_write_unsupported_issue,
     async_delete_readd_issue,
     async_sync_scope_issue,
+    issue_data,
 )
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
@@ -89,6 +90,12 @@ from .matching import (
     match_nodes,
 )
 from .models import (
+    BLOCK_FABRIC_CHANGED,
+    BLOCK_FABRIC_UNKNOWN,
+    BLOCK_SCOPE_WRITE,
+    BLOCK_UNTESTED_VERSION,
+    BLOCK_UNTESTED_VERSION_WRITE,
+    BLOCK_WRITE_LATCHED,
     ApplyOutcome,
     ApplyReport,
     DeviceApplyResult,
@@ -790,9 +797,17 @@ class SyncManager:
             if report.blocked_reason:
                 return report
             if plan.fabric is None:
-                return replace(report, blocked_reason=FABRIC_UNKNOWN_BLOCK)
+                return replace(
+                    report,
+                    blocked_reason=FABRIC_UNKNOWN_BLOCK,
+                    blocked_key=BLOCK_FABRIC_UNKNOWN,
+                )
             if self._store.fabric not in (None, plan.fabric):
-                return replace(report, blocked_reason=FABRIC_CHANGED_BLOCK)
+                return replace(
+                    report,
+                    blocked_reason=FABRIC_CHANGED_BLOCK,
+                    blocked_key=BLOCK_FABRIC_CHANGED,
+                )
             return report
 
     def record_block(self, node: HaMatterNode) -> str | None:
@@ -905,7 +920,10 @@ class SyncManager:
                     self._hass,
                     DOMAIN,
                     self._ids.issue(ISSUE_UNTESTED_VERSION),
-                    is_fixable=False,
+                    data=issue_data(self._ids),
+                    # Fixable: the fix flow turns on 'allow untested version'
+                    # unless a later automatic run could write (repairs.py).
+                    is_fixable=True,
                     severity=ir.IssueSeverity.ERROR,
                     translation_key=ISSUE_UNTESTED_VERSION,
                     translation_placeholders=self._ids.placeholders(
@@ -923,6 +941,7 @@ class SyncManager:
                             "'allow untested version' in the options to run the "
                             "report."
                         ),
+                        blocked_key=BLOCK_UNTESTED_VERSION,
                         targeted_device_id=target_device_id,
                     )
                 )
@@ -1835,20 +1854,33 @@ class SyncManager:
         report = plan.report
         if not report.blocked_reason and plan.fabric is None:
             # Records written now could not be tied to a fabric: no write.
-            report = replace(report, blocked_reason=FABRIC_UNKNOWN_BLOCK)
+            report = replace(
+                report,
+                blocked_reason=FABRIC_UNKNOWN_BLOCK,
+                blocked_key=BLOCK_FABRIC_UNKNOWN,
+            )
         if not report.blocked_reason and (latch := self._store.write_latch):
             # Latched while this run planned (a Matter fabric change).
             report = replace(
                 report,
                 blocked_reason=f"Write mode was switched off ({latch['reason']}).",
+                blocked_key=BLOCK_WRITE_LATCHED,
             )
         if not report.blocked_reason and self.scope_write_block() is not None:
             # Another entry appeared while this run planned (issue 16).
-            report = replace(report, blocked_reason=SCOPE_WRITE_BLOCK)
+            report = replace(
+                report,
+                blocked_reason=SCOPE_WRITE_BLOCK,
+                blocked_key=BLOCK_SCOPE_WRITE,
+            )
         if not report.blocked_reason and (
             blocked := self._untested_write_block(report.controller_version)
         ):
-            report = replace(report, blocked_reason=blocked)
+            report = replace(
+                report,
+                blocked_reason=blocked,
+                blocked_key=BLOCK_UNTESTED_VERSION_WRITE,
+            )
         if report.blocked_reason:
             self._publish(report, automatic)
             return ApplyReport(report=report)
@@ -1959,6 +1991,7 @@ class SyncManager:
             created_at=final.created_at,
             controller_version=final.controller_version,
             blocked_reason=final.blocked_reason,
+            blocked_key=final.blocked_key,
             results=final.results
             if final.node_list_available
             else tuple(_unconfirm(r) for r in final.results),

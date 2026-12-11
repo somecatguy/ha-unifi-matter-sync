@@ -163,9 +163,18 @@ CODE_WORDS = re.compile(
 
 def test_repair_texts_are_short_and_hide_internal_codes() -> None:
     for key, issue in STRINGS["issues"].items():
-        assert not CODE_WORDS.search(issue["description"]), key
-        assert len(issue["description"]) <= 420, key
-        assert "{code}" not in issue["description"], key
+        # A fixable issue has its text in the fix flow (hassfest allows
+        # description or fix_flow, not both).
+        texts = [issue["description"]] if "description" in issue else []
+        if "fix_flow" in issue:
+            flow = issue["fix_flow"]
+            texts.append(flow["step"]["confirm"]["description"])
+            texts.extend(flow["abort"].values())
+        assert texts, key
+        for text in texts:
+            assert not CODE_WORDS.search(text), key
+            assert len(text) <= 420, key
+            assert "{code}" not in text, key
 
 
 def test_untested_version_is_an_error_that_says_reports_pause() -> None:
