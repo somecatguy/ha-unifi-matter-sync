@@ -21,7 +21,7 @@ What is planned and where to ask for more. [Back to the README](../README.md)
   Areas are not synced because no UniFi field for them is known. See
   [Name sync](name-sync.md) and [Name sync research](name-sync-research.md).
 - A security review before 1.0.
-- Submission to the HACS default list. See the
+- Submission to the HACS default list: done, merged in December 2026. See the
   [Publishing checklist](PUBLISHING.md).
 
 Found a bug or want a feature? Please file a

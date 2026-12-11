@@ -17,19 +17,22 @@ fabric from one device you name, see
 ## Requirements
 
 - Home Assistant 2026.10.0 or newer with the Matter integration set up.
-- A UniFi console running UniFi Network 11 (tested: 11.0.104, on a UCG Ultra;
-  later versions can be checked automatically, see [compatibility](docs/compatibility.md)).
-- A dedicated local UniFi account.
-- One or more UniFi consoles or sites. With more than one, give each entry its
-  own Thread network, see
+- One or more UniFi consoles running UniFi Network 11 (tested: 11.0.104 on a
+  UCG Ultra; newer versions are checked automatically, see
+  [compatibility](docs/compatibility.md)). With more than one console or site,
+  give each entry its own Thread network, see
   [More than one UniFi console or site](docs/multiple-consoles.md).
+- A dedicated local UniFi account.
 
-## Install with HACS (custom repository)
+## Install
 
-1. In HACS, open the menu and choose **Custom repositories**. Add
-   `https://github.com/somecatguy/ha-unifi-matter-sync` with type
-   **Integration**.
-2. Install **UniFi Matter Sync** and restart Home Assistant.
+UniFi Matter Sync is in the default [HACS](https://hacs.xyz) catalog.
+
+1. In HACS, search for **UniFi Matter Sync** and choose **Download**, or open
+   it directly:
+
+   [![Open your Home Assistant instance and show the repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=somecatguy&repository=ha-unifi-matter-sync&category=integration)
+2. Restart Home Assistant.
 3. Go to **Settings > Devices & services > Add integration** and pick
    **UniFi Matter Sync**.
 
@@ -86,8 +89,8 @@ fabric from one device you name, see
      confirm: true
    ```
 
-   > **Warning:** this adds one missing device to UniFi per run. Lower the
-   > account role and set write mode back to `report_only` afterwards.
+   > **Warning:** this adds one missing device to UniFi per run. Afterwards,
+   > lower the account role and set write mode back to `report_only`.
 
 ## Add the mesh card
 
@@ -119,18 +122,15 @@ link imports the blueprint into your Home Assistant, see
 - [Write mode](docs/write-mode.md): adds, safety rules, one device per run, what is never added
 - [Name sync](docs/name-sync.md): opt in, Home Assistant names overwrite UniFi names, in automatic syncs or on demand
 - [Automatic sync](docs/automatic-sync.md): optional schedule, pausing, re-adding vanished devices
-- [Automations and blueprints](docs/automations.md): notify blueprints and example automations
 - [Sleepy devices](docs/sleepy-devices.md): battery devices UniFi may not see
 - [UniFi account and permissions](docs/unifi-account-permissions.md): roles, requests, finding the lowest role
 - [Configuration](docs/configuration.md): setup fields, entities, options and services
-- [Events and notifications](docs/events-and-notifications.md): event, repair issues, notify service
+- [Events and notifications](docs/events-and-notifications.md): events, repair issues, notify service
 - [More than one UniFi console or site](docs/multiple-consoles.md): Thread network scope per entry, refusal rules, upgrade
 - [Stale UniFi fabric](docs/stale-fabric.md): devices that still hold UniFi's fabric
 - [Thread health sensors](docs/thread-health.md) and [Thread topology](docs/thread-topology.md): signal and connectivity sensors, the mesh card
-- [Troubleshooting](docs/troubleshooting.md): COMMISSIONING_REJECTED, window failures, rollback, removing the integration
-- [Connection handling](docs/connection-handling.md): retries, backoff, what is logged
-- [Known limitations](docs/known-limitations.md) and [Roadmap](docs/roadmap.md)
-- [Development](docs/development.md) and [Publishing checklist](docs/PUBLISHING.md)
+- [Troubleshooting](docs/troubleshooting.md) and [Connection handling](docs/connection-handling.md): failed adds, rollback, retries, logging
+- [Known limitations](docs/known-limitations.md), [Roadmap](docs/roadmap.md), [Development](docs/development.md) and [Publishing checklist](docs/PUBLISHING.md)
 
 Found a bug or want a feature? Please file a
 [GitHub issue](https://github.com/somecatguy/ha-unifi-matter-sync/issues).
