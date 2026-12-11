@@ -281,6 +281,16 @@
       "missing_in_unifi": {
         "name": "Missing in UniFi"
       },
+      "report_status": {
+        "name": "Report status",
+        "state": {
+          "not_run": "Not run",
+          "ok": "OK",
+          "blocked_untested_version": "Blocked: untested UniFi version",
+          "blocked_write": "Blocked: writes not allowed",
+          "blocked_other": "Blocked: other reason"
+        }
+      },
       "last_auto_sync": {
         "name": "Last automatic sync"
       },

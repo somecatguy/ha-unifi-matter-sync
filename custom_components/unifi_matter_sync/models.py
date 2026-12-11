@@ -280,6 +280,16 @@ class NameRow:
     message: str = ""
 
 
+# Stable keywords for why a report was blocked (SyncReport.blocked_key). The
+# blocked_reason text stays free text; these are for entities and automations.
+BLOCK_UNTESTED_VERSION = "untested_version"
+BLOCK_FABRIC_UNKNOWN = "fabric_unknown"
+BLOCK_FABRIC_CHANGED = "fabric_changed"
+BLOCK_WRITE_LATCHED = "write_latched"
+BLOCK_SCOPE_WRITE = "scope_write"
+BLOCK_UNTESTED_VERSION_WRITE = "untested_version_write"
+
+
 @dataclass(frozen=True, slots=True)
 class SyncReport:
     """A report produced by SyncManager.async_plan."""
@@ -287,6 +297,9 @@ class SyncReport:
     created_at: datetime
     controller_version: str | None
     blocked_reason: str | None = None
+    # Keyword for blocked_reason (one of the BLOCK_ constants), None when the
+    # report is not blocked.
+    blocked_key: str | None = None
     results: tuple[MatchResult, ...] = ()
     only_in_unifi: tuple[UnifiThreadClient, ...] = ()
     targeted_device_id: str | None = None

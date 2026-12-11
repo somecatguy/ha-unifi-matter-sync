@@ -20,6 +20,9 @@
       "missing_in_unifi": {
         "default": "mdi:lan-disconnect"
       },
+      "report_status": {
+        "default": "mdi:clipboard-check-outline"
+      },
       "last_auto_sync": {
         "default": "mdi:calendar-sync"
       },
