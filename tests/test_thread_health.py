@@ -730,9 +730,24 @@ async def test_thread_network_sensors(
     assert router_state.state == "2"
     assert router_state.attributes["border_routers_total"] == 3
     assert router_state.attributes["border_routers"] == [
-        {"name": "Example Border Router", "model": "Example TBR One", "online": True},
-        {"name": "Example Hub Router", "model": "Example TBR Two", "online": False},
-        {"name": "Example Attic Router", "model": "Example TBR Three", "online": True},
+        {
+            "name": "Example Border Router",
+            "model": "Example TBR One",
+            "online": True,
+            "thread_version": None,
+        },
+        {
+            "name": "Example Hub Router",
+            "model": "Example TBR Two",
+            "online": False,
+            "thread_version": None,
+        },
+        {
+            "name": "Example Attic Router",
+            "model": "Example TBR Three",
+            "online": True,
+            "thread_version": None,
+        },
     ]
     # No network listed: unavailable, not zero.
     fake_unifi.thread_networks = []
@@ -875,6 +890,10 @@ async def test_unmatched_clients_are_counted_in_diagnostics_only(
         "networks": 3,
         "border_routers": 3,
         "border_routers_online": 2,
+        # health_read_nodes is off and the fixture lists no fabrics.
+        "drift": None,
+        "fabrics": None,
+        "unknown_fabrics": None,
     }
     text = json.dumps(diag["thread_health"])
     for leak in (*LEAKS, "Example", "Hall lamp"):
@@ -927,7 +946,9 @@ async def test_nothing_leaks_into_states_repr_or_logs(
         and e.config_entry_id == config_entry.entry_id
         and "thread" in e.unique_id
     ]
-    assert len(states) == 3 * 4 + 3  # every device entity is enabled now
+    # Every device entity is enabled now, plus the six network entities with
+    # "thread" in their unique id (unifi_drift has none).
+    assert len(states) == 3 * 4 + 6
     text = json.dumps(
         [{"state": s.state, "attributes": dict(s.attributes)} for s in states],
         default=str,

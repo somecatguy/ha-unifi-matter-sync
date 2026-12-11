@@ -26,9 +26,15 @@ One extra device, **Thread network**, owned by this integration:
 |---|---|
 | Thread channel | Channel when UniFi lists one network, or when all listed networks use the same channel; unknown when several networks use different channels. Attributes: `network_name` (only with one network), `network_count`, `networks` (name, channel and device count of each network, at most 10) and the topology. |
 | Thread devices | Devices on all Thread networks, as UniFi counts them. |
-| Border routers online | Border routers UniFi reports as fresh. Attributes: `border_routers_total` and a `border_routers` list with name, model and online only. |
+| Border routers online | Border routers UniFi reports as fresh. Attributes: `border_routers_total` and a `border_routers` list with name, model, online and `thread_version` (digits and dots, for example `1.3.0`, or null when UniFi sends none). |
+| Matter fabrics | Diagnostic. Number of Matter fabrics UniFi lists for the Thread network, see [Matter fabrics](#matter-fabrics). Attribute `fabrics`: label, vendor id and vendor name of each, at most 10. Unavailable when UniFi lists no fabrics. |
+| UniFi drift | Diagnostic, disabled by default. Needs the option **Read the UniFi Matter node list for the drift sensor**, see [Drift](#drift). |
+| Border router stale | Binary sensor, problem, diagnostic, disabled by default. On when UniFi says a border router is not fresh, or last saw it more than 30 minutes ago. Attributes: `stale_count` and a `border_routers` list with name, stale and `last_seen` (kept out of the recorder). |
+| Unknown Matter fabric | Binary sensor, problem, diagnostic, disabled by default. On when UniFi lists a fabric that is not in the known set, see [Matter fabrics](#matter-fabrics). Attributes: `unknown_count` and `unknown_fabrics` (labels, at most 10). |
 
-Enable the disabled entities in the entity settings if you want them.
+Enable the disabled entities in the entity settings if you want them. Only
+the Border router stale binary sensor carries a time that changes with every
+poll, and that attribute is not recorded.
 
 Since 1.2 the Thread connectivity sensor is a diagnostic entity (it no longer
 sits next to the controls on the Matter device page), and the two Thread
@@ -52,6 +58,54 @@ parent reference UniFi sends (a border router MAC or another client id) is
 used only to tell a border router parent from a Thread device parent; it is
 never shown. Border router host names are read but never shown. Diagnostics
 for this feature hold counts only.
+
+## Drift
+
+The UniFi drift sensor counts where UniFi's own lists, and Home Assistant,
+disagree. Turn on **Read the UniFi Matter node list for the drift sensor**
+(off by default) and enable the sensor. Each poll then also reads the UniFi
+Matter node list (one more GET, read only; a role that may not read it only
+leaves the sensor unavailable, nothing is switched off). The state is the
+sum of:
+
+- `commissioned_without_client`: commissioned UniFi Matter nodes whose
+  client id is not in the active Thread client list (a Wi-Fi or Ethernet
+  client is counted apart, in `commissioned_not_thread`).
+- `channel_mismatch`: commissioned nodes whose channel is set and differs
+  from the channels UniFi lists for its Thread networks.
+- `device_count_mismatch`: Thread networks whose device count differs from
+  the number of active Thread clients on them.
+- `ha_network_unlisted`: Home Assistant Matter Thread nodes that report a
+  Thread network UniFi does not list.
+- `ha_channel_mismatch`: Home Assistant Matter Thread nodes that report
+  another channel than UniFi lists for their network.
+
+The attributes add context that is not counted as drift: `not_commissioned`
+(nodes per status), `ended_by_error` (failed or removed nodes per error
+code), and the controllers UniFi names (`controller_home_assistant`,
+`controller_other`, `controller_unknown` when UniFi sends none). Counts and
+keywords only, never an id, address or name.
+
+The Home Assistant side is only what each Matter node reports in its Thread
+Network Diagnostics (network name, extended PAN id and channel, from the
+Matter server's cache). Home Assistant's Thread integration and its datasets
+are not read. The setup doctor runs the same comparisons with the lists it
+reads anyway: `unifi_drift` for the UniFi lists and `ha_thread_dataset` for
+the Home Assistant side, see [Setup doctor](doctor.md).
+
+## Matter fabrics
+
+UniFi can list the Matter fabrics on a Thread network (label, vendor id and
+vendor name; which fields it sends is not verified live). The first poll that
+sees such a list stores it as the **known set**, silently, so an existing
+install starts without an alert. Only a vendor id and a hash of the label are
+stored, never the label. After that, a fabric outside the known set turns on
+the Unknown Matter fabric binary sensor. With the option **Alert on unknown
+Matter fabrics** on (off by default) it also raises a repair issue, which
+lists the new fabrics and the fabrics that were accepted into the known set
+without an alert, so you can check those too. The issue goes away when the
+fabric is no longer listed or the option is switched off. Labels are shown
+sanitised and are redacted in the diagnostics.
 
 ## How entities find their device
 
@@ -90,8 +144,9 @@ Entities left over from before a restart are cleaned up the same way.
 - Option **Thread health interval**, 1 to 60 minutes, default 5.
 - Each poll sends exactly one pair of GET requests: the active client list
   (the same request the report uses) and
-  `/proxy/network/v2/api/site/{site}/thread-networks`. Nothing is ever
-  written. A contract test pins the allowlist.
+  `/proxy/network/v2/api/site/{site}/thread-networks`. With the drift option
+  on, a third GET reads the Matter node list. Nothing is ever written. A
+  contract test pins the allowlist.
 - The first poll runs about one minute after Home Assistant starts or the
   entry loads, then every interval. It never runs faster than the interval.
 - Polls use the same UniFi session as the report, so the login throttle (one
@@ -111,7 +166,8 @@ Entities left over from before a restart are cleaned up the same way.
   re-authentication.
 - Matter must be loaded: without it the poll fails and backs off.
 
-With the default 5 minutes this is 24 GET requests per hour.
+With the default 5 minutes this is 24 GET requests per hour, 36 with the
+drift option on.
 
 ## Example automation
 
@@ -164,5 +220,11 @@ active client list instead of listing it as offline (not verified live).
 - Whether UniFi lists offline Thread devices with status offline or drops
   them from the active list.
 - Which UniFi role may read the Thread network list.
+- The Matter node fields `channel`, `controller` and `has_identify`, the
+  border router `thread_version` and the fabric list of a Thread network
+  (`fabrics` with `label`, `vendor_id` and `vendor_name`). Each is read
+  tolerantly: an unusable value reads as unknown, never as an error.
+- Whether the Matter node list names its client as `client_id` or
+  `thread_client_id`: both are read, `client_id` first.
 - That the entities appear on the Matter device page in the Home Assistant
   frontend as expected.
