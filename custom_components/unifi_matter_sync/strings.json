@@ -153,11 +153,15 @@
             "description": "Read only signal and connectivity of matched Thread devices.",
             "data": {
               "health_polling": "Thread health polling",
-              "health_interval_minutes": "Thread health interval"
+              "health_interval_minutes": "Thread health interval",
+              "health_read_nodes": "Read the UniFi Matter node list for the drift sensor",
+              "fabric_alerts": "Alert on unknown Matter fabrics"
             },
             "data_description": {
               "health_polling": "On by default. Reads signal, connectivity and parent from UniFi, read only. Turn off to stop polling; the health entities then show unavailable.",
-              "health_interval_minutes": "Minutes between polls, 1 to 60. Default 5. After errors the wait doubles, up to four times this value."
+              "health_interval_minutes": "Minutes between polls, 1 to 60. Default 5. After errors the wait doubles, up to four times this value.",
+              "health_read_nodes": "Off by default. Each health poll also reads the UniFi Matter node list (one more read only request) and compares it with the client list, the Thread networks and the Thread network your Matter devices report. Enable the UniFi drift sensor to see the result.",
+              "fabric_alerts": "Off by default. The first poll that sees Matter fabrics on the Thread network stores them as the known set, without an alert. With this on, a fabric outside that set raises a repair issue that also lists the fabrics accepted at that time."
             }
           },
           "devices": {
@@ -257,6 +261,12 @@
     "binary_sensor": {
       "thread_connectivity": {
         "name": "Thread connectivity"
+      },
+      "thread_border_router_stale": {
+        "name": "Border router stale"
+      },
+      "thread_unknown_fabric": {
+        "name": "Unknown Matter fabric"
       }
     },
     "button": {
@@ -291,6 +301,12 @@
       },
       "thread_border_routers_online": {
         "name": "Border routers online"
+      },
+      "thread_fabrics": {
+        "name": "Matter fabrics"
+      },
+      "unifi_drift": {
+        "name": "UniFi drift"
       }
     }
   },
@@ -674,6 +690,10 @@
     "thread_scope_renamed": {
       "title": "Thread network not found in UniFi ({entry})",
       "description": "UniFi no longer lists the Thread network of this entry, so it was probably renamed or re-formed. Nothing is reported missing or added meanwhile. Open the integration, choose Reconfigure and pick the Thread network again."
+    },
+    "unknown_fabric": {
+      "title": "Unknown Matter fabric on the Thread network ({entry})",
+      "description": "UniFi lists a Matter fabric that was not there when the known set was taken: {fabrics}. A new fabric can be a controller you just added, or one you do not know. Accepted without an alert when the set was taken: {known}. Check the controllers in your Matter apps. The issue goes away when the fabric is gone or this alert is off in the options."
     }
   },
   "selector": {

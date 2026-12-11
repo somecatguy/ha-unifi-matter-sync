@@ -1,8 +1,10 @@
 """Thread health: read only polling of UniFi Thread clients and networks.
 
 One poll is one request pair: the active client list and the Thread network
-list, both GET. The client is shared with the report, so the login throttle
-and the 429 circuit breaker apply to polls too. Polls are skipped while a
+list, both GET. With the opt in health_read_nodes option a poll also reads
+the UniFi Matter node list (a third GET) for the drift sensor. The client is
+shared with the report, so the login throttle and the 429 circuit breaker
+apply to polls too. Polls are skipped while a
 write run or a share holds the sync lock and never run faster than the
 interval while polls succeed. After a failed poll the next one runs after
 about one minute, then the wait doubles per failure (up to four times the
@@ -29,8 +31,10 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    BORDER_ROUTER_STALE_AFTER,
     DEVICE_ENTITY_KEYS,
     DOMAIN,
+    FABRIC_ALERTS_DEFAULT,
     HEALTH_BACKOFF_FIRST,
     HEALTH_BACKOFF_MAX_FACTOR,
     HEALTH_FIRST_DELAY,
@@ -38,20 +42,35 @@ from .const import (
     HEALTH_INTERVAL_MAX,
     HEALTH_INTERVAL_MIN,
     HEALTH_POLLING_DEFAULT,
+    HEALTH_READ_NODES_DEFAULT,
     HEALTH_STALE_AFTER,
+    OPT_FABRIC_ALERTS,
     OPT_HEALTH_INTERVAL,
     OPT_HEALTH_POLLING,
+    OPT_HEALTH_READ_NODES,
 )
 from .display import display_name
+from .drift import (
+    DriftSummary,
+    compute_drift,
+    fabric_key,
+    ha_reports,
+    network_fabrics,
+    unknown_fabrics,
+)
 from .issues import (
     async_create_certificate_issue,
     async_sync_scope_renamed_issue,
+    async_sync_unknown_fabric_issue,
 )
 from .models import MatchOutcome, MatchState
 from .scope import same_network
 from .topology import BorderRouter, TopologyNode
 from .unifi.api import (
+    MatterNode,
     ParentKind,
+    ThreadBorderRouter,
+    ThreadFabric,
     ThreadNetwork,
     UnifiAuthError,
     UnifiCertificateChanged,
@@ -66,6 +85,36 @@ if TYPE_CHECKING:
     from .sync import SyncManager
 
 _LOGGER = logging.getLogger(__name__)
+
+# Labels listed in the unknown fabric repair and attributes.
+MAX_LISTED_FABRICS = 10
+
+
+def fabric_label(fabric: ThreadFabric) -> str:
+    """Return a display safe name of a fabric: its label, else its vendor."""
+    if fabric.label:
+        return display_name(fabric.label)
+    if fabric.vendor_name:
+        return display_name(fabric.vendor_name)
+    return "unnamed fabric"
+
+
+def fabric_labels(fabrics: Sequence[ThreadFabric]) -> list[str]:
+    """Return sorted, unique, display safe labels, capped."""
+    return sorted({fabric_label(f) for f in fabrics})[:MAX_LISTED_FABRICS]
+
+
+def router_stale(router: ThreadBorderRouter, now: datetime) -> bool | None:
+    """Return True when a border router looks stale, None when unknown.
+
+    Stale: UniFi says it is not fresh, or last saw it more than
+    BORDER_ROUTER_STALE_AFTER ago. Unknown: neither signal is sent.
+    """
+    if router.fresh is False:
+        return True
+    if router.last_seen is not None:
+        return now - router.last_seen > BORDER_ROUTER_STALE_AFTER
+    return False if router.fresh is True else None
 
 
 def health_settings(options: Mapping[str, Any]) -> tuple[bool, int]:
@@ -127,6 +176,16 @@ class HealthData:
     # Node keys whose per device entities are to be removed: they matched in
     # no successful poll for HEALTH_STALE_AFTER.
     stale_keys: frozenset[str] = frozenset()
+    # Drift counts; None unless health_read_nodes is on and the node list
+    # was read on this poll.
+    drift: DriftSummary | None = None
+    # Fabrics UniFi lists that are not in the stored baseline. None when no
+    # network lists fabrics on this poll.
+    unknown_fabrics: tuple[ThreadFabric, ...] | None = None
+    # router_stale() of every border router of `networks`, in order, taken
+    # at poll time: part of the equality, so a router that goes stale while
+    # nothing else changes still updates the entities.
+    routers_stale: tuple[bool | None, ...] = ()
 
 
 def device_entity_node_key(entry_id: str, unique_id: str) -> str | None:
@@ -352,6 +411,7 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
             self._cancel_first()
             self.update_interval = None
             async_sync_scope_renamed_issue(self.hass, False, self._sync_manager.ids)
+            async_sync_unknown_fabric_issue(self.hass, None, [], self._sync_manager.ids)
             # Polling is off: entities show unavailable, not stale values.
             self.data = None
             self.async_update_listeners()
@@ -388,6 +448,60 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
             _LOGGER.debug("Thread network list not available: %s", type(err).__name__)
             return None
 
+    async def _async_matter_nodes(self) -> list[MatterNode] | None:
+        """Read the UniFi Matter node list for the drift sensor, or None.
+
+        Opt in (health_read_nodes). A refusal (View Only), an unknown status
+        or any other UniFi error only leaves the drift sensor unavailable:
+        nothing is latched and no reauth starts here.
+        """
+        if not bool(
+            self.config_entry.options.get(
+                OPT_HEALTH_READ_NODES, HEALTH_READ_NODES_DEFAULT
+            )
+        ):
+            return None
+        try:
+            return await self._client.async_list_matter_nodes()
+        except UnifiCertificateChanged, UnifiRateLimited:
+            raise
+        except UnifiError as err:
+            _LOGGER.debug("Matter node list not available: %s", type(err).__name__)
+            return None
+
+    async def _async_track_fabrics(
+        self, fabrics: tuple[ThreadFabric, ...] | None
+    ) -> tuple[ThreadFabric, ...] | None:
+        """Compare the fabrics with the stored baseline; return the unknown ones.
+
+        The first poll that sees a fabric list stores it as the baseline,
+        silently. With fabric_alerts on, a fabric outside the baseline raises
+        the unknown_fabric repair issue, which also lists the fabrics the
+        baseline accepted. With it off the issue is removed.
+        """
+        alerts = bool(
+            self.config_entry.options.get(OPT_FABRIC_ALERTS, FABRIC_ALERTS_DEFAULT)
+        )
+        ids = self._sync_manager.ids
+        if fabrics is None:
+            if not alerts:
+                async_sync_unknown_fabric_issue(self.hass, None, [], ids)
+            return None
+        store = self.config_entry.runtime_data.store
+        known = store.known_fabrics
+        if known is None:
+            await store.async_set_known_fabrics(fabric_key(f) for f in fabrics)
+            known = store.known_fabrics or frozenset()
+        unknown = unknown_fabrics(fabrics, known)
+        accepted = [f for f in fabrics if fabric_key(f) in known]
+        async_sync_unknown_fabric_issue(
+            self.hass,
+            fabric_labels(unknown) if alerts else None,
+            fabric_labels(accepted),
+            ids,
+        )
+        return unknown
+
     async def _async_update_data(self) -> HealthData | None:
         if not self._enabled:
             return None
@@ -397,6 +511,7 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         try:
             clients = await self._client.async_list_thread_clients()
             networks = await self._async_networks()
+            matter_nodes = await self._async_matter_nodes()
             outcome = await self._sync_manager.async_match_for_health(clients)
         except UnifiCertificateChanged as err:
             async_create_certificate_issue(self.hass, self._sync_manager.ids)
@@ -437,6 +552,9 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
             own is not None and networks is not None and len(networks) > 0 and not mine,
             self._sync_manager.ids,
         )
+        # The drift check needs every client: a node whose client is on
+        # another network is not without a client.
+        all_clients = clients
         if own is not None:
             # Issue 16: the network sensors and the topology show the entry's
             # own Thread network only. A client without a network name stays.
@@ -447,7 +565,27 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
             names = {own, *(n.name for n in mine)}
             clients = [c for c in clients if c.network_name in (None, *names)]
         data = build_health_data(outcome, clients, networks)
-        return replace(data, stale_keys=self._stale_keys(frozenset(data.devices)))
+        drift = (
+            compute_drift(
+                matter_nodes,
+                all_clients,
+                networks,
+                ha_reports(r.node for r in outcome.results),
+                self._client.non_thread_client_ids(),
+            )
+            if matter_nodes is not None
+            else None
+        )
+        now = dt_util.utcnow()
+        return replace(
+            data,
+            stale_keys=self._stale_keys(frozenset(data.devices)),
+            routers_stale=tuple(
+                router_stale(r, now) for n in networks or () for r in n.border_routers
+            ),
+            drift=drift,
+            unknown_fabrics=await self._async_track_fabrics(network_fabrics(networks)),
+        )
 
     def _registry_keys(self) -> frozenset[str]:
         """Node keys of the per device entities this entry has registered."""

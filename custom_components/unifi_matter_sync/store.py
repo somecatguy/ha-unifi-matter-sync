@@ -109,6 +109,7 @@ class _StoreData(TypedDict):
     write_history: NotRequired[bool]
     last_missing: NotRequired[list[str]]
     readd: NotRequired[dict[str, dict[str, Any]]]
+    known_fabrics: NotRequired[list[str] | None]
 
 
 def _opt_int(value: Any) -> int | None:
@@ -257,6 +258,10 @@ class MappingStore:
         self._readd: dict[str, ReaddState] = {}
         self._write_history = False
         self._last_missing: frozenset[str] = frozenset()
+        # Baseline of the fabrics UniFi lists (fabric keys: vendor id and a
+        # label hash, never a label). None until the first health poll that
+        # sees a fabric list.
+        self._known_fabrics: frozenset[str] | None = None
         # The Matter fabric the top level records belong to; None until one
         # is known (a store from before scoping, or a new one).
         self._fabric: str | None = None
@@ -306,6 +311,11 @@ class MappingStore:
             self._last_missing = frozenset(
                 str(k) for k in last_missing if isinstance(k, str)
             )
+        known_fabrics = data.get("known_fabrics")
+        if isinstance(known_fabrics, list):
+            self._known_fabrics = frozenset(
+                k for k in known_fabrics if isinstance(k, str)
+            )
 
     async def async_remove(self) -> None:
         """Delete the storage file (the config entry is being removed)."""
@@ -322,6 +332,9 @@ class MappingStore:
                 "readd": _dump_readd(self._readd),
                 "write_history": self._write_history,
                 "last_missing": sorted(self._last_missing),
+                "known_fabrics": sorted(self._known_fabrics)
+                if self._known_fabrics is not None
+                else None,
                 "fabric": self._fabric,
                 "other_fabrics": {
                     fabric: {
@@ -583,6 +596,20 @@ class MappingStore:
         new = frozenset(keys)
         if new != self._last_missing:
             self._last_missing = new
+            await self._async_save()
+
+    # -------------------------------------------------------- known fabrics
+
+    @property
+    def known_fabrics(self) -> frozenset[str] | None:
+        """Return the fabric baseline, None before it was taken."""
+        return self._known_fabrics
+
+    async def async_set_known_fabrics(self, keys: Iterable[str]) -> None:
+        """Persist the fabric baseline (keys only, never a label)."""
+        new = frozenset(keys)
+        if new != self._known_fabrics:
+            self._known_fabrics = new
             await self._async_save()
 
     # -------------------------------------------------------------- pending

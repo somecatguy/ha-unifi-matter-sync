@@ -69,6 +69,7 @@ from .const import (
     SHARE_TIMEOUT_DEFAULT,
     TEST_NODE_ID_MIN,
 )
+from .drift import HaThreadReport
 from .models import HaMatterNode
 from .scope import clean_network
 from .unifi.api import MatterShareCode, clean_ext_pan_id, sanitize_error_code
@@ -102,6 +103,9 @@ _THREAD_NETWORK_NAME = "0/53/2"
 # Thread Network Diagnostics ExtendedPanId: tells two networks with the same
 # name apart and survives a rename.
 _THREAD_EXT_PAN_ID = "0/53/4"
+# Thread Network Diagnostics Channel: compared with the channel UniFi lists
+# (drift check only).
+_THREAD_CHANNEL = "0/53/0"
 _ROUTING_ROLE = "0/53/1"
 # Thread Network Diagnostics RoutingRole: 2 SleepyEndDevice, 3 EndDevice,
 # 4 REED, 5 Router, 6 Leader (0 unspecified and 1 unassigned mean unknown).
@@ -300,6 +304,8 @@ class MatterPreflight:
     # none. Used by the doctor for counts only; names are never shown.
     networks: Mapping[str, int] = field(default_factory=dict, repr=False)
     no_network: int = 0
+    # The Thread network each Thread node reports (drift check, counts only).
+    thread_reports: tuple[HaThreadReport, ...] = field(default=(), repr=False)
 
 
 def preflight(hass: HomeAssistant) -> MatterPreflight:
@@ -319,6 +325,7 @@ def preflight(hass: HomeAssistant) -> MatterPreflight:
         return MatterPreflight(loaded=loaded, client=True, readable=False)
     thread = ipv6_count = unavailable = no_network = 0
     networks: dict[str, int] = {}
+    reports: list[HaThreadReport] = []
     node_ids: list[int] = []
     for raw in raw_nodes:
         node_id = getattr(raw, "node_id", None)
@@ -333,6 +340,13 @@ def preflight(hass: HomeAssistant) -> MatterPreflight:
         ):
             continue
         thread += 1
+        reports.append(
+            HaThreadReport(
+                thread_network_name(attributes),
+                clean_ext_pan_id(attributes.get(_THREAD_EXT_PAN_ID)),
+                thread_channel(attributes),
+            )
+        )
         if (network := thread_network_name(attributes)) is None:
             no_network += 1
         else:
@@ -353,6 +367,7 @@ def preflight(hass: HomeAssistant) -> MatterPreflight:
         fabric=_fabric_of(hass, client, node_ids),
         networks=networks,
         no_network=no_network,
+        thread_reports=tuple(reports),
     )
 
 
@@ -1052,6 +1067,7 @@ async def async_get_nodes(
                 fabric_count=fabric_count,
                 thread_network=thread_network_name(attributes),
                 thread_ext_pan_id=clean_ext_pan_id(attributes.get(_THREAD_EXT_PAN_ID)),
+                thread_channel=thread_channel(attributes),
             )
         )
     return nodes
@@ -1060,6 +1076,12 @@ async def async_get_nodes(
 def thread_network_name(attributes: Mapping[str, Any]) -> str | None:
     """Return the cached Thread network name of a node, None when unknown."""
     return clean_network(attributes.get(_THREAD_NETWORK_NAME))
+
+
+def thread_channel(attributes: Mapping[str, Any]) -> int | None:
+    """Return the cached Thread channel of a node (11 to 26), None when unknown."""
+    channel = _opt_int(attributes.get(_THREAD_CHANNEL))
+    return channel if channel is not None and 11 <= channel <= 26 else None
 
 
 def _opt_int(value: Any) -> int | None:
