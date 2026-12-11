@@ -123,7 +123,14 @@ HEALTH_STALE_AFTER: Final = timedelta(hours=24)
 # Translation keys of the per device entities; unique id is
 # f"{entry_id}_{node_key}_{key}".
 DEVICE_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
-    {"thread_signal", "thread_parent", "thread_last_seen", "thread_connectivity"}
+    {
+        "thread_signal",
+        "thread_parent",
+        "thread_last_seen",
+        "thread_connectivity",
+        "thread_weak_link",
+        "thread_parent_flapping",
+    }
 )
 # First poll after setup, so the Matter integration has loaded.
 HEALTH_FIRST_DELAY: Final = timedelta(seconds=60)
@@ -135,6 +142,31 @@ HEALTH_READ_NODES_DEFAULT: Final = False
 # repair issue. Off by default; the baseline is taken silently either way.
 OPT_FABRIC_ALERTS: Final = "fabric_alerts"
 FABRIC_ALERTS_DEFAULT: Final = False
+# Opt in: per device weak link and parent flapping binary sensors. Off by
+# default; the state lives in memory only and starts over after a restart.
+OPT_LINK_ALERTS: Final = "link_alerts"
+LINK_ALERTS_DEFAULT: Final = False
+# A device is weak after WEAK_SIGNAL_POLLS polls in a row below this signal
+# (dBm; the unit of UniFi's Thread signal is not verified), and stops being
+# weak once it is WEAK_SIGNAL_HYSTERESIS_DB above it.
+OPT_WEAK_SIGNAL_DBM: Final = "weak_signal_dbm"
+WEAK_SIGNAL_DBM_DEFAULT: Final = -90
+WEAK_SIGNAL_DBM_MIN: Final = -120
+WEAK_SIGNAL_DBM_MAX: Final = -40
+WEAK_SIGNAL_HYSTERESIS_DB: Final = 3
+OPT_WEAK_SIGNAL_POLLS: Final = "weak_signal_polls"
+WEAK_SIGNAL_POLLS_DEFAULT: Final = 3
+WEAK_SIGNAL_POLLS_MIN: Final = 1
+WEAK_SIGNAL_POLLS_MAX: Final = 20
+# A device flaps when its parent changed this many times within the window.
+OPT_PARENT_FLAP_CHANGES: Final = "parent_flap_changes"
+PARENT_FLAP_CHANGES_DEFAULT: Final = 3
+PARENT_FLAP_CHANGES_MIN: Final = 2
+PARENT_FLAP_CHANGES_MAX: Final = 20
+OPT_PARENT_FLAP_WINDOW_MINUTES: Final = "parent_flap_window_minutes"
+PARENT_FLAP_WINDOW_MINUTES_DEFAULT: Final = 60
+PARENT_FLAP_WINDOW_MINUTES_MIN: Final = 5
+PARENT_FLAP_WINDOW_MINUTES_MAX: Final = 1440
 # A border router counts as stale when UniFi says it is not fresh, or last
 # saw it longer ago than this.
 BORDER_ROUTER_STALE_AFTER: Final = timedelta(minutes=30)

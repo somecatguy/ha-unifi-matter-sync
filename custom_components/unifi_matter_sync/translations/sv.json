@@ -155,13 +155,23 @@
               "health_polling": "Hälsokontroll av Thread",
               "health_interval_minutes": "Intervall för Thread-hälsokontroll",
               "health_read_nodes": "Läs UniFis lista över Matter-noder för avvikelsesensorn",
-              "fabric_alerts": "Varna för okända Matter-fabrics"
+              "fabric_alerts": "Varna för okända Matter-fabrics",
+              "link_alerts": "Varningar för Thread-länk",
+              "weak_signal_dbm": "Tröskel för svag signal",
+              "weak_signal_polls": "Avläsningar under tröskeln",
+              "parent_flap_changes": "Föräldrabyten som räknas som fladder",
+              "parent_flap_window_minutes": "Tidsfönster för föräldrafladder"
             },
             "data_description": {
               "health_polling": "På som standard. Läser signal, anslutning och förälder från UniFi, bara läsning. Stäng av för att stoppa avläsningen. Hälsoentiteterna visas då som otillgängliga.",
               "health_interval_minutes": "Minuter mellan avläsningar, 1 till 60. Standard 5. Efter fel fördubblas väntetiden, upp till fyra gånger det här värdet.",
               "health_read_nodes": "Av som standard. Varje hälsoavläsning läser då också UniFis lista över Matter-noder (en extra begäran som bara läser) och jämför den med klientlistan, Thread-nätverken och det Thread-nätverk som dina Matter-enheter rapporterar. Aktivera sensorn UniFi-avvikelser för att se resultatet.",
-              "fabric_alerts": "Av som standard. Den första avläsningen som ser Matter-fabrics på Thread-nätverket sparar dem som kända, utan varning. Med detta på ger en fabric utanför den uppsättningen ett reparationsärende som också listar de fabrics som godtogs då."
+              "fabric_alerts": "Av som standard. Den första avläsningen som ser Matter-fabrics på Thread-nätverket sparar dem som kända, utan varning. Med detta på ger en fabric utanför den uppsättningen ett reparationsärende som också listar de fabrics som godtogs då.",
+              "link_alerts": "Av som standard. Aktiverar de binära sensorerna Svag Thread-länk och Thread-förälder fladdrar (avstängda som standard, aktivera dem i entitetsinställningarna). Tillståndet finns bara i minnet och börjar om efter en omstart. Enheten dBm för UniFis Thread-signal är inte verifierad.",
+              "weak_signal_dbm": "Signal under detta värde räknas som svag, -120 till -40. Standard -90. Länken slutar räknas som svag först när signalen är minst 3 över värdet.",
+              "weak_signal_polls": "Antal avläsningar i rad under tröskeln innan länken räknas som svag, 1 till 20. Standard 3.",
+              "parent_flap_changes": "Antal föräldrabyten inom tidsfönstret som räknas som fladder, 2 till 20. Standard 3.",
+              "parent_flap_window_minutes": "Antal minuter som föräldrabytena räknas över, 5 till 1440. Standard 60."
             }
           },
           "devices": {
@@ -267,6 +277,12 @@
       },
       "thread_unknown_fabric": {
         "name": "Okänd Matter-fabric"
+      },
+      "thread_weak_link": {
+        "name": "Svag Thread-länk"
+      },
+      "thread_parent_flapping": {
+        "name": "Thread-förälder fladdrar"
       }
     },
     "button": {

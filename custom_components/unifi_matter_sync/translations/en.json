@@ -155,13 +155,23 @@
               "health_polling": "Thread health polling",
               "health_interval_minutes": "Thread health interval",
               "health_read_nodes": "Read the UniFi Matter node list for the drift sensor",
-              "fabric_alerts": "Alert on unknown Matter fabrics"
+              "fabric_alerts": "Alert on unknown Matter fabrics",
+              "link_alerts": "Thread link alerts",
+              "weak_signal_dbm": "Weak signal threshold",
+              "weak_signal_polls": "Polls below the threshold",
+              "parent_flap_changes": "Parent changes that count as flapping",
+              "parent_flap_window_minutes": "Parent flapping window"
             },
             "data_description": {
               "health_polling": "On by default. Reads signal, connectivity and parent from UniFi, read only. Turn off to stop polling; the health entities then show unavailable.",
               "health_interval_minutes": "Minutes between polls, 1 to 60. Default 5. After errors the wait doubles, up to four times this value.",
               "health_read_nodes": "Off by default. Each health poll also reads the UniFi Matter node list (one more read only request) and compares it with the client list, the Thread networks and the Thread network your Matter devices report. Enable the UniFi drift sensor to see the result.",
-              "fabric_alerts": "Off by default. The first poll that sees Matter fabrics on the Thread network stores them as the known set, without an alert. With this on, a fabric outside that set raises a repair issue that also lists the fabrics accepted at that time."
+              "fabric_alerts": "Off by default. The first poll that sees Matter fabrics on the Thread network stores them as the known set, without an alert. With this on, a fabric outside that set raises a repair issue that also lists the fabrics accepted at that time.",
+              "link_alerts": "Off by default. Turns on the Weak Thread link and Thread parent flapping binary sensors (disabled by default, enable them in the entity settings). The state is kept in memory only and starts over after a restart. The dBm unit of UniFi's Thread signal is not verified.",
+              "weak_signal_dbm": "Signal below this value counts as weak, -120 to -40. Default -90. The link stops counting as weak only when the signal is at least 3 above it.",
+              "weak_signal_polls": "Consecutive polls below the threshold before the link counts as weak, 1 to 20. Default 3.",
+              "parent_flap_changes": "Parent changes within the window that count as flapping, 2 to 20. Default 3.",
+              "parent_flap_window_minutes": "Minutes the parent changes are counted over, 5 to 1440. Default 60."
             }
           },
           "devices": {
@@ -267,6 +277,12 @@
       },
       "thread_unknown_fabric": {
         "name": "Unknown Matter fabric"
+      },
+      "thread_weak_link": {
+        "name": "Weak Thread link"
+      },
+      "thread_parent_flapping": {
+        "name": "Thread parent flapping"
       }
     },
     "button": {
