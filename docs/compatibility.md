@@ -34,9 +34,10 @@ Notes:
 
 ## Checked automatically
 
-The UniFi Network versions in the table below passed the automatic
-certification run in `tools/certify` on the maintainer's console. Reports and
-write mode run on them without the untested version toggles. The run checks
+The UniFi Network versions in the table below passed an automatic
+certification run on the maintainer's console. That tool is not part of this
+repository, and no version has been added this way yet. Reports and write
+mode run on them without the untested version toggles. The run checks
 that every list the integration reads parses with the integration's own code,
 that the Network web UI declares the same Matter node statuses, error codes
 and requests as the last checked version, and that a fake pairing code ends as
@@ -52,6 +53,28 @@ a compatibility report.
 |---|---|---|
 <!-- END checked versions -->
 
+## Reports verified
+
+On the UniFi Network versions in the table below, only the reads are
+verified: raw responses of every list the integration reads were captured
+from a real console of that version, sanitized, and committed as test
+fixtures. The tests parse them with the integration's own code and check that
+every key the parser reads is present, compared key by key with the tested
+version.
+
+Reports run on these versions without the untested version toggle. **Writes
+are not verified on them.** An add, a name change or a stale fabric removal
+still needs "Allow writes on an untested UniFi Network version", and on these
+versions the toggle counts only when it is already bound to exactly that
+version. It is never bound automatically there, so an automatic sync never
+starts writing just because a version moved into this tier.
+
+No version is listed yet. A version is added only together with its sanitized
+raw capture fixtures and the key set comparison.
+
+| UniFi Network | Captured on | Result |
+|---|---|---|
+
 ## Unverified
 
 Not shown to work or to fail. Details are in
@@ -59,7 +82,8 @@ Not shown to work or to fail. Details are in
 
 - UniFi Network versions other than 11.0.104. The versions under
   [Checked automatically](#checked-automatically) passed the API checks only;
-  adding a real device is not verified on them.
+  adding a real device is not verified on them. On the versions under
+  [Reports verified](#reports-verified) only the reads are verified.
 - Consoles other than the UCG Ultra.
 - Home Assistant versions other than 2026.10 (2026.10.0 is the minimum the
   integration declares).

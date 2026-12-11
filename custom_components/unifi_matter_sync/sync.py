@@ -145,9 +145,21 @@ from .unifi.endpoints import (
     NODE_STATUS_COMMISSIONED,
     NODE_STATUSES_ENDED,
     NODE_STATUSES_IN_PROGRESS,
+    READ_CHECKED_NETWORK_VERSIONS,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def report_allowed_versions() -> frozenset[str]:
+    """Return the versions on which reports run without the untested toggle.
+
+    The write set (tested and checked) plus the reports verified versions.
+    Read at call time from the module globals, so a test that patches
+    ALLOWED_NETWORK_VERSIONS or READ_CHECKED_NETWORK_VERSIONS here sees it.
+    """
+    return ALLOWED_NETWORK_VERSIONS | READ_CHECKED_NETWORK_VERSIONS
+
 
 # One write at a time in the whole Home Assistant process (issue 16): a write
 # run, a share and a stale fabric removal of ANY config entry hold this lock,
@@ -899,7 +911,8 @@ class SyncManager:
         options = self._options
         info = await self._client.async_get_controller_info()
         warnings: list[str] = []
-        if info.version not in ALLOWED_NETWORK_VERSIONS:
+        report_allowed = report_allowed_versions()
+        if info.version not in report_allowed:
             if not read_only:
                 ir.async_create_issue(
                     self._hass,
@@ -910,7 +923,7 @@ class SyncManager:
                     translation_key=ISSUE_UNTESTED_VERSION,
                     translation_placeholders=self._ids.placeholders(
                         version=info.version,
-                        tested=", ".join(sorted(ALLOWED_NETWORK_VERSIONS)),
+                        tested=", ".join(sorted(report_allowed)),
                     ),
                 )
             if not options.get(OPT_ALLOW_UNTESTED_VERSION, False):
@@ -1360,7 +1373,7 @@ class SyncManager:
         info = await self._client.async_get_controller_info()
         if dry_run:
             # A dry run changes nothing: the read tier gate is enough.
-            if info.version not in ALLOWED_NETWORK_VERSIONS and not self._options.get(
+            if info.version not in report_allowed_versions() and not self._options.get(
                 OPT_ALLOW_UNTESTED_VERSION, False
             ):
                 raise fabric_removal.refuse(
@@ -1722,6 +1735,13 @@ class SyncManager:
             options.pop(OPT_UNTESTED_WRITE_VERSION, None)
             self._set_options(options)
             allowed = False
+        # Reports run on a reports verified version without any toggle, so
+        # an unbound write toggle left on must not turn the next automatic
+        # run into a write: there the toggle counts only when it is already
+        # bound to exactly this version, and it is never bound here.
+        reports_verified = version in READ_CHECKED_NETWORK_VERSIONS
+        if reports_verified and bound != version:
+            allowed = False
         if not allowed:
             ir.async_create_issue(
                 self._hass,
@@ -1735,6 +1755,13 @@ class SyncManager:
                     tested=", ".join(sorted(ALLOWED_NETWORK_VERSIONS)),
                 ),
             )
+            if reports_verified:
+                return (
+                    f"Reports on UniFi Network {version} are verified, writes "
+                    "are not: they need 'allow writes on an untested version' "
+                    "bound to exactly this version, which is never done "
+                    "automatically."
+                )
             return (
                 f"Writes on untested UniFi Network {version} need 'allow writes "
                 "on an untested version' in the options."

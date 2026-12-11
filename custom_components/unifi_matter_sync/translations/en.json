@@ -189,7 +189,7 @@
             },
             "data_description": {
               "allow_untested_version": "Run reports on a UniFi Network version that has not been tested. Writes need the next toggle. Off by default.",
-              "allow_untested_version_write": "Lets write mode add devices on an untested version. It is bound to the first untested version it is used on and switches itself off when the version changes. Off by default.",
+              "allow_untested_version_write": "Lets write mode add devices on an untested version. It is bound to the first untested version it is used on and switches itself off when the version changes. It is never bound automatically on a version whose reports are verified. Off by default.",
               "allow_fabric_removal": "Off by default. A fabric is the Matter link between a device and a controller. This lets the remove_stale_fabric action remove UniFi's fabric from one named device that a fresh check finds stale. It never runs automatically, and a removed fabric cannot be restored: UniFi has to add the device again.",
               "fabric_removal_only_console": "Off by default. Also required for fabric removal. A device cannot show which console owns a UniFi fabric, so confirm that no other UniFi console (even one not in Home Assistant) controls your Matter devices.",
               "name_sync": "Off by default. Home Assistant is the master of the names: with this on, every automatic sync run renames each matched UniFi Matter node whose name differs from its Home Assistant device name, and replaces whatever name is set in UniFi. This needs automatic sync and write mode api. The sync_names action does the same on demand, with a preview first. Only devices matched by your mapping, a stored match or IPv6 are renamed. If a rename is refused or cannot be verified, automatic renaming pauses until the integration is reloaded. UniFi's name limits and the lowest account role are unknown, so names over 64 characters are skipped.",
@@ -613,7 +613,7 @@
     },
     "untested_version": {
       "title": "Reports paused: untested UniFi Network version ({entry})",
-      "description": "UniFi Network {version} has not been tested (tested or checked: {tested}), so reports and writes are paused. To go on at your own risk, turn on 'allow untested version' in the integration options."
+      "description": "UniFi Network {version} has not been tested (tested, checked or reports verified: {tested}), so reports and writes are paused. To go on at your own risk, turn on 'allow untested version' in the integration options."
     },
     "write_unsupported_refused": {
       "title": "UniFi write mode switched off ({entry})",
@@ -653,7 +653,7 @@
     },
     "untested_version_write": {
       "title": "Writes paused on untested UniFi Network version ({entry})",
-      "description": "UniFi Network {version} has not been tested with write mode (tested or checked: {tested}). No device is added until you enable 'allow writes on an untested UniFi Network version' in the options. The toggle switches itself off when the detected version changes."
+      "description": "UniFi Network {version} has not been tested with write mode (writes tested or checked on: {tested}). No device is added and no name is changed until you enable 'allow writes on an untested UniFi Network version' in the options. The toggle switches itself off when the detected version changes. On a reports verified version it is never bound automatically: writes there need it already bound to exactly that version."
     },
     "missing_device": {
       "title": "Matter device missing in UniFi ({entry})",
