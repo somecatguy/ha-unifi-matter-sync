@@ -18,11 +18,13 @@ from typing import Final
 # Verified by hand with real devices: report and write mode.
 TESTED_NETWORK_VERSIONS: Final[frozenset[str]] = frozenset({"11.0.104"})
 
-# Checked automatically by tools/certify (see docs/compatibility.md): every
-# read parses, the web UI declares the same Matter statuses, error codes and
-# requests, and a fake pairing code ends FAILED with COMMISSIONING_REJECTED.
-# Adding a real device is NOT proven on these versions. tools/certify adds
-# one line per version inside this tuple, sorted; keep this exact format.
+# Checked automatically (see docs/compatibility.md, "Checked automatically"):
+# every read parses, the web UI declares the same Matter statuses, error
+# codes and requests, and a fake pairing code ends FAILED with
+# COMMISSIONING_REJECTED. Adding a real device is NOT proven on these
+# versions. There is no certification tool in this repository yet; a version
+# is added here by hand, one line per version inside this tuple, sorted, and
+# only with its evidence. Keep this exact format.
 _CONTRACT_CHECKED: Final[tuple[str, ...]] = (
     # certified versions
 )
@@ -32,6 +34,24 @@ CONTRACT_CHECKED_NETWORK_VERSIONS: Final[frozenset[str]] = frozenset(_CONTRACT_C
 ALLOWED_NETWORK_VERSIONS: Final[frozenset[str]] = (
     TESTED_NETWORK_VERSIONS | CONTRACT_CHECKED_NETWORK_VERSIONS
 )
+
+# Reports verified (see docs/compatibility.md, "Reports verified"): raw
+# responses of every read, captured from a real console of this version,
+# parse with the integration's own code and carry every key the parser
+# reads. Reports run on these versions without the untested toggle. Writes
+# do NOT: they still need "allow writes on an untested version" bound to
+# exactly this version, and that toggle is never bound automatically on a
+# reports verified version (see SyncManager._untested_write_block).
+#
+# Empty on purpose. A version is added here only in the same commit as its
+# sanitized raw capture fixtures (tests/fixtures, checked by
+# tests/test_fixture_privacy.py) and the key-set diff evidence against the
+# tested version. One line per version, sorted, never in
+# ALLOWED_NETWORK_VERSIONS; keep this exact format.
+_READ_CHECKED: Final[tuple[str, ...]] = (
+    # reports verified versions
+)
+READ_CHECKED_NETWORK_VERSIONS: Final[frozenset[str]] = frozenset(_READ_CHECKED)
 
 NETWORK_PREFIX: Final = "/proxy/network"
 

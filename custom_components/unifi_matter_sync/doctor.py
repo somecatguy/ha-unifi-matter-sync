@@ -45,6 +45,7 @@ from .const import (
     OPT_ALLOW_UNTESTED_VERSION,
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_AUTO_SYNC,
+    OPT_UNTESTED_WRITE_VERSION,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
 )
@@ -60,7 +61,11 @@ from .unifi.api import (
     UnifiWriteUnsupported,
 )
 from .unifi.client import normalize_fingerprint
-from .unifi.endpoints import CONTRACT_CHECKED_NETWORK_VERSIONS, TESTED_NETWORK_VERSIONS
+from .unifi.endpoints import (
+    CONTRACT_CHECKED_NETWORK_VERSIONS,
+    READ_CHECKED_NETWORK_VERSIONS,
+    TESTED_NETWORK_VERSIONS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -512,6 +517,26 @@ class _Doctor:
             )
             return
         options = self._entry.options
+        if info.version in READ_CHECKED_NETWORK_VERSIONS:
+            # Reports run without a toggle; writes need the write toggle
+            # bound to exactly this version (never bound automatically).
+            bound = (
+                bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False))
+                and options.get(OPT_UNTESTED_WRITE_VERSION) == info.version
+            )
+            state = "allowed by the write toggle bound to it" if bound else "blocked"
+            self._add(
+                "network_version",
+                CheckStatus.WARNING,
+                f"UniFi Network {version} is reports verified: reports run on "
+                f"it. Writes are not verified on it and are {state}.",
+                None
+                if bound
+                else "Writes on this version need 'Allow writes on an untested "
+                "UniFi Network version' bound to exactly this version.",
+                "compatibility.md#reports-verified",
+            )
+            return
         reports = bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False))
         writes = bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False))
         detail = (

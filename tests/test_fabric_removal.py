@@ -1020,6 +1020,45 @@ async def test_refuses_when_another_entry_exists(
     _nothing_sent(fake_matter_client)
 
 
+async def test_reports_verified_version_removes_only_with_the_exact_binding(
+    hass: HomeAssistant,
+    enabled: MockConfigEntry,
+    stale_device: str,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: RemovalMatterClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sync, "READ_CHECKED_NETWORK_VERSIONS", frozenset({"99.0.1"}))
+    fake_unifi.version = "99.0.1"
+    # Reads are verified: the dry run needs no untested toggle.
+    response = await _remove(hass, device_id=stale_device, confirm=False)
+    assert response["result"] == "would_remove"
+    # The real removal stays behind the write gate: toggle off, then on but
+    # unbound, both refuse and neither binds it.
+    for allow in (False, True):
+        hass.config_entries.async_update_entry(
+            enabled,
+            options={**enabled.options, OPT_ALLOW_UNTESTED_VERSION_WRITE: allow},
+        )
+        await hass.async_block_till_done()
+        await _refused(
+            hass,
+            "remove_fabric_untested_version_write",
+            device_id=stale_device,
+            dry_run=False,
+            confirm=True,
+        )
+        assert OPT_UNTESTED_WRITE_VERSION not in enabled.options
+    _nothing_sent(fake_matter_client)
+    hass.config_entries.async_update_entry(
+        enabled,
+        options={**enabled.options, OPT_UNTESTED_WRITE_VERSION: "99.0.1"},
+    )
+    await hass.async_block_till_done()
+    response = await _remove(hass, device_id=stale_device, dry_run=False, confirm=True)
+    assert response["result"] == "removed"
+
+
 async def test_untested_write_toggle_bound_to_another_version_refuses(
     hass: HomeAssistant,
     enabled: MockConfigEntry,
