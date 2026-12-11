@@ -92,6 +92,11 @@ LEAKS = (
     "FAKE-SETUP-CODE",
 )
 DEVICE_KEYS = ("thread_signal", "thread_parent", "thread_last_seen")
+BINARY_KEYS = (
+    "thread_connectivity",
+    "thread_weak_link",
+    "thread_parent_flapping",
+)
 
 
 @pytest.fixture
@@ -155,7 +160,7 @@ def _entity_id(
 def _device_entity(
     hass: HomeAssistant, entry: MockConfigEntry, node: int, key: str
 ) -> str | None:
-    domain = "binary_sensor" if key == "thread_connectivity" else "sensor"
+    domain = "binary_sensor" if key in BINARY_KEYS else "sensor"
     return _entity_id(hass, entry, domain, f"{node}_{key}")
 
 
@@ -948,7 +953,7 @@ async def test_nothing_leaks_into_states_repr_or_logs(
     ]
     # Every device entity is enabled now, plus the six network entities with
     # "thread" in their unique id (unifi_drift has none).
-    assert len(states) == 3 * 4 + 6
+    assert len(states) == 3 * 6 + 6
     text = json.dumps(
         [{"state": s.state, "attributes": dict(s.attributes)} for s in states],
         default=str,

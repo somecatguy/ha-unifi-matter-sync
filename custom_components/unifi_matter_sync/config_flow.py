@@ -75,15 +75,28 @@ from .const import (
     OPT_HEALTH_POLLING,
     OPT_HEALTH_READ_NODES,
     OPT_IGNORED_DEVICES,
+    OPT_LINK_ALERTS,
     OPT_MANUAL_MAPPINGS,
     OPT_NAME_SYNC,
     OPT_NOTIFY_SERVICE,
     OPT_ONLY_UNIFI_CONSOLE,
+    OPT_PARENT_FLAP_CHANGES,
+    OPT_PARENT_FLAP_WINDOW_MINUTES,
     OPT_READD_DISAPPEARED,
     OPT_SLEEPY_MODELS,
     OPT_UNTESTED_WRITE_VERSION,
+    OPT_WEAK_SIGNAL_DBM,
+    OPT_WEAK_SIGNAL_POLLS,
     OPT_WRITE_HISTORY,
+    PARENT_FLAP_CHANGES_MAX,
+    PARENT_FLAP_CHANGES_MIN,
+    PARENT_FLAP_WINDOW_MINUTES_MAX,
+    PARENT_FLAP_WINDOW_MINUTES_MIN,
     THREAD_NETWORK_ALL,
+    WEAK_SIGNAL_DBM_MAX,
+    WEAK_SIGNAL_DBM_MIN,
+    WEAK_SIGNAL_POLLS_MAX,
+    WEAK_SIGNAL_POLLS_MIN,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
     WRITE_MODES,
@@ -91,6 +104,7 @@ from .const import (
 from .coordinator import UnifiMatterSyncData
 from .health import health_settings
 from .issues import async_delete_readd_issue
+from .link import link_settings
 from .models import HaMatterNode
 from .scope import (
     clean_network,
@@ -143,6 +157,30 @@ HEALTH_INTERVAL_SELECTOR = NumberSelector(
         mode=NumberSelectorMode.BOX,
         unit_of_measurement="min",
     )
+)
+
+
+def _number_selector(low: int, high: int, unit: str | None) -> NumberSelector:
+    """Return a whole number box between `low` and `high`."""
+    config = NumberSelectorConfig(
+        min=low, max=high, step=1, mode=NumberSelectorMode.BOX
+    )
+    if unit is not None:
+        config["unit_of_measurement"] = unit
+    return NumberSelector(config)
+
+
+WEAK_SIGNAL_DBM_SELECTOR = _number_selector(
+    WEAK_SIGNAL_DBM_MIN, WEAK_SIGNAL_DBM_MAX, "dBm"
+)
+WEAK_SIGNAL_POLLS_SELECTOR = _number_selector(
+    WEAK_SIGNAL_POLLS_MIN, WEAK_SIGNAL_POLLS_MAX, None
+)
+PARENT_FLAP_CHANGES_SELECTOR = _number_selector(
+    PARENT_FLAP_CHANGES_MIN, PARENT_FLAP_CHANGES_MAX, None
+)
+PARENT_FLAP_WINDOW_SELECTOR = _number_selector(
+    PARENT_FLAP_WINDOW_MINUTES_MIN, PARENT_FLAP_WINDOW_MINUTES_MAX, "min"
 )
 
 WRITE_MODE_SELECTOR = SelectSelector(
@@ -992,6 +1030,14 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         data[OPT_FABRIC_ALERTS] = bool(
             flat.get(OPT_FABRIC_ALERTS, FABRIC_ALERTS_DEFAULT)
         )
+        link = link_settings({**options, **flat})
+        data[OPT_LINK_ALERTS] = link.enabled
+        data[OPT_WEAK_SIGNAL_DBM] = link.weak_dbm
+        data[OPT_WEAK_SIGNAL_POLLS] = link.weak_polls
+        data[OPT_PARENT_FLAP_CHANGES] = link.flap_changes
+        data[OPT_PARENT_FLAP_WINDOW_MINUTES] = int(
+            link.flap_window.total_seconds() // 60
+        )
         if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE] or not options.get(
             OPT_ALLOW_UNTESTED_VERSION_WRITE
         ):
@@ -1017,6 +1063,8 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         health_enabled, health_interval = health_settings(options)
         read_nodes = bool(options.get(OPT_HEALTH_READ_NODES, HEALTH_READ_NODES_DEFAULT))
         fabric_alerts = bool(options.get(OPT_FABRIC_ALERTS, FABRIC_ALERTS_DEFAULT))
+        link = link_settings(options)
+        flap_minutes = int(link.flap_window.total_seconds() // 60)
         ignored = list(options.get(OPT_IGNORED_DEVICES, []))
         sleepy = list(options.get(OPT_SLEEPY_MODELS, DEFAULT_SLEEPY_MODELS))
         # What the form shows for each field: the stored options (not the
@@ -1037,6 +1085,11 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 OPT_HEALTH_INTERVAL: health_interval,
                 OPT_HEALTH_READ_NODES: read_nodes,
                 OPT_FABRIC_ALERTS: fabric_alerts,
+                OPT_LINK_ALERTS: link.enabled,
+                OPT_WEAK_SIGNAL_DBM: link.weak_dbm,
+                OPT_WEAK_SIGNAL_POLLS: link.weak_polls,
+                OPT_PARENT_FLAP_CHANGES: link.flap_changes,
+                OPT_PARENT_FLAP_WINDOW_MINUTES: flap_minutes,
             },
             SECTION_DEVICES: {
                 OPT_IGNORED_DEVICES: ignored,
@@ -1127,6 +1180,19 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             probatio.Optional(
                 OPT_FABRIC_ALERTS, default=fabric_alerts
             ): BooleanSelector(),
+            probatio.Optional(OPT_LINK_ALERTS, default=link.enabled): BooleanSelector(),
+            probatio.Optional(
+                OPT_WEAK_SIGNAL_DBM, default=link.weak_dbm
+            ): WEAK_SIGNAL_DBM_SELECTOR,
+            probatio.Optional(
+                OPT_WEAK_SIGNAL_POLLS, default=link.weak_polls
+            ): WEAK_SIGNAL_POLLS_SELECTOR,
+            probatio.Optional(
+                OPT_PARENT_FLAP_CHANGES, default=link.flap_changes
+            ): PARENT_FLAP_CHANGES_SELECTOR,
+            probatio.Optional(
+                OPT_PARENT_FLAP_WINDOW_MINUTES, default=flap_minutes
+            ): PARENT_FLAP_WINDOW_SELECTOR,
         }
         device_fields: dict[Any, Any] = {
             probatio.Optional(OPT_IGNORED_DEVICES, default=ignored): SelectSelector(

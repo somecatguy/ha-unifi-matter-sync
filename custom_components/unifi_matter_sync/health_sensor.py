@@ -101,6 +101,8 @@ class ThreadParentSensor(ThreadDeviceEntity, SensorEntity):
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
+    # A time of the last parent change: kept out of the recorder.
+    _unrecorded_attributes = frozenset({"last_parent_change"})
 
     @property
     def native_value(self) -> str | None:
@@ -110,10 +112,19 @@ class ThreadParentSensor(ThreadDeviceEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return only the kind of parent."""
+        """Return the kind of parent and, with link alerts on, its changes.
+
+        Never a parent reference: only the kind (a border router change
+        shows as a changed name and `parent_type`) and when it last changed.
+        """
         health = self.health
         kind = health.parent_kind if health else None
-        return {"parent_type": kind.value if kind else None}
+        attrs: dict[str, Any] = {"parent_type": kind.value if kind else None}
+        if health is not None and health.parent_changes_window is not None:
+            changed = health.last_parent_change
+            attrs["parent_changes_window"] = health.parent_changes_window
+            attrs["last_parent_change"] = changed.isoformat() if changed else None
+        return attrs
 
 
 class ThreadLastSeenSensor(ThreadDeviceEntity, SensorEntity):

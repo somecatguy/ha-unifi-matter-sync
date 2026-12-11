@@ -144,6 +144,13 @@ event and repair issues for missing devices in
   - **Alert on unknown Matter fabrics**: off by default. A Matter fabric on
     the Thread network that is not in the known set raises a repair issue,
     see [Matter fabrics](thread-health.md#matter-fabrics).
+  - **Thread link alerts**: off by default. Turns on the Weak Thread link
+    and Thread parent flapping binary sensors, see
+    [Link alerts](thread-health.md#link-alerts). The four fields below it
+    tune them: **Weak signal threshold** (-120 to -40 dBm, default -90),
+    **Polls below the threshold** (1 to 20, default 3), **Parent changes
+    that count as flapping** (2 to 20, default 3) and **Parent flapping
+    window** (5 to 1440 minutes, default 60).
 - **Settings while Matter is not available:** the step still opens, so you
   can switch write mode or automatic sync off during a Matter outage. Devices
   are then shown by node number only, and a note above the form says so.

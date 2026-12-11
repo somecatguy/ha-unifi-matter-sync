@@ -63,6 +63,7 @@ from .issues import (
     async_sync_scope_renamed_issue,
     async_sync_unknown_fabric_issue,
 )
+from .link import LinkSettings, LinkTracker, link_settings
 from .models import MatchOutcome, MatchState
 from .scope import same_network
 from .topology import BorderRouter, TopologyNode
@@ -156,6 +157,12 @@ class DeviceHealth:
     parent_name: str | None = None
     parent_kind: ParentKind | None = None
     network_name: str | None = None
+    # Link alerts (opt in): None while the option is off. The parent itself
+    # is never kept here, only how often it changed.
+    weak_link: bool | None = None
+    parent_flapping: bool | None = None
+    parent_changes_window: int | None = None
+    last_parent_change: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,8 +285,16 @@ def build_health_data(
     outcome: MatchOutcome,
     clients: Sequence[UnifiThreadClient],
     networks: tuple[ThreadNetwork, ...] | None,
+    tracker: LinkTracker | None = None,
+    settings: LinkSettings | None = None,
 ) -> HealthData:
-    """Join matcher output with the client list. Unmatched clients are counted."""
+    """Join matcher output with the client list. Unmatched clients are counted.
+
+    With a tracker and enabled link settings each matched device also gets its
+    weak link and parent flapping state.
+    """
+    now = dt_util.utcnow()
+    link_on = tracker is not None and settings is not None and settings.enabled
     by_id = {c.thread_client_id: c for c in clients}
     devices: dict[str, DeviceHealth] = {}
     matched_ids: set[str] = set()
@@ -295,6 +310,17 @@ def build_health_data(
             names[client.thread_client_id] = result.node.name
         if result.node.ha_device_id is None:
             continue
+        link = (
+            tracker.observe(
+                result.node.key,
+                client.signal_dbm,
+                client.parent_id or client.parent_name,
+                now,
+                settings,
+            )
+            if link_on and tracker is not None and settings is not None
+            else None
+        )
         devices[result.node.key] = DeviceHealth(
             ha_device_id=result.node.ha_device_id,
             signal_dbm=client.signal_dbm,
@@ -305,14 +331,23 @@ def build_health_data(
             ),
             parent_kind=client.parent_kind,
             network_name=client.network_name,
+            weak_link=link.weak if link else None,
+            parent_flapping=link.flapping if link else None,
+            parent_changes_window=link.changes_in_window if link else None,
+            last_parent_change=link.last_parent_change if link else None,
         )
+    if tracker is not None:
+        if link_on:
+            tracker.prune(devices)
+        else:
+            tracker.clear()
     topology_nodes, topology_routers = build_topology(names, clients, networks)
     return HealthData(
         devices=devices,
         networks=networks,
         clients_total=len(by_id),
         unmatched_clients=sum(1 for cid in by_id if cid not in matched_ids),
-        created_at=dt_util.utcnow(),
+        created_at=now,
         topology_nodes=topology_nodes,
         topology_routers=topology_routers,
     )
@@ -350,6 +385,8 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
         # first one) and since when each missing key has not matched.
         self._last_keys: frozenset[str] | None = None
         self._absent: dict[str, datetime] = {}
+        # Link alert memory: in memory only, empty after every restart.
+        self._links = LinkTracker()
 
     @property
     def enabled(self) -> bool:
@@ -564,7 +601,13 @@ class ThreadHealthCoordinator(DataUpdateCoordinator[HealthData | None]):
                 networks = mine
             names = {own, *(n.name for n in mine)}
             clients = [c for c in clients if c.network_name in (None, *names)]
-        data = build_health_data(outcome, clients, networks)
+        data = build_health_data(
+            outcome,
+            clients,
+            networks,
+            self._links,
+            link_settings(self.config_entry.options),
+        )
         drift = (
             compute_drift(
                 matter_nodes,
