@@ -154,8 +154,9 @@ gh release create v0.2.0 \
 
 ## 4. Add as a HACS custom repository
 
-In Home Assistant: HACS > menu > Custom repositories > add
-`https://github.com/somecatguy/ha-unifi-matter-sync`, type Integration.
+The integration is now in the HACS default catalog, so users find it by
+searching HACS. To test an unreleased fork or branch instead: HACS > menu >
+Custom repositories > add the repository URL, type Integration.
 Install, restart Home Assistant, then add the integration.
 
 ## 5. Optional: submit to the HACS default list
