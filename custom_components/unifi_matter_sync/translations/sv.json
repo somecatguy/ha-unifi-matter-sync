@@ -635,11 +635,34 @@
     },
     "certificate_changed": {
       "title": "UniFi-konsolens certifikat har ändrats ({entry})",
-      "description": "Konsolens certifikat stämmer inte längre med det du bekräftade, så ingen anslutning görs. Öppna integrationen, välj Autentisera igen och jämför det nya fingeravtrycket med webbläsaren innan du bekräftar det."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "UniFi-konsolens certifikat har ändrats ({entry})",
+            "description": "Konsolens certifikat stämmer inte längre med det du bekräftade, så ingen anslutning görs. Skicka för att starta Autentisera igen, och jämför sedan det nya fingeravtrycket med webbläsaren innan du bekräftar det."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Integrationsposten hittades inte. Öppna integrationen och välj Autentisera igen.",
+          "reauth_started": "Autentisera igen har startats. Slutför det under Inställningar, Enheter och tjänster; ärendet försvinner när anslutningen fungerar igen."
+        }
+      }
     },
     "untested_version": {
       "title": "Rapporter pausade: otestad UniFi Network-version ({entry})",
-      "description": "UniFi Network {version} har inte testats (testade eller kontrollerade: {tested}), så rapporter och skrivning är pausade. För att fortsätta på egen risk slår du på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Slå på rapporter för UniFi Network {version} ({entry})",
+            "description": "UniFi Network {version} har inte testats (testade eller kontrollerade: {tested}), så rapporter och skrivning är pausade. Skicka för att slå på 'Tillåt rapporter på en otestad UniFi Network-version' på egen risk. Det gäller bara rapporter: ingen enhet läggs till på en otestad version om du inte också slår på 'Tillåt skrivning på en otestad UniFi Network-version' i alternativen."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Integrationsposten är inte laddad. Ladda om den och försök igen.",
+          "untested_write_on": "Inget ändrades: 'Tillåt skrivning på en otestad UniFi Network-version' är på, så nästa automatiska körning kan lägga till enheter på den här versionen. Slå på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen, där båda inställningarna visas tillsammans.",
+          "api_auto_sync": "Inget ändrades: skrivläget tillåter att saknade enheter läggs till och automatisk synkronisering är på, så nästa automatiska körning kan lägga till enheter på den här versionen. Slå på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen, där skrivläge och automatisk synkronisering visas tillsammans."
+        }
+      }
     },
     "write_unsupported_refused": {
       "title": "UniFis skrivläge har stängts av ({entry})",
@@ -703,7 +726,18 @@
     },
     "unknown_fabric": {
       "title": "Okänd Matter-fabric på Thread-nätverket ({entry})",
-      "description": "UniFi listar en Matter-fabric som inte fanns när de kända sparades: {fabrics}. En ny fabric kan vara en styrenhet som du nyss har lagt till, eller en som du inte känner till. Godtogs utan varning när de kända sparades: {known}. Kontrollera styrenheterna i dina Matter-appar. Ärendet försvinner när fabricen är borta eller när varningen är avstängd i alternativen."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Okänd Matter-fabric på Thread-nätverket ({entry})",
+            "description": "UniFi listar en Matter-fabric som inte fanns när de kända sparades: {fabrics}. En ny fabric kan vara en styrenhet som du nyss har lagt till, eller en som du inte känner till. Redan kända: {known}. Kontrollera styrenheterna i dina Matter-appar. Skicka bara om du känner till varje listad fabric: de läggs till bland de kända och ger inte längre den här varningen."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Integrationsposten är inte laddad. Ladda om den och försök igen.",
+          "no_unknown_fabric": "Den senaste Thread-hälsoavläsningen listar ingen okänd fabric, så inget lades till bland de kända."
+        }
+      }
     }
   },
   "selector": {

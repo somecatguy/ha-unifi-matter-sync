@@ -26,6 +26,19 @@ from .const import (
 from .scope import LEGACY_IDS, EntryIds
 from .store import AutoPause, WriteLatch
 
+# Key of the data a fixable issue carries (see repairs.py). Only the three
+# fixable issues carry it; the value is the entry id, nothing else.
+ISSUE_DATA_ENTRY_ID = "entry_id"
+
+
+def issue_data(ids: EntryIds) -> dict[str, str | int | float | None]:
+    """Return the data of a fixable issue: the id of the entry it belongs to.
+
+    LEGACY_IDS has no entry id; the fix flow then finds the entry by the
+    issue id instead (EntryIds.owns_issue).
+    """
+    return {ISSUE_DATA_ENTRY_ID: ids.entry_id}
+
 
 @callback
 def async_create_certificate_issue(
@@ -36,7 +49,9 @@ def async_create_certificate_issue(
         hass,
         DOMAIN,
         ids.issue(ISSUE_CERTIFICATE_CHANGED),
-        is_fixable=False,
+        data=issue_data(ids),
+        # Fixable: the fix flow starts the reauth flow (repairs.py).
+        is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_CERTIFICATE_CHANGED,
         translation_placeholders=ids.placeholders(),
@@ -206,7 +221,10 @@ def async_sync_unknown_fabric_issue(
         hass,
         DOMAIN,
         issue_id,
-        is_fixable=False,
+        data=issue_data(ids),
+        # Fixable: the fix flow accepts the listed fabrics into the stored
+        # baseline (repairs.py). Local only.
+        is_fixable=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_UNKNOWN_FABRIC,
         translation_placeholders=ids.placeholders(

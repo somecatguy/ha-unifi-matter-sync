@@ -635,11 +635,34 @@
     },
     "certificate_changed": {
       "title": "UniFi console certificate changed ({entry})",
-      "description": "The console's certificate no longer matches the one you confirmed, so no connection is made. Open the integration, choose Re-authenticate, and compare the new fingerprint with your browser before you confirm it."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "UniFi console certificate changed ({entry})",
+            "description": "The console's certificate no longer matches the one you confirmed, so no connection is made. Submit to start Re-authenticate, then compare the new fingerprint with your browser before you confirm it."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "The integration entry was not found. Open the integration and choose Re-authenticate.",
+          "reauth_started": "Re-authenticate has started. Finish it under Settings, Devices and services; the issue goes away when the connection works again."
+        }
+      }
     },
     "untested_version": {
       "title": "Reports paused: untested UniFi Network version ({entry})",
-      "description": "UniFi Network {version} has not been tested (tested or checked: {tested}), so reports and writes are paused. To go on at your own risk, turn on 'allow untested version' in the integration options."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Turn on reports for UniFi Network {version} ({entry})",
+            "description": "UniFi Network {version} has not been tested (tested or checked: {tested}), so reports and writes are paused. Submit to turn on 'allow untested version' at your own risk. This runs reports only: no device is added on an untested version unless you also turn on 'allow writes on an untested UniFi Network version' in the options."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "The integration entry is not loaded. Reload it, then try again.",
+          "untested_write_on": "Not changed: 'allow writes on an untested UniFi Network version' is on, so the next automatic run could add devices on this version. Turn on 'allow untested version' in the options, where both toggles are shown together.",
+          "api_auto_sync": "Not changed: write mode allows adding missing devices and automatic sync is on, so the next automatic run could add devices on this version. Turn on 'allow untested version' in the options, where write mode and automatic sync are shown together."
+        }
+      }
     },
     "write_unsupported_refused": {
       "title": "UniFi write mode switched off ({entry})",
@@ -703,7 +726,18 @@
     },
     "unknown_fabric": {
       "title": "Unknown Matter fabric on the Thread network ({entry})",
-      "description": "UniFi lists a Matter fabric that was not there when the known set was taken: {fabrics}. A new fabric can be a controller you just added, or one you do not know. Accepted without an alert when the set was taken: {known}. Check the controllers in your Matter apps. The issue goes away when the fabric is gone or this alert is off in the options."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Unknown Matter fabric on the Thread network ({entry})",
+            "description": "UniFi lists a Matter fabric that was not there when the known set was taken: {fabrics}. A new fabric can be a controller you just added, or one you do not know. Already known: {known}. Check the controllers in your Matter apps. Submit only if you know every listed fabric: they are added to the known set and no longer raise this alert."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "The integration entry is not loaded. Reload it, then try again.",
+          "no_unknown_fabric": "The last Thread health poll lists no unknown fabric, so nothing was added to the known set."
+        }
+      }
     }
   },
   "selector": {

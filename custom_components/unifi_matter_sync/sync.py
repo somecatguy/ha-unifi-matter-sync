@@ -80,6 +80,7 @@ from .issues import (
     async_create_write_unsupported_issue,
     async_delete_readd_issue,
     async_sync_scope_issue,
+    issue_data,
 )
 from .matching import (
     MISSING_UNCONFIRMED_MESSAGE,
@@ -919,7 +920,10 @@ class SyncManager:
                     self._hass,
                     DOMAIN,
                     self._ids.issue(ISSUE_UNTESTED_VERSION),
-                    is_fixable=False,
+                    data=issue_data(self._ids),
+                    # Fixable: the fix flow turns on 'allow untested version'
+                    # unless a later automatic run could write (repairs.py).
+                    is_fixable=True,
                     severity=ir.IssueSeverity.ERROR,
                     translation_key=ISSUE_UNTESTED_VERSION,
                     translation_placeholders=self._ids.placeholders(

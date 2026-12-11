@@ -379,7 +379,10 @@ async def test_fabric_baseline_is_silent_then_alerts(
     assert state.attributes["unknown_fabrics"] == ["Example Guest Fabric"]
     issue = _issue(hass)
     assert issue is not None
-    assert issue.is_fixable is False
+    # Fixable since the repair fix flows: acknowledging adds it to the
+    # baseline (tests/test_repairs.py).
+    assert issue.is_fixable is True
+    assert issue.data == {"entry_id": config_entry.entry_id}
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.translation_placeholders is not None
     assert issue.translation_placeholders["fabrics"] == "Example Guest Fabric"
