@@ -123,6 +123,25 @@ id), `old` (the UniFi name before, or null), `new` (the name sent) and
 the plain text of your devices, not shortened. The old name is also in the
 Home Assistant log, so it can be put back by hand.
 
+## Event entities
+
+The same moments are also shown as two event entities on the service device,
+so they appear in the logbook and can be used as a trigger without writing an
+event trigger by hand. They are disabled by default: enable them under
+Settings, Devices and services, Entities.
+
+- `Missing devices` has the event types `missing_changed`, `add_succeeded` and
+  `add_failed`. Attributes: `missing_count`, `missing_devices` and
+  `new_missing` (at most 10 names), or for an add `device`, `model`,
+  `outcome`, `error_code` and `missing_count`.
+- `Maintenance` has the event types `fabric_removed` and `name_synced`.
+  Attributes: `result`, and for a fabric removal also `device` and
+  `error_code`.
+
+The entities only listen to the bus events above, filtered by their own entry,
+so the events and the blueprints are unchanged. They never carry a node id, an
+entry id or the old and new name of a rename.
+
 ## Repair issues
 
 Every missing device gets one repair issue (severity warning, not fixable). It
