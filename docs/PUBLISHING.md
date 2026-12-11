@@ -190,7 +190,10 @@ Only after the repository has been public, stable and passing for a while.
 
 ## Rollback
 
-- Unpublish a bad release: `gh release delete vX.Y.Z` and
-  `git push origin :refs/tags/vX.Y.Z` (only if nobody depends on it).
+- Roll forward. Publish a new patch version that reverts the change: revert
+  the commit on `main`, bump the version as in step 3, wait for CI, then tag
+  and release the new `vX.Y.Z`. Releases and tags are immutable once
+  published (immutable releases will be enabled), so a published release or
+  tag is never deleted or moved.
 - Remove the integration from Home Assistant and HACS as described in the
   README.
