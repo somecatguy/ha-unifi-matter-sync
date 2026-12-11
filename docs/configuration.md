@@ -75,7 +75,9 @@ only asks for the username and password and keeps the address.
 
 - **Button** "Run report (dry run)": runs the report.
 - **Sensor** "Missing in UniFi": number of devices reported as missing.
-  Unknown until the first report.
+  Unknown until the first report and while a report is blocked.
+- **Sensor** "Report status" (diagnostic): `not_run`, `ok` or why the latest
+  report was blocked, see [Events and notifications](events-and-notifications.md).
 - **Notification** `unifi_matter_sync_report`: a table with device,
   vendor/model, state and reason, and one line "IPv6 evidence for N of M
   Matter nodes and K of L UniFi clients". It contains no codes, addresses or

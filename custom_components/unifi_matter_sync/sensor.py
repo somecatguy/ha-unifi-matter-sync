@@ -10,18 +10,57 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import UnifiMatterSyncConfigEntry, UnifiMatterSyncCoordinator
-from .display import display_name
+from .display import display_name, plain_text
 from .entity import service_device_info
 from .events import missing_entries
 from .health_sensor import async_setup_health_sensors
+from .models import (
+    BLOCK_SCOPE_WRITE,
+    BLOCK_UNTESTED_VERSION,
+    BLOCK_UNTESTED_VERSION_WRITE,
+    BLOCK_WRITE_LATCHED,
+    SyncReport,
+)
 
 # Coordinator based (and the auto sync listener): no parallel update limit.
 PARALLEL_UPDATES = 0
+
+# States of the report status sensor.
+STATUS_NOT_RUN = "not_run"
+STATUS_OK = "ok"
+STATUS_BLOCKED_UNTESTED_VERSION = "blocked_untested_version"
+STATUS_BLOCKED_WRITE = "blocked_write"
+STATUS_BLOCKED_OTHER = "blocked_other"
+REPORT_STATUSES = [
+    STATUS_NOT_RUN,
+    STATUS_OK,
+    STATUS_BLOCKED_UNTESTED_VERSION,
+    STATUS_BLOCKED_WRITE,
+    STATUS_BLOCKED_OTHER,
+]
+# Blocked keys that are about writes; the others (fabric) are blocked_other.
+_WRITE_BLOCKS = frozenset(
+    {BLOCK_WRITE_LATCHED, BLOCK_SCOPE_WRITE, BLOCK_UNTESTED_VERSION_WRITE}
+)
+
+
+def report_status(report: SyncReport | None) -> str:
+    """Return the report status state for the latest report."""
+    if report is None:
+        return STATUS_NOT_RUN
+    if not report.blocked_reason:
+        return STATUS_OK
+    if report.blocked_key == BLOCK_UNTESTED_VERSION:
+        return STATUS_BLOCKED_UNTESTED_VERSION
+    if report.blocked_key in _WRITE_BLOCKS:
+        return STATUS_BLOCKED_WRITE
+    return STATUS_BLOCKED_OTHER
 
 
 async def async_setup_entry(
@@ -33,6 +72,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             MissingInUnifiSensor(entry.runtime_data.coordinator, entry),
+            ReportStatusSensor(entry.runtime_data.coordinator, entry),
             LastAutoSyncSensor(entry),
         ]
     )
@@ -45,6 +85,8 @@ class MissingInUnifiSensor(CoordinatorEntity[UnifiMatterSyncCoordinator], Sensor
     _attr_has_entity_name = True
     _attr_translation_key = "missing_in_unifi"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    # The report time changes on every report: keep it out of the recorder.
+    _unrecorded_attributes = frozenset({"last_report"})
 
     def __init__(
         self, coordinator: UnifiMatterSyncCoordinator, entry: UnifiMatterSyncConfigEntry
@@ -64,16 +106,52 @@ class MissingInUnifiSensor(CoordinatorEntity[UnifiMatterSyncCoordinator], Sensor
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the missing device names and when the report was made."""
+        """Return the missing device names, or why the report was blocked."""
         report = self.coordinator.data
-        if report is None or report.blocked_reason:
+        if report is None:
             return None
+        if report.blocked_reason:
+            # The count stays unknown; say why with a keyword, never the text.
+            return {
+                "blocked": True,
+                "blocked_reason": report.blocked_key or "other",
+                "controller_version": (
+                    plain_text(report.controller_version, 40)
+                    if report.controller_version
+                    else None
+                ),
+                "last_report": report.created_at.isoformat(),
+            }
         return {
+            "blocked": False,
             "missing_devices": [
                 display_name(m["name"]) for m in missing_entries(report)
             ],
             "last_report": report.created_at.isoformat(),
         }
+
+
+class ReportStatusSensor(CoordinatorEntity[UnifiMatterSyncCoordinator], SensorEntity):
+    """Whether the latest report ran or was blocked, and in what way."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "report_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = REPORT_STATUSES
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, coordinator: UnifiMatterSyncCoordinator, entry: UnifiMatterSyncConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_report_status"
+        self._attr_device_info = service_device_info(entry)
+
+    @property
+    def native_value(self) -> str:
+        """Return not_run, ok or the kind of block."""
+        return report_status(self.coordinator.data)
 
 
 class LastAutoSyncSensor(SensorEntity):
