@@ -1346,6 +1346,10 @@ class SyncManager:
         self, device_id: str, *, dry_run: bool
     ) -> fabric_removal.FabricRemovalReport:
         hass = self._hass
+        # Irreversible and acts on the whole node: a child device (one socket
+        # of a power strip, issue 159) is refused, never resolved to its node.
+        if matter_source.is_child_device(hass, device_id):
+            raise fabric_removal.refuse("child_device")
         # Refuses a device that is not Matter or belongs to another fabric.
         node_id = matter_source.node_id_for_device(hass, device_id)
         fabric = matter_source.current_fabric(hass)

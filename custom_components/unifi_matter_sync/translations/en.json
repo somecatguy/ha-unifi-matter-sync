@@ -505,6 +505,9 @@
     "remove_fabric_device_required": {
       "message": "Name exactly one Matter device with device_id. Nothing was changed."
     },
+    "remove_fabric_child_device": {
+      "message": "The selected device is one part of a Matter device, for example one socket of a power strip. Removing a fabric acts on the whole device, so select the main device instead. Nothing was changed."
+    },
     "remove_fabric_ha_fabric_unknown": {
       "message": "Home Assistant's Matter fabric could not be identified, or no report has run on it yet. Run the report once, then try again. Nothing was changed."
     },
