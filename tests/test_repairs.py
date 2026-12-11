@@ -287,8 +287,11 @@ async def test_certificate_fix_works_for_entry_not_loaded(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     fake_unifi: FakeUnifiClient,
+    ha_nodes: dict[int, str],
     client: Any,
 ) -> None:
+    # Matter (and its websocket API) is set up by ha_nodes before the HTTP
+    # client freezes the router.
     # A certificate change at setup leaves the entry not loaded.
     fake_unifi.login_exc = UnifiCertificateChanged()
     config_entry.add_to_hass(hass)
