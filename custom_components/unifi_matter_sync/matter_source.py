@@ -45,7 +45,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import inspect
@@ -828,6 +828,17 @@ def _server_fabric(client: Any) -> str | None:
     return None
 
 
+def _pairs(identifiers: Iterable[Any]) -> Iterator[tuple[Any, Any]]:
+    """Yield the two-part (domain, value) identifiers, skipping any other shape.
+
+    Some integrations register identifiers with three parts; unpacking those
+    into two names raises ValueError (issue 175).
+    """
+    for identifier in identifiers:
+        if len(identifier) == 2:
+            yield identifier[0], identifier[1]
+
+
 def _registry_identities(hass: HomeAssistant) -> list[tuple[str, int, dr.DeviceEntry]]:
     """Return (fabric, node id, device) for every Matter node identifier.
 
@@ -840,7 +851,7 @@ def _registry_identities(hass: HomeAssistant) -> list[tuple[str, int, dr.DeviceE
     # HA 2026.10 exposes a Collection of entries; older versions a mapping.
     entries = devices.values() if isinstance(devices, Mapping) else devices
     for device in entries:
-        for domain, identifier in device.identifiers:
+        for domain, identifier in _pairs(device.identifiers):
             if domain != MATTER_DOMAIN:
                 continue
             if match := _NODE_IDENTIFIER.match(identifier):
@@ -912,7 +923,7 @@ def _identified_node(
     When Home Assistant's fabric is known, identifiers of another fabric
     (left over after a Matter server reset) do not count.
     """
-    for domain, identifier in getattr(device, "identifiers", ()):
+    for domain, identifier in _pairs(getattr(device, "identifiers", ())):
         if domain == MATTER_DOMAIN and (match := pattern.match(identifier)):
             device_fabric = match.group("fabric").upper()
             if fabric is not None and device_fabric != fabric:
