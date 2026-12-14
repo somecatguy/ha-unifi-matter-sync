@@ -305,11 +305,28 @@ class ThreadBorderRouter:
     host_name: str | None = field(default=None, repr=False)
     fresh: bool | None = None
     last_seen: datetime | None = None
+    # The Thread version the router reports, as digits and dots (for example
+    # "1.3.0" or "4"). None when UniFi sends none or an unusable value.
+    thread_version: str | None = None
 
     @property
     def online(self) -> bool | None:
         """Return the fresh flag, the only reachability signal UniFi gives."""
         return self.fresh
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadFabric:
+    """One Matter fabric UniFi lists for a Thread network. No fabric or node id.
+
+    `label` is the fabric label its controller chose: untrusted text, out of
+    repr, shown only through display_name() and redacted in diagnostics.
+    Which record field UniFi uses for it is not verified live.
+    """
+
+    label: str | None = field(default=None, repr=False)
+    vendor_id: int | None = None
+    vendor_name: str | None = None
 
 
 _EXT_PAN_ID_HEX = re.compile(r"[0-9a-f]{16}")
@@ -349,6 +366,9 @@ class ThreadNetwork:
     device_count: int | None = None
     border_routers: tuple[ThreadBorderRouter, ...] = ()
     ext_pan_id: str | None = field(default=None, repr=False)
+    # The Matter fabrics UniFi lists for the network. None when the record
+    # has no fabric list (older versions, or a shape that is not a list).
+    fabrics: tuple[ThreadFabric, ...] | None = None
 
     @property
     def border_routers_online(self) -> int:
@@ -383,6 +403,14 @@ class MatterNode:
     # verified, so the name sync reads both.
     name: str | None = field(default=None, repr=False)
     display_name: str | None = field(default=None, repr=False)
+    # Drift check fields (read only, never decide a write). `channel` is the
+    # Thread channel UniFi lists for the node (11 to 26), `controller` the
+    # sanitised keyword of the controller UniFi says commissioned it (for
+    # example HOME_ASSISTANT; None when UniFi sends null), `has_identify`
+    # whether UniFi offers Identify. None when missing or unusable.
+    channel: int | None = None
+    controller: str | None = None
+    has_identify: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

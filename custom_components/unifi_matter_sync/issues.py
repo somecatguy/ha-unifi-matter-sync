@@ -18,6 +18,7 @@ from .const import (
     ISSUE_READD_PREFIX,
     ISSUE_THREAD_SCOPE,
     ISSUE_THREAD_SCOPE_RENAMED,
+    ISSUE_UNKNOWN_FABRIC,
     ISSUE_WRITE_UNSUPPORTED,
     LATCH_FABRIC_CHANGED,
     LATCH_STORE_RESET,
@@ -180,6 +181,37 @@ def async_sync_scope_renamed_issue(
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_THREAD_SCOPE_RENAMED,
         translation_placeholders=ids.placeholders(),
+    )
+
+
+@callback
+def async_sync_unknown_fabric_issue(
+    hass: HomeAssistant,
+    unknown: list[str] | None,
+    known: list[str],
+    ids: EntryIds = LEGACY_IDS,
+) -> None:
+    """Create or delete the unknown fabric issue of one entry.
+
+    `unknown` and `known` are display safe labels (display_name), already
+    capped; None or empty `unknown` deletes the issue. `known` lists the
+    fabrics that were already present when the baseline was taken, so the
+    first alert also shows what the baseline accepted without asking.
+    """
+    issue_id = ids.issue(ISSUE_UNKNOWN_FABRIC)
+    if not unknown:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_UNKNOWN_FABRIC,
+        translation_placeholders=ids.placeholders(
+            fabrics=", ".join(unknown), known=", ".join(known) or "none"
+        ),
     )
 
 

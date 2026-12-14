@@ -1,5 +1,13 @@
 {
   "entity": {
+    "binary_sensor": {
+      "thread_border_router_stale": {
+        "default": "mdi:router-wireless-off"
+      },
+      "thread_unknown_fabric": {
+        "default": "mdi:shield-alert-outline"
+      }
+    },
     "button": {
       "dry_run": {
         "default": "mdi:text-box-search-outline"
@@ -26,6 +34,12 @@
       },
       "thread_border_routers_online": {
         "default": "mdi:router-wireless"
+      },
+      "thread_fabrics": {
+        "default": "mdi:shield-link-variant-outline"
+      },
+      "unifi_drift": {
+        "default": "mdi:compare-horizontal"
       }
     }
   },

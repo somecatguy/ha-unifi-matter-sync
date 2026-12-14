@@ -54,6 +54,9 @@ class HaMatterNode:
     # when the node does not report one. Decides the scope together with the
     # name; never logged or shown.
     thread_ext_pan_id: str | None = field(default=None, repr=False)
+    # Thread Network Diagnostics Channel (0/53/0) from the Matter server's
+    # cache, 11 to 26, None when not reported. Used by the drift check only.
+    thread_channel: int | None = None
 
     @property
     def fabrics_full(self) -> bool:
