@@ -1,4 +1,4 @@
-"""Binary sensors: Thread connectivity, stale border routers, unknown fabrics."""
+"""Binary sensors: Thread connectivity, link alerts, border routers, fabrics."""
 
 from __future__ import annotations
 
@@ -35,6 +35,10 @@ def _device_binary_sensors(
     return (
         ThreadConnectivitySensor(
             coordinator, entry, node_key, device, "thread_connectivity"
+        ),
+        ThreadWeakLinkSensor(coordinator, entry, node_key, device, "thread_weak_link"),
+        ThreadParentFlappingSensor(
+            coordinator, entry, node_key, device, "thread_parent_flapping"
         ),
     )
 
@@ -78,6 +82,51 @@ class ThreadConnectivitySensor(ThreadDeviceEntity, BinarySensorEntity):
         """Return the Thread network name only."""
         health = self.health
         return {"thread_network": health.network_name if health else None}
+
+
+class ThreadWeakLinkSensor(ThreadDeviceEntity, BinarySensorEntity):
+    """On when the signal stayed below the threshold for several polls in a row.
+
+    Needs the link_alerts option and is disabled by default; unknown while the
+    option is off. The state is kept in memory only, so it starts over after
+    a restart.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the weak link verdict, unknown while link alerts are off."""
+        health = self.health
+        return health.weak_link if health else None
+
+
+class ThreadParentFlappingSensor(ThreadDeviceEntity, BinarySensorEntity):
+    """On when the device changed parent too often within the window.
+
+    Needs the link_alerts option and is disabled by default. Shows how often
+    the parent changed, never which parent it was.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the flapping verdict, unknown while link alerts are off."""
+        health = self.health
+        return health.parent_flapping if health else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the number of parent changes in the window."""
+        health = self.health
+        return {
+            "parent_changes_window": health.parent_changes_window if health else None
+        }
 
 
 class ThreadBorderRouterStaleSensor(ThreadNetworkEntity, BinarySensorEntity):

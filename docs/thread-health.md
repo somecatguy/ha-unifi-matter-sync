@@ -17,8 +17,10 @@ On the existing device page of every **matched** Matter device:
 |---|---|---|---|
 | Thread signal | sensor, dBm, diagnostic | enabled | From the UniFi client record (`signal`, `signal_dbm` or `last_rssi`, kept only between -150 and 20). Unknown when UniFi sends no signal. The dBm unit is an assumption: it is not verified that UniFi's Thread signal is RSSI and not a link margin or LQI. |
 | Thread connectivity | binary sensor, connectivity, diagnostic | enabled | On when UniFi says online, off when UniFi says offline. |
-| Thread parent | sensor, text, diagnostic | disabled | Name of the router or border router the device uses. Attribute `parent_type`: `border_router` or `thread_device`. |
+| Thread parent | sensor, text, diagnostic | disabled | Name of the router or border router the device uses. Attribute `parent_type`: `border_router` or `thread_device`. With link alerts on also `parent_changes_window` and `last_parent_change`. |
 | Thread last seen | sensor, timestamp, diagnostic | disabled | When UniFi last saw the device. |
+| Weak Thread link | binary sensor, problem, diagnostic | disabled | On when the signal stayed below the threshold for several polls in a row. Needs the link alerts option, see [Link alerts](#link-alerts). Unknown while the option is off. |
+| Thread parent flapping | binary sensor, problem, diagnostic | disabled | On when the device changed parent too often within the window. Needs the link alerts option. Attribute `parent_changes_window`. Unknown while the option is off. |
 
 One extra device, **Thread network**, owned by this integration:
 
@@ -58,6 +60,34 @@ parent reference UniFi sends (a border router MAC or another client id) is
 used only to tell a border router parent from a Thread device parent; it is
 never shown. Border router host names are read but never shown. Diagnostics
 for this feature hold counts only.
+
+## Link alerts
+
+Off by default. Turn on **Thread link alerts** in the Thread health section
+of the settings and enable the two binary sensors in the entity settings.
+The state is kept in memory only: nothing is stored, and every restart (and
+every poll gap that drops a device from the matches) starts the count over.
+
+- **Weak Thread link** turns on after **Polls below the threshold**
+  (default 3) polls in a row below **Weak signal threshold** (default -90).
+  A poll without a signal neither counts nor resets. It turns off when the
+  signal is back at the threshold plus 3, so a signal that hovers around the
+  threshold does not switch the sensor on and off.
+- **Thread parent flapping** turns on when the device changed parent
+  **Parent changes that count as flapping** times (default 3) within
+  **Parent flapping window** minutes (default 60). A change is a different
+  parent than at the previous poll; a poll without a parent is ignored.
+
+The Thread parent sensor gets two more attributes while the option is on:
+`parent_changes_window` and `last_parent_change` (a time, kept out of the
+recorder). A change of border router shows there and in `parent_type`; it
+does not fire an event. The parent reference UniFi sends is compared inside
+the integration only: no hash, MAC or id of a parent is stored or shown, only
+the parent kind, its name and how often it changed.
+
+The dBm unit is not verified: UniFi's Thread signal may not be RSSI, so check
+the values of your own devices before you pick a threshold. Nothing about
+these sensors is verified live.
 
 ## Drift
 

@@ -50,6 +50,7 @@ from .const import (
 from .coordinator import UnifiMatterSyncConfigEntry
 from .drift import network_fabrics
 from .health import ThreadHealthCoordinator
+from .link import link_settings
 from .models import MatchState
 from .scope import other_entries
 
@@ -154,6 +155,7 @@ def _state_counts(report: Any) -> dict[str, int]:
 def _settings(entry: UnifiMatterSyncConfigEntry) -> dict[str, Any]:
     """Return the options as booleans, counts and keywords. No targets."""
     options = entry.options
+    link = link_settings(options)
     return {
         "write_mode": options.get(
             CONF_WRITE_MODE, entry.data.get(CONF_WRITE_MODE, WRITE_MODE_REPORT_ONLY)
@@ -172,6 +174,11 @@ def _settings(entry: UnifiMatterSyncConfigEntry) -> dict[str, Any]:
             options.get(OPT_HEALTH_READ_NODES, HEALTH_READ_NODES_DEFAULT)
         ),
         "fabric_alerts": bool(options.get(OPT_FABRIC_ALERTS, FABRIC_ALERTS_DEFAULT)),
+        "link_alerts": link.enabled,
+        "weak_signal_dbm": link.weak_dbm,
+        "weak_signal_polls": link.weak_polls,
+        "parent_flap_changes": link.flap_changes,
+        "parent_flap_window_minutes": int(link.flap_window.total_seconds() // 60),
         "allow_untested_version": bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
         "allow_untested_version_write": bool(
             options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)

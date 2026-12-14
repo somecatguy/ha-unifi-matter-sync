@@ -365,6 +365,12 @@ async def test_options_settings(
         # Drift and fabric alerts, off by default and written explicitly.
         "health_read_nodes": False,
         "fabric_alerts": False,
+        # Link alerts, off by default and written explicitly.
+        "link_alerts": False,
+        "weak_signal_dbm": -90,
+        "weak_signal_polls": 3,
+        "parent_flap_changes": 3,
+        "parent_flap_window_minutes": 60,
     }
 
 
@@ -546,3 +552,44 @@ async def test_options_untested_write_toggle_rebinds(
     await save(**{OPT_ALLOW_UNTESTED_VERSION_WRITE: True})
     assert OPT_UNTESTED_WRITE_VERSION not in setup_integration.options
     assert setup_integration.options[OPT_ALLOW_UNTESTED_VERSION_WRITE] is True
+
+
+async def test_options_settings_save_link_alerts(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "link_alerts": True,
+            "weak_signal_dbm": -85.0,
+            "weak_signal_polls": 4.0,
+            "parent_flap_changes": 5.0,
+            "parent_flap_window_minutes": 30.0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    options = setup_integration.options
+    assert options["link_alerts"] is True
+    # Whole numbers, not floats from the number box.
+    assert options["weak_signal_dbm"] == -85
+    assert isinstance(options["weak_signal_dbm"], int)
+    assert options["weak_signal_polls"] == 4
+    assert options["parent_flap_changes"] == 5
+    assert options["parent_flap_window_minutes"] == 30
+
+
+async def test_options_settings_reject_out_of_range_link_values(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {"link_alerts": True, "weak_signal_dbm": -20}
+        )
