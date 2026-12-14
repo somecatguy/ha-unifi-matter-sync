@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 import ipaddress
 import logging
@@ -62,6 +63,7 @@ from .fakes import (
     FabricMatterClient,
     FakeMatterClient,
     FakeUnifiClient,
+    commissioned_nodes,
     make_matter_node,
 )
 
@@ -171,6 +173,13 @@ async def test_healthy_setup(
     fake_matter_client: FakeMatterClient,
 ) -> None:
     _healthy(fake_unifi)
+    # A healthy console: one commissioned node per client, and the network
+    # counts every client.
+    fake_unifi.matter_nodes = commissioned_nodes(fake_unifi.clients)
+    fake_unifi.thread_networks = [
+        replace(n, name="ExampleThread", device_count=len(fake_unifi.clients))
+        for n in fake_unifi.thread_networks
+    ]
     _give_ipv6(fake_matter_client)
     fake_unifi.calls.clear()
     response = await _run(hass)
@@ -179,10 +188,13 @@ async def test_healthy_setup(
     assert statuses == {
         **dict.fromkeys(CHECKS, "ok"),
         "stale_fabric": "skipped",
+        # The fake Matter nodes report no Thread network name.
+        "ha_thread_dataset": "skipped",
     }
     assert response["overall"] == "ok"
-    # Issue 16 added the thread_scope check (ok for a single entry).
-    assert response["counts"] == {"ok": 16, "warning": 0, "problem": 0, "skipped": 1}
+    # Issue 16 added the thread_scope check (ok for a single entry), the
+    # drift checks added unifi_drift and ha_thread_dataset.
+    assert response["counts"] == {"ok": 17, "warning": 0, "problem": 0, "skipped": 2}
     detail = _by_key(response)["thread_nodes"]["detail"]
     assert detail == "8 Matter Thread node(s), 1 with IPv6 evidence, 1 unavailable."
     assert "11.0.104" in _by_key(response)["network_version"]["detail"]
@@ -918,3 +930,115 @@ async def test_checked_version_is_ok_and_says_so(
     assert "was checked automatically" in check["detail"]
     assert "not tested on it" in check["detail"]
     assert check["docs"].endswith("compatibility.md#checked-automatically")
+
+
+# ------------------------------------------------------------------- drift
+
+
+def _live_shape(fake_unifi: FakeUnifiClient) -> None:
+    """One commissioned node more than there are clients, device count + 1."""
+    clients = fake_unifi.clients
+    fake_unifi.matter_nodes = [
+        *commissioned_nodes(clients),
+        replace(commissioned_nodes(clients[:1])[0], node_id=3000001, client_id=None),
+    ]
+    fake_unifi.thread_networks = [
+        ThreadNetwork("ExampleThread", 15, len(clients) + 1, ext_pan_id=XPAN)
+    ]
+
+
+XPAN = "fd00db8000000001"
+
+
+async def test_unifi_drift_counts_and_stays_read_only(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    _live_shape(fake_unifi)
+    data = setup_integration.runtime_data
+    issues = set(ir.async_get(hass).issues)
+    options = dict(setup_integration.options)
+    fake_matter_client.fabric_calls.clear()  # type: ignore[attr-defined]
+    fake_unifi.calls.clear()
+    with patch.object(
+        type(data.store), "_async_save", side_effect=AssertionError("saved")
+    ):
+        response = await _run(hass)
+    check = _by_key(response)["unifi_drift"]
+    assert check["status"] == "warning"
+    assert check["detail"] == (
+        "6 of 6 UniFi Matter node(s) commissioned, 5 Thread client(s). "
+        "1 commissioned without a Thread client, 1 network(s) whose device "
+        "count differs from the client list, 0 on another channel. 0 not "
+        "commissioned, 0 commissioned by another controller, 6 with an "
+        "unknown controller."
+    )
+    assert check["docs"].endswith("thread-health.md#drift")
+    # No new request: the drift check reuses the lists the doctor reads.
+    assert set(fake_unifi.calls) == {"info", "list", "nodes", "networks"}
+    assert_read_only(fake_unifi, fake_matter_client)
+    assert set(ir.async_get(hass).issues) == issues
+    assert dict(setup_integration.options) == options
+    assert data.store.write_latch is None
+    assert _leaks(str(response)) == []
+
+
+@pytest.mark.parametrize(
+    "missing", ["nodes_exc", "list_exc"], ids=["node_list", "client_list"]
+)
+async def test_unifi_drift_skipped_without_both_lists(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    missing: str,
+) -> None:
+    _live_shape(fake_unifi)
+    setattr(fake_unifi, missing, UnifiWriteUnsupported("http_403"))
+    assert _status(await _run(hass), "unifi_drift") == "skipped"
+
+
+def _report_network(fake: FakeMatterClient, name: str, channel: int) -> None:
+    for node in fake.nodes:
+        node.node_data.attributes["0/53/2"] = name
+        node.node_data.attributes["0/53/0"] = channel
+
+
+async def test_ha_thread_dataset_states(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    fake_unifi: FakeUnifiClient,
+    fake_matter_client: FakeMatterClient,
+) -> None:
+    _live_shape(fake_unifi)
+    # The fake Matter nodes report no Thread network: nothing to compare.
+    assert _status(await _run(hass), "ha_thread_dataset") == "skipped"
+    _report_network(fake_matter_client, "ExampleThread", 15)
+    response = await _run(hass)
+    check = _by_key(response)["ha_thread_dataset"]
+    assert check["status"] == "ok"
+    assert check["detail"] == (
+        "8 Matter Thread node(s) report a Thread network: 0 on a network UniFi "
+        "does not list, 0 on another channel than UniFi lists. 0 report none."
+    )
+    _report_network(fake_matter_client, "ExampleThread", 20)
+    check = _by_key(await _run(hass))["ha_thread_dataset"]
+    assert check["status"] == "warning"
+    assert "8 on another channel" in check["detail"]
+    _report_network(fake_matter_client, "ElsewhereNet", 15)
+    check = _by_key(await _run(hass))["ha_thread_dataset"]
+    assert check["status"] == "warning"
+    assert "8 on a network UniFi does not list" in check["detail"]
+    # Counts only: never the network name.
+    assert "ElsewhereNet" not in str(check) and "ExampleThread" not in str(check)
+    fake_unifi.networks_exc = UnifiConnectionError("x")
+    assert _status(await _run(hass), "ha_thread_dataset") == "skipped"
+    assert_read_only(fake_unifi, fake_matter_client)
+
+
+def test_doctor_does_not_import_the_thread_integration() -> None:
+    for name in ("doctor.py", "drift.py", "health.py", "matter_source.py"):
+        text = (DOCTOR_SOURCE.parent / name).read_text()
+        assert "components.thread" not in text, name
+        assert "otbr" not in text.lower(), name

@@ -37,6 +37,7 @@ from custom_components.unifi_matter_sync.const import (
     DOMAIN,
     ISSUE_CERTIFICATE_CHANGED,
     ISSUE_MATTER_UNAVAILABLE,
+    ISSUE_UNKNOWN_FABRIC,
     NOTIFICATION_ID,
     OPT_ALLOW_FABRIC_REMOVAL,
     OPT_AUTO_SYNC,
@@ -45,7 +46,10 @@ from custom_components.unifi_matter_sync.const import (
 from custom_components.unifi_matter_sync.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.unifi_matter_sync.issues import async_create_certificate_issue
+from custom_components.unifi_matter_sync.issues import (
+    async_create_certificate_issue,
+    async_sync_unknown_fabric_issue,
+)
 from custom_components.unifi_matter_sync.models import MatchState, SkipReason
 from custom_components.unifi_matter_sync.scope import EntryIds, entry_ids
 
@@ -240,6 +244,9 @@ async def test_remove_entry_cleans_only_its_own(
     await _sync(hass, entry_b)
     for entry in (entry_a, entry_b):
         async_create_certificate_issue(hass, entry_ids(entry))
+        async_sync_unknown_fabric_issue(
+            hass, ["Example Guest Fabric"], [], entry_ids(entry)
+        )
         await entry.runtime_data.store.async_set_last_missing(["1"])
     ir.async_create_issue(
         hass,
@@ -258,6 +265,8 @@ async def test_remove_entry_cleans_only_its_own(
     issues = _issues(hass)
     assert not any(i.endswith(entry_b.entry_id) for i in issues)
     assert {ISSUE_CERTIFICATE_CHANGED, ISSUE_MATTER_UNAVAILABLE} <= issues
+    assert f"{ISSUE_UNKNOWN_FABRIC}_{entry_b.entry_id}" not in issues
+    assert ISSUE_UNKNOWN_FABRIC in issues
     notes = _notifications(hass)
     assert NOTIFICATION_ID in notes
     assert not any(n.endswith(entry_b.entry_id) for n in notes)

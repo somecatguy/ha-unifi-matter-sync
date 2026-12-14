@@ -75,7 +75,9 @@ only asks for the username and password and keeps the address.
 
 - **Button** "Run report (dry run)": runs the report.
 - **Sensor** "Missing in UniFi": number of devices reported as missing.
-  Unknown until the first report.
+  Unknown until the first report and while a report is blocked.
+- **Sensor** "Report status" (diagnostic): `not_run`, `ok` or why the latest
+  report was blocked, see [Events and notifications](events-and-notifications.md).
 - **Notification** `unifi_matter_sync_report`: a table with device,
   vendor/model, state and reason, and one line "IPv6 evidence for N of M
   Matter nodes and K of L UniFi clients". It contains no codes, addresses or
@@ -138,6 +140,12 @@ event and repair issues for missing devices in
   - **Thread health polling** (on by default; turn it off to stop all polling)
     and **Thread health interval** (1 to 60 minutes, default 5), see
     [Thread health](thread-health.md).
+  - **Read the UniFi Matter node list for the drift sensor**: off by default.
+    Each health poll then reads one more list, read only, for the UniFi
+    drift sensor, see [Drift](thread-health.md#drift).
+  - **Alert on unknown Matter fabrics**: off by default. A Matter fabric on
+    the Thread network that is not in the known set raises a repair issue,
+    see [Matter fabrics](thread-health.md#matter-fabrics).
 - **Settings while Matter is not available:** the step still opens, so you
   can switch write mode or automatic sync off during a Matter outage. Devices
   are then shown by node number only, and a note above the form says so.

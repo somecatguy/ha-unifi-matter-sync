@@ -109,6 +109,9 @@ class _StoreData(TypedDict):
     write_history: NotRequired[bool]
     last_missing: NotRequired[list[str]]
     readd: NotRequired[dict[str, dict[str, Any]]]
+    known_fabrics: NotRequired[list[str] | None]
+    known_fabrics_scope_name: NotRequired[str | None]
+    known_fabrics_scope_id: NotRequired[str | None]
 
 
 def _opt_int(value: Any) -> int | None:
@@ -257,6 +260,13 @@ class MappingStore:
         self._readd: dict[str, ReaddState] = {}
         self._write_history = False
         self._last_missing: frozenset[str] = frozenset()
+        # Baseline of the fabrics UniFi lists (fabric keys: vendor id and a
+        # label hash, never a label). None until the first health poll that
+        # sees a fabric list.
+        self._known_fabrics: frozenset[str] | None = None
+        # The scope (site and Thread network) the baseline belongs to, as
+        # hashes (drift.fabric_scope); None for a baseline stored without one.
+        self._known_fabrics_scope: tuple[str, str | None] | None = None
         # The Matter fabric the top level records belong to; None until one
         # is known (a store from before scoping, or a new one).
         self._fabric: str | None = None
@@ -306,6 +316,18 @@ class MappingStore:
             self._last_missing = frozenset(
                 str(k) for k in last_missing if isinstance(k, str)
             )
+        known_fabrics = data.get("known_fabrics")
+        if isinstance(known_fabrics, list):
+            self._known_fabrics = frozenset(
+                k for k in known_fabrics if isinstance(k, str)
+            )
+        scope_name = data.get("known_fabrics_scope_name")
+        scope_id = data.get("known_fabrics_scope_id")
+        if isinstance(scope_name, str) and scope_name:
+            self._known_fabrics_scope = (
+                scope_name,
+                scope_id if isinstance(scope_id, str) and scope_id else None,
+            )
 
     async def async_remove(self) -> None:
         """Delete the storage file (the config entry is being removed)."""
@@ -322,6 +344,15 @@ class MappingStore:
                 "readd": _dump_readd(self._readd),
                 "write_history": self._write_history,
                 "last_missing": sorted(self._last_missing),
+                "known_fabrics": sorted(self._known_fabrics)
+                if self._known_fabrics is not None
+                else None,
+                "known_fabrics_scope_name": self._known_fabrics_scope[0]
+                if self._known_fabrics_scope is not None
+                else None,
+                "known_fabrics_scope_id": self._known_fabrics_scope[1]
+                if self._known_fabrics_scope is not None
+                else None,
                 "fabric": self._fabric,
                 "other_fabrics": {
                     fabric: {
@@ -583,6 +614,42 @@ class MappingStore:
         new = frozenset(keys)
         if new != self._last_missing:
             self._last_missing = new
+            await self._async_save()
+
+    # -------------------------------------------------------- known fabrics
+
+    @property
+    def known_fabrics(self) -> frozenset[str] | None:
+        """Return the fabric baseline, None before it was taken."""
+        return self._known_fabrics
+
+    @property
+    def known_fabrics_scope(self) -> tuple[str, str | None] | None:
+        """Return the scope hashes of the baseline, None when not stored."""
+        return self._known_fabrics_scope
+
+    async def async_set_known_fabrics(
+        self,
+        keys: Iterable[str],
+        *,
+        scope: tuple[str, str | None] | None = None,
+    ) -> None:
+        """Persist the fabric baseline (keys only, never a label).
+
+        Without `scope` the stored scope is kept (the repair fix flow).
+        """
+        new = frozenset(keys)
+        tag = scope if scope is not None else self._known_fabrics_scope
+        if new != self._known_fabrics or tag != self._known_fabrics_scope:
+            self._known_fabrics = new
+            self._known_fabrics_scope = tag
+            await self._async_save()
+
+    async def async_clear_known_fabrics(self) -> None:
+        """Drop the fabric baseline and its scope."""
+        if self._known_fabrics is not None or self._known_fabrics_scope is not None:
+            self._known_fabrics = None
+            self._known_fabrics_scope = None
             await self._async_save()
 
     # -------------------------------------------------------------- pending
