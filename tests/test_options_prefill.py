@@ -25,6 +25,8 @@ from custom_components.unifi_matter_sync.const import (
     OPT_ONLY_UNIFI_CONSOLE,
     OPT_READD_DISAPPEARED,
     OPT_SLEEPY_MODELS,
+    OPT_UNTESTED_WRITE_CONFIRMED,
+    OPT_UNTESTED_WRITE_VERSION,
     WRITE_MODE_API,
 )
 
@@ -98,7 +100,15 @@ async def _open(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
 
 
 async def _save_options(hass: HomeAssistant, entry: MockConfigEntry) -> None:
-    hass.config_entries.async_update_entry(entry, options=dict(SAVED))
+    # The write toggle shows on only with a confirmed version.
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **SAVED,
+            OPT_UNTESTED_WRITE_VERSION: "11.0.104",
+            OPT_UNTESTED_WRITE_CONFIRMED: "11.0.104",
+        },
+    )
     await hass.async_block_till_done()
 
 

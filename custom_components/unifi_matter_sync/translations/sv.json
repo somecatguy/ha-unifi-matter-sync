@@ -189,7 +189,7 @@
             },
             "data_description": {
               "allow_untested_version": "Kör rapporter på en UniFi Network-version som inte har testats. Skrivning kräver nästa inställning. Av som standard.",
-              "allow_untested_version_write": "Låter skrivläget lägga till enheter på en otestad version. Inställningen binds till den första otestade versionen den används på och stängs av av sig själv när versionen ändras. Av som standard.",
+              "allow_untested_version_write": "Låter skrivläget lägga till enheter och ändra namn på en otestad version eller en version med verifierade rapporter. När du slår på den läses konsolens version och visas så att du kan bekräfta den, och inställningen binds till exakt den versionen. Den stängs av av sig själv när versionen ändras. Den visas som av tills en version har bekräftats. Av som standard.",
               "allow_fabric_removal": "Av som standard. En fabric är Matter-kopplingen mellan en enhet och en styrenhet. Låter åtgärden remove_stale_fabric ta bort UniFis fabric från en namngiven enhet som en ny kontroll hittar som inaktuell. Den körs aldrig automatiskt, och en borttagen fabric kan inte återställas: UniFi måste lägga till enheten igen.",
               "fabric_removal_only_console": "Av som standard. Krävs också för att ta bort en fabric. En enhet visar inte vilken konsol som äger en UniFi-fabric, så bekräfta att ingen annan UniFi-konsol (inte heller en som inte finns i Home Assistant) styr dina Matter-enheter.",
               "name_sync": "Av som standard. Home Assistant styr namnen: med detta på döper varje automatisk synkkörning om varje matchad UniFi Matter-nod vars namn skiljer sig från Home Assistant-enhetens namn, och ersätter vilket namn som än är satt i UniFi. Kräver att automatisk synk är på och skrivläge api. Åtgärden sync_names gör samma sak när du vill, med en förhandsvisning först. Bara enheter som matchats av din koppling, en sparad matchning eller IPv6 döps om. Om ett namnbyte nekas eller inte kan verifieras pausas de automatiska namnbytena tills integrationen laddas om. UniFis namngränser och lägsta kontoroll är okända, så namn över 64 tecken hoppas över.",
@@ -236,7 +236,9 @@
       "risk_fabric_removal": "En borttagen fabric kan inte återställas: UniFi måste lägga till enheten igen.",
       "risk_only_console": "Fortsätt bara om ingen annan UniFi-konsol styr dina Matter-enheter. Om en annan konsols fabric tas bort förlorar den konsolen enheten.",
       "risk_name_sync": "Home Assistant blir den som styr namnen: automatiska synkkörningar och åtgärden sync_names skriver över UniFi-namnet på varje matchad Matter-nod med Home Assistant-namnet, även namn som du har satt i UniFi. De gamla namnen sparas bara i loggen och i händelser. Anropet är inte verifierat på alla konsoler.",
-      "risk_readd_disappeared": "Home Assistant blir den som styr vad UniFi listar: en enhet som den här integrationen tidigare lagt till och som UniFi inte längre listar läggs till i UniFi igen, av sig själv när automatisk synkronisering är på, sedan 3 rapporter i rad bekräftat att den saknas. Detta ändrar UniFi. Om du tagit bort en enhet ur UniFi med avsikt, rensa först dess tilläggspost eller sätt den på listan över ignorerade."
+      "risk_readd_disappeared": "Home Assistant blir den som styr vad UniFi listar: en enhet som den här integrationen tidigare lagt till och som UniFi inte längre listar läggs till i UniFi igen, av sig själv när automatisk synkronisering är på, sedan 3 rapporter i rad bekräftat att den saknas. Detta ändrar UniFi. Om du tagit bort en enhet ur UniFi med avsikt, rensa först dess tilläggspost eller sätt den på listan över ignorerade.",
+      "risk_untested_write": "Skrivning på en otestad UniFi Network-version: inställningen binds till den version som upptäcks nu, UniFi Network {version}. Tillägg, namnbyten och borttagning av inaktuella fabrics kan sedan köras på den, fast skrivning inte är verifierad där. Den stängs av av sig själv när den upptäckta versionen ändras.",
+      "untested_write_version_unknown": "UniFi Network-versionen kunde inte läsas, så 'Tillåt skrivning på en otestad UniFi Network-version' kan inte bindas till den och slogs inte på. Kontrollera att integrationen är laddad, att UniFi går att nå och att ingen synk körs, och försök igen, eller låt inställningen vara av."
     }
   },
   "device": {
@@ -524,7 +526,7 @@
       "message": "Mer än en UniFi Matter Sync-post finns, så UniFi-fabricen kan tillhöra den andra konsolen. Borttagning tillåts bara med en enda post. Inget har ändrats."
     },
     "remove_fabric_untested_version_write": {
-      "message": "Skrivningar på UniFi Network {version} kräver 'Tillåt skrivningar på en otestad UniFi Network-version' i integrationens inställningar, som för alla andra skrivningar. Inget har ändrats."
+      "message": "Skrivning på UniFi Network {version} kräver att 'Tillåt skrivning på en otestad UniFi Network-version' är påslagen i integrationens inställningar och bekräftad för den här versionen, som för all annan skrivning. Om den visas som av slår du på den och bekräftar. Inget har ändrats."
     },
     "remove_fabric_console_unsettled": {
       "message": "UniFi Network-applikationen har nyss startat eller så är drifttiden okänd. Vänta minst 15 minuter efter att den är igång och försök igen. Inget har ändrats."
@@ -613,7 +615,7 @@
     },
     "untested_version": {
       "title": "Rapporter pausade: otestad UniFi Network-version ({entry})",
-      "description": "UniFi Network {version} har inte testats (testade eller kontrollerade: {tested}), så rapporter och skrivning är pausade. För att fortsätta på egen risk slår du på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
+      "description": "UniFi Network {version} har inte testats (testade, kontrollerade eller med verifierade rapporter: {tested}), så rapporter och skrivning är pausade. För att fortsätta på egen risk slår du på 'Tillåt rapporter på en otestad UniFi Network-version' i alternativen."
     },
     "write_unsupported_refused": {
       "title": "UniFis skrivläge har stängts av ({entry})",
@@ -653,7 +655,11 @@
     },
     "untested_version_write": {
       "title": "Skrivning pausad på otestad UniFi Network-version ({entry})",
-      "description": "UniFi Network {version} har inte testats med skrivläget (testade eller kontrollerade: {tested}). Ingen enhet läggs till förrän du slår på 'Tillåt skrivning på en otestad UniFi Network-version' i alternativen. Inställningen stängs av av sig själv när den upptäckta versionen ändras."
+      "description": "UniFi Network {version} har inte testats med skrivläget (skrivning testad eller kontrollerad på: {tested}). Ingen enhet läggs till och inget namn ändras förrän du slår på 'Tillåt skrivning på en otestad UniFi Network-version' i alternativen och bekräftar den här versionen där. Inställningen stängs av av sig själv när den upptäckta versionen ändras."
+    },
+    "untested_version_write_reports_verified": {
+      "title": "Skrivning pausad på UniFi Network-version med verifierade rapporter ({entry})",
+      "description": "Rapporterna på UniFi Network {version} är verifierade, men inte skrivning (skrivning testad eller kontrollerad på: {tested}). Ingen enhet läggs till och inget namn ändras förrän du slår på 'Tillåt skrivning på en otestad UniFi Network-version' i alternativen och bekräftar {version} där. En inställning som var på tidigare visas som av tills du bekräftar. Den stängs av när versionen ändras."
     },
     "missing_device": {
       "title": "Matter-enhet saknas i UniFi ({entry})",

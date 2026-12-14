@@ -52,6 +52,7 @@ from .const import (
     EVENT_NAME_SYNCED,
     ISSUE_UNTESTED_VERSION,
     ISSUE_UNTESTED_VERSION_WRITE,
+    ISSUE_UNTESTED_VERSION_WRITE_REPORTS_VERIFIED,
     LATCH_FABRIC_CHANGED,
     MAX_DEVICES_DEFAULT,
     MAX_DEVICES_LIMIT,
@@ -64,6 +65,7 @@ from .const import (
     OPT_ONLY_UNIFI_CONSOLE,
     OPT_READD_DISAPPEARED,
     OPT_SLEEPY_MODELS,
+    OPT_UNTESTED_WRITE_CONFIRMED,
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
     READD_COOLDOWN,
@@ -145,9 +147,21 @@ from .unifi.endpoints import (
     NODE_STATUS_COMMISSIONED,
     NODE_STATUSES_ENDED,
     NODE_STATUSES_IN_PROGRESS,
+    READ_CHECKED_NETWORK_VERSIONS,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def report_allowed_versions() -> frozenset[str]:
+    """Return the versions on which reports run without the untested toggle.
+
+    The write set (tested and checked) plus the reports verified versions.
+    Read at call time from the module globals, so a test that patches
+    ALLOWED_NETWORK_VERSIONS or READ_CHECKED_NETWORK_VERSIONS here sees it.
+    """
+    return ALLOWED_NETWORK_VERSIONS | READ_CHECKED_NETWORK_VERSIONS
+
 
 # One write at a time in the whole Home Assistant process (issue 16): a write
 # run, a share and a stale fabric removal of ANY config entry hold this lock,
@@ -899,7 +913,8 @@ class SyncManager:
         options = self._options
         info = await self._client.async_get_controller_info()
         warnings: list[str] = []
-        if info.version not in ALLOWED_NETWORK_VERSIONS:
+        report_allowed = report_allowed_versions()
+        if info.version not in report_allowed:
             if not read_only:
                 ir.async_create_issue(
                     self._hass,
@@ -910,7 +925,7 @@ class SyncManager:
                     translation_key=ISSUE_UNTESTED_VERSION,
                     translation_placeholders=self._ids.placeholders(
                         version=info.version,
-                        tested=", ".join(sorted(ALLOWED_NETWORK_VERSIONS)),
+                        tested=", ".join(sorted(report_allowed)),
                     ),
                 )
             if not options.get(OPT_ALLOW_UNTESTED_VERSION, False):
@@ -1358,15 +1373,12 @@ class SyncManager:
         if not matter_source.fabric_removal_supported(hass):
             raise fabric_removal.refuse("unsupported")
         info = await self._client.async_get_controller_info()
-        if dry_run:
-            # A dry run changes nothing: the read tier gate is enough.
-            if info.version not in ALLOWED_NETWORK_VERSIONS and not self._options.get(
-                OPT_ALLOW_UNTESTED_VERSION, False
-            ):
-                raise fabric_removal.refuse(
-                    "untested_version", version=str(info.version)
-                )
-        elif self._untested_write_block(info.version) is not None:
+        # The read tier gate holds for a dry run and a real removal alike.
+        if info.version not in report_allowed_versions() and not self._options.get(
+            OPT_ALLOW_UNTESTED_VERSION, False
+        ):
+            raise fabric_removal.refuse("untested_version", version=str(info.version))
+        if not dry_run and self._untested_write_block(info.version) is not None:
             # The version bound write toggle, as for every other write.
             raise fabric_removal.refuse(
                 "untested_version_write", version=str(info.version)
@@ -1707,41 +1719,62 @@ class SyncManager:
             )
 
     def _untested_write_block(self, version: str | None) -> str | None:
-        """Return a blocked reason when writes on this version are not allowed."""
+        """Return a blocked reason when writes on this version are not allowed.
+
+        On every version outside the write set, the toggle counts only when
+        the options flow bound it to exactly this version AND the user
+        confirmed that version there. Sync never binds or confirms.
+        """
+        issue_id = self._ids.issue(ISSUE_UNTESTED_VERSION_WRITE)
         if version in ALLOWED_NETWORK_VERSIONS:
-            ir.async_delete_issue(
-                self._hass, DOMAIN, self._ids.issue(ISSUE_UNTESTED_VERSION_WRITE)
-            )
+            ir.async_delete_issue(self._hass, DOMAIN, issue_id)
             return None
         options = dict(self._options)
         allowed = bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False))
         bound = options.get(OPT_UNTESTED_WRITE_VERSION)
-        if allowed and bound is not None and bound != version:
-            # The version changed since the toggle was used: switch it off.
+        confirmed = options.get(OPT_UNTESTED_WRITE_CONFIRMED)
+        stale = (bound is not None and bound != version) or (
+            confirmed is not None and confirmed != version
+        )
+        if allowed and stale:
+            # The version changed since the toggle was confirmed: switch it off.
             options[OPT_ALLOW_UNTESTED_VERSION_WRITE] = False
             options.pop(OPT_UNTESTED_WRITE_VERSION, None)
+            options.pop(OPT_UNTESTED_WRITE_CONFIRMED, None)
             self._set_options(options)
             allowed = False
+        if version is None or bound != version or confirmed != version:
+            allowed = False
+        reports_verified = version in READ_CHECKED_NETWORK_VERSIONS
         if not allowed:
             ir.async_create_issue(
                 self._hass,
                 DOMAIN,
-                self._ids.issue(ISSUE_UNTESTED_VERSION_WRITE),
+                issue_id,
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
-                translation_key=ISSUE_UNTESTED_VERSION_WRITE,
+                translation_key=ISSUE_UNTESTED_VERSION_WRITE_REPORTS_VERIFIED
+                if reports_verified
+                else ISSUE_UNTESTED_VERSION_WRITE,
                 translation_placeholders=self._ids.placeholders(
                     version=str(version),
                     tested=", ".join(sorted(ALLOWED_NETWORK_VERSIONS)),
                 ),
             )
+            if reports_verified:
+                return (
+                    f"Reports on UniFi Network {version} are verified, writes "
+                    "are not: they need 'allow writes on an untested version' "
+                    "bound to exactly this version. Switch it on in the options "
+                    "and confirm the version shown."
+                )
             return (
                 f"Writes on untested UniFi Network {version} need 'allow writes "
-                "on an untested version' in the options."
+                "on an untested version' switched on in the options and "
+                "confirmed for this version."
             )
-        if bound is None:
-            options[OPT_UNTESTED_WRITE_VERSION] = version
-            self._set_options(options)
+        # The options listener does not reload, so clear the issue here.
+        ir.async_delete_issue(self._hass, DOMAIN, issue_id)
         return None
 
     def _skip_reason(

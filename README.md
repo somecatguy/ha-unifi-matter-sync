@@ -18,9 +18,8 @@ fabric from one device you name, see
 
 - Home Assistant 2026.10.0 or newer with the Matter integration set up.
 - One or more UniFi consoles running UniFi Network 11 (tested: 11.0.104 on a
-  UCG Ultra; newer versions are checked automatically, see
-  [compatibility](docs/compatibility.md)). With more than one console or site,
-  give each entry its own Thread network, see
+  UCG Ultra; other versions, see [compatibility](docs/compatibility.md)).
+  With more than one console or site, give each entry its own Thread network, see
   [More than one UniFi console or site](docs/multiple-consoles.md).
 - A dedicated local UniFi account.
 

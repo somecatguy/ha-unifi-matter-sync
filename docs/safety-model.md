@@ -43,13 +43,21 @@ Guards that only apply to adding devices are in [Write mode](write-mode.md).
 - **Version gate.** UniFi Network 11.0.104 has been tested with real
   devices. The versions listed under
   [Checked automatically](compatibility.md#checked-automatically) passed the
-  automatic API checks; adding a real device is not proven on them. Any other
+  automatic API checks; adding a real device is not proven on them. On the
+  versions listed under
+  [Reports verified](compatibility.md#reports-verified) only the reads are
+  verified: reports run on them without a toggle, writes do not. Any other
   version creates a repair issue and pauses reports until you enable "Allow
-  reports on an untested UniFi Network version". Writes on an untested
-  version need a second, separate toggle, "Allow writes on an untested UniFi
-  Network version" (off by default). It is bound to the first untested
-  version it is used on and switches itself off when the detected version
-  changes. Each add record stores the Network version it was made on.
+  reports on an untested UniFi Network version". Writes on an untested or
+  reports verified version need a second, separate toggle, "Allow writes on
+  an untested UniFi Network version" (off by default). Only the options bind
+  it: switching it on reads the console version, shows it, and binds the
+  toggle to it once you confirm. If the version cannot be read, the toggle
+  stays off. Writes run only on exactly the confirmed version; the toggle
+  switches itself off when the detected version changes. Sync never binds
+  it, so a toggle left on and unconfirmed never lets an automatic sync
+  write; it shows as off until a version is confirmed. Each add record
+  stores the Network version it was made on.
 - **Write latch.** If UniFi refuses an add with 403, 404 or 405, answers in a
   way this version does not understand (`unexpected_response`), or lists a
   Matter node with an unknown status (`unknown_status:<STATUS>`), write mode

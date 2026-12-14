@@ -41,6 +41,8 @@ from .const import (
     OPT_MANUAL_MAPPINGS,
     OPT_NOTIFY_SERVICE,
     OPT_SLEEPY_MODELS,
+    OPT_UNTESTED_WRITE_CONFIRMED,
+    OPT_UNTESTED_WRITE_VERSION,
     WRITE_MODE_REPORT_ONLY,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
@@ -132,7 +134,7 @@ def _state_counts(report: Any) -> dict[str, int]:
     return {state.value: report.count(state) for state in MatchState}
 
 
-def _settings(entry: UnifiMatterSyncConfigEntry) -> dict[str, Any]:
+def _settings(entry: UnifiMatterSyncConfigEntry, version: str | None) -> dict[str, Any]:
     """Return the options as booleans, counts and keywords. No targets."""
     options = entry.options
     return {
@@ -150,9 +152,14 @@ def _settings(entry: UnifiMatterSyncConfigEntry) -> dict[str, Any]:
             OPT_HEALTH_INTERVAL, HEALTH_INTERVAL_DEFAULT
         ),
         "allow_untested_version": bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
+        # On only when it is on and confirmed for the current version, as
+        # the write gate counts it, never the raw toggle.
         "allow_untested_version_write": bool(
             options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
-        ),
+        )
+        and version is not None
+        and options.get(OPT_UNTESTED_WRITE_VERSION) == version
+        and options.get(OPT_UNTESTED_WRITE_CONFIRMED) == version,
         "ignored_devices_count": len(options.get(OPT_IGNORED_DEVICES) or ()),
         "manual_mappings_count": len(options.get(OPT_MANUAL_MAPPINGS) or ()),
         "sleepy_models_count": len(options.get(OPT_SLEEPY_MODELS) or ()),
@@ -237,7 +244,9 @@ async def async_get_config_entry_diagnostics(
                 if report is not None
                 else None,
             },
-            "settings": _settings(entry),
+            "settings": _settings(
+                entry, report.controller_version if report is not None else None
+            ),
             "debounce": {
                 "min_runs": AUTO_ADD_MIN_RUNS,
                 "min_span_minutes": int(AUTO_ADD_MIN_SPAN.total_seconds() // 60),

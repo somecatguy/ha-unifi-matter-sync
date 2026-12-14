@@ -28,6 +28,7 @@ from custom_components.unifi_matter_sync.const import (
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_CLEAR_PENDING,
     OPT_MANUAL_MAPPINGS,
+    OPT_UNTESTED_WRITE_CONFIRMED,
     OPT_UNTESTED_WRITE_VERSION,
     WRITE_MODE_API,
     WRITE_MODE_REPORT_ONLY,
@@ -732,6 +733,7 @@ async def test_untested_version_blocks_writes(
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_UNTESTED_VERSION_WRITE)
     assert issue is not None
 
+    # The write toggle alone is not enough either: sync never binds it.
     hass.config_entries.async_update_entry(
         api_entry,
         options={
@@ -741,10 +743,30 @@ async def test_untested_version_blocks_writes(
     )
     await hass.async_block_till_done()
     response = await _apply(hass)
+    assert "untested" in response["blocked_reason"]
+    assert response["results"] == []
+    assert fake_matter_client.open_calls == []
+    assert OPT_UNTESTED_WRITE_VERSION not in api_entry.options
+    assert OPT_UNTESTED_WRITE_CONFIRMED not in api_entry.options
+
+    # Bound and confirmed for this version (as the options flow does).
+    hass.config_entries.async_update_entry(
+        api_entry,
+        options={
+            **api_entry.options,
+            OPT_UNTESTED_WRITE_VERSION: "11.9.999",
+            OPT_UNTESTED_WRITE_CONFIRMED: "11.9.999",
+        },
+    )
+    await hass.async_block_till_done()
+    response = await _apply(hass)
     assert _outcomes(response) == [("Globe lamp", "added")]
     assert api_entry.options[OPT_UNTESTED_WRITE_VERSION] == "11.9.999"
     record = api_entry.runtime_data.store.added["6"]
     assert record.version == "11.9.999"
+    assert (
+        ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_UNTESTED_VERSION_WRITE) is None
+    )
 
     # A different untested version switches the write toggle off by itself.
     fake_unifi.version = "11.9.1000"
@@ -752,6 +774,7 @@ async def test_untested_version_blocks_writes(
     assert "untested" in response["blocked_reason"]
     assert api_entry.options[OPT_ALLOW_UNTESTED_VERSION_WRITE] is False
     assert OPT_UNTESTED_WRITE_VERSION not in api_entry.options
+    assert OPT_UNTESTED_WRITE_CONFIRMED not in api_entry.options
 
     # Back on the tested version the write issue goes away.
     fake_unifi.version = "11.0.104"

@@ -36,10 +36,12 @@ OPT_IGNORED_DEVICES: Final = "ignored_devices"
 OPT_MANUAL_MAPPINGS: Final = "manual_mappings"
 OPT_SLEEPY_MODELS: Final = "sleepy_models"
 OPT_ALLOW_UNTESTED_VERSION: Final = "allow_untested_version"
-# Writes on an untested version need this separate toggle. It is bound to the
-# first untested version it is used on and switched off when that changes.
+# Writes on an untested version need this separate toggle. The options flow
+# binds it to the version it read and the user confirmed (both keys below);
+# it is switched off when that changes. Sync never binds or confirms it.
 OPT_ALLOW_UNTESTED_VERSION_WRITE: Final = "allow_untested_version_write"
 OPT_UNTESTED_WRITE_VERSION: Final = "untested_write_version"
+OPT_UNTESTED_WRITE_CONFIRMED: Final = "untested_write_confirmed"
 # Set before the first add POST. If storage later loads without write history,
 # write mode latches off (store_reset) until the user re-arms it.
 OPT_WRITE_HISTORY: Final = "write_history"
@@ -181,6 +183,9 @@ ISSUE_CERTIFICATE_CHANGED: Final = "certificate_changed"
 ISSUE_UNTESTED_VERSION: Final = "untested_version"
 ISSUE_WRITE_UNSUPPORTED: Final = "write_unsupported"
 ISSUE_UNTESTED_VERSION_WRITE: Final = "untested_version_write"
+ISSUE_UNTESTED_VERSION_WRITE_REPORTS_VERIFIED: Final = (
+    "untested_version_write_reports_verified"
+)
 ISSUE_AUTO_SYNC_PAUSED: Final = "auto_sync_paused"
 # One repair issue per device whose re-add was given up (id carries a hash of
 # the device key). The translation key adds the cause: _rejected, _failed,

@@ -8,6 +8,7 @@ networks UniFi lists.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 import logging
 import re
@@ -77,6 +78,7 @@ from .const import (
     OPT_ONLY_UNIFI_CONSOLE,
     OPT_READD_DISAPPEARED,
     OPT_SLEEPY_MODELS,
+    OPT_UNTESTED_WRITE_CONFIRMED,
     OPT_UNTESTED_WRITE_VERSION,
     OPT_WRITE_HISTORY,
     THREAD_NETWORK_ALL,
@@ -85,6 +87,7 @@ from .const import (
     WRITE_MODES,
 )
 from .coordinator import UnifiMatterSyncData
+from .doctor import clean_version
 from .health import health_settings
 from .issues import async_delete_readd_issue
 from .models import HaMatterNode
@@ -121,6 +124,10 @@ _LOGGER = logging.getLogger(__name__)
 
 CONF_CONFIRM_FINGERPRINT = "confirm_fingerprint"
 CONF_CONFIRM_RISKY = "confirm_risky"
+RISK_UNTESTED_WRITE = "risk_untested_write"
+ERROR_WRITE_VERSION_UNKNOWN = "untested_write_version_unknown"
+# Seconds to wait for the console version when the write toggle is switched on.
+VERSION_READ_TIMEOUT = 10
 # Sections of the Settings form (issue 130). Stored option keys stay flat.
 SECTION_SYNC = "sync"
 SECTION_HEALTH = "health"
@@ -808,6 +815,13 @@ def _store_key_options(
     ]
 
 
+def _write_toggle_shown(options: Mapping[str, Any]) -> bool:
+    """On only when a version was confirmed for it; an unconfirmed toggle shows off."""
+    return bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE)) and bool(
+        options.get(OPT_UNTESTED_WRITE_CONFIRMED)
+    )
+
+
 def _flatten_sections(user_input: Mapping[str, Any]) -> dict[str, Any]:
     """Return the Settings input as one flat dict (sections merged)."""
     flat: dict[str, Any] = {}
@@ -826,6 +840,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         """Initialize."""
         self._node_key: str | None = None
         self._settings: dict[str, Any] | None = None
+        self._write_version: str | None = None
 
     async def _async_nodes(self) -> list[HaMatterNode] | None:
         try:
@@ -863,6 +878,30 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             )
         )
 
+    def _switches_write_on(self, flat: Mapping[str, Any]) -> bool:
+        """Return True when this save switches the untested write toggle on."""
+        return bool(
+            flat.get(OPT_ALLOW_UNTESTED_VERSION_WRITE)
+        ) and not _write_toggle_shown(self.config_entry.options)
+
+    @staticmethod
+    async def _async_console_version(
+        runtime: UnifiMatterSyncData | None,
+    ) -> str | None:
+        """Read the console version for the write toggle binding, one GET.
+
+        None (fail closed) when the entry is not loaded, a sync is running,
+        the read fails or times out, or the version is not digits and dots.
+        """
+        if runtime is None or runtime.sync_manager.busy:
+            return None
+        try:
+            async with asyncio.timeout(VERSION_READ_TIMEOUT):
+                info = await runtime.client.async_get_controller_info()
+        except UnifiError, TimeoutError:
+            return None
+        return info.version if clean_version(info.version) == info.version else None
+
     def _new_risks(self, flat: Mapping[str, Any], latched: bool) -> list[str]:
         """Return the risky settings that this save switches from off to on."""
         options = self.config_entry.options
@@ -882,6 +921,8 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             risks.append("risk_name_sync")
         if flat.get(OPT_READD_DISAPPEARED) and not options.get(OPT_READD_DISAPPEARED):
             risks.append("risk_readd_disappeared")
+        if self._switches_write_on(flat):
+            risks.append(RISK_UNTESTED_WRITE)
         return risks
 
     async def async_step_confirm_risky(
@@ -904,7 +945,9 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             data_schema=CONFIRM_RISKY_SCHEMA,
             errors={"base": "confirm_risky_required"} if user_input else {},
             description_placeholders={
-                "risks": await self._async_notice(self._new_risks(flat, latched))
+                "risks": await self._async_notice(
+                    self._new_risks(flat, latched), version=self._write_version
+                )
             },
         )
 
@@ -982,11 +1025,19 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
         data[OPT_HEALTH_POLLING], data[OPT_HEALTH_INTERVAL] = health_settings(
             {**options, **flat}
         )
-        if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE] or not options.get(
-            OPT_ALLOW_UNTESTED_VERSION_WRITE
-        ):
-            # Switched on now (or off): bind it to the next detected version.
+        if not data[OPT_ALLOW_UNTESTED_VERSION_WRITE]:
             data.pop(OPT_UNTESTED_WRITE_VERSION, None)
+            data.pop(OPT_UNTESTED_WRITE_CONFIRMED, None)
+        elif self._switches_write_on(flat):
+            # Switched on now: bound to the version read and confirmed here.
+            # A toggle kept on keeps its binding.
+            if self._write_version is None:
+                data[OPT_ALLOW_UNTESTED_VERSION_WRITE] = False
+                data.pop(OPT_UNTESTED_WRITE_VERSION, None)
+                data.pop(OPT_UNTESTED_WRITE_CONFIRMED, None)
+            else:
+                data[OPT_UNTESTED_WRITE_VERSION] = self._write_version
+                data[OPT_UNTESTED_WRITE_CONFIRMED] = self._write_version
         return self.async_create_entry(data=data)
 
     async def async_step_settings(
@@ -1032,9 +1083,8 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
                 OPT_ALLOW_UNTESTED_VERSION: bool(
                     options.get(OPT_ALLOW_UNTESTED_VERSION, False)
                 ),
-                OPT_ALLOW_UNTESTED_VERSION_WRITE: bool(
-                    options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
-                ),
+                # Shown off until a version is confirmed for it.
+                OPT_ALLOW_UNTESTED_VERSION_WRITE: _write_toggle_shown(options),
                 OPT_NAME_SYNC: bool(options.get(OPT_NAME_SYNC, False)),
                 OPT_READD_DISAPPEARED: bool(options.get(OPT_READD_DISAPPEARED, False)),
                 OPT_ALLOW_FABRIC_REMOVAL: bool(
@@ -1054,6 +1104,11 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             notify_service = str(flat.get(OPT_NOTIFY_SERVICE) or "").strip()
             if notify_service and not NOTIFY_SERVICE_RE.fullmatch(notify_service):
                 errors[OPT_NOTIFY_SERVICE] = "invalid_notify_service"
+        if user_input is not None and not errors and self._switches_write_on(flat):
+            # Bind the write toggle to the version read now, fail closed.
+            self._write_version = await self._async_console_version(runtime)
+            if self._write_version is None:
+                errors["base"] = ERROR_WRITE_VERSION_UNKNOWN
         if user_input is not None and not errors:
             self._settings = flat
             if self._new_risks(flat, latched):
@@ -1150,7 +1205,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             ): BooleanSelector(),
             probatio.Optional(
                 OPT_ALLOW_UNTESTED_VERSION_WRITE,
-                default=bool(options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)),
+                default=_write_toggle_shown(options),
             ): BooleanSelector(),
             probatio.Optional(
                 OPT_NAME_SYNC,
@@ -1201,7 +1256,7 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             description_placeholders={"notice": await self._async_notice(notices)},
         )
 
-    async def _async_notice(self, keys: list[str]) -> str:
+    async def _async_notice(self, keys: list[str], version: str | None = None) -> str:
         """Return the translated notes for the form description (not errors)."""
         if not keys:
             return ""
@@ -1209,7 +1264,10 @@ class UnifiMatterSyncOptionsFlow(OptionsFlow):
             self.hass, self.hass.config.language, "options", [DOMAIN]
         )
         prefix = f"component.{DOMAIN}.options.error."
-        return "\n\n".join(texts.get(f"{prefix}{key}", key) for key in keys) + "\n\n"
+        notes = [texts.get(f"{prefix}{key}", key) for key in keys]
+        if version:
+            notes = [note.replace("{version}", version) for note in notes]
+        return "\n\n".join(notes) + "\n\n"
 
     @staticmethod
     async def _async_active_client_ids(
