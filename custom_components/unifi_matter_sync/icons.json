@@ -27,6 +27,14 @@
       "thread_border_routers_online": {
         "default": "mdi:router-wireless"
       }
+    },
+    "event": {
+      "missing_devices": {
+        "default": "mdi:lan-disconnect"
+      },
+      "maintenance": {
+        "default": "mdi:wrench-outline"
+      }
     }
   },
   "services": {

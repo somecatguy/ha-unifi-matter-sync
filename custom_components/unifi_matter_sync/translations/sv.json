@@ -267,6 +267,31 @@
         "name": "Kör installationskontroll"
       }
     },
+    "event": {
+      "missing_devices": {
+        "name": "Saknade enheter",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "missing_changed": "Saknade enheter ändrades",
+              "add_succeeded": "Tillägg lyckades",
+              "add_failed": "Tillägg misslyckades"
+            }
+          }
+        }
+      },
+      "maintenance": {
+        "name": "Underhåll",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "fabric_removed": "Gammal fabric borttagen",
+              "name_synced": "Namn synkade"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "missing_in_unifi": {
         "name": "Saknas i UniFi"
