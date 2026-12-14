@@ -271,6 +271,16 @@
       "missing_in_unifi": {
         "name": "Saknas i UniFi"
       },
+      "report_status": {
+        "name": "Rapportstatus",
+        "state": {
+          "not_run": "Ej körd",
+          "ok": "Körd utan fel",
+          "blocked_untested_version": "Blockerad: otestad UniFi-version",
+          "blocked_write": "Blockerad: skrivning ej tillåten",
+          "blocked_other": "Blockerad: annan orsak"
+        }
+      },
       "last_auto_sync": {
         "name": "Senaste automatiska synkronisering"
       },
