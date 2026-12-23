@@ -7,6 +7,7 @@ import inspect
 from pathlib import Path
 import re
 
+from custom_components.unifi_matter_sync import sync
 from custom_components.unifi_matter_sync.unifi import api, endpoints
 from custom_components.unifi_matter_sync.unifi.api import (
     MatterShareCode,
@@ -200,6 +201,28 @@ def test_contract_checked_versions_format() -> None:
     assert (
         endpoints.TESTED_NETWORK_VERSIONS | set(checked)
         == endpoints.ALLOWED_NETWORK_VERSIONS
+    )
+
+
+def test_read_checked_versions_format() -> None:
+    checked = endpoints._READ_CHECKED
+    for version in checked:
+        assert re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,4}", version), version
+    assert list(checked) == sorted(
+        set(checked), key=lambda v: tuple(int(p) for p in v.split("."))
+    )
+    assert frozenset(checked) == endpoints.READ_CHECKED_NETWORK_VERSIONS
+    # Never in the write set: a reports verified version needs the bound
+    # write toggle for every write.
+    assert not endpoints.ALLOWED_NETWORK_VERSIONS & set(checked)
+    assert not endpoints.TESTED_NETWORK_VERSIONS & set(checked)
+    assert not endpoints.CONTRACT_CHECKED_NETWORK_VERSIONS & set(checked)
+
+
+def test_report_allowed_versions_are_writes_plus_reports_verified() -> None:
+    assert (
+        sync.report_allowed_versions()
+        == endpoints.ALLOWED_NETWORK_VERSIONS | endpoints.READ_CHECKED_NETWORK_VERSIONS
     )
 
 

@@ -108,7 +108,10 @@ event and repair issues for missing devices in
     and ICD nodes are also treated as sleepy.
   - **Allow reports on an untested UniFi Network version**: off by default.
   - **Allow writes on an untested UniFi Network version**: a separate toggle,
-    off by default, bound to the first untested version it is used on.
+    off by default. When you switch it on, the console version is read and
+    shown, and the toggle is bound to that version once you confirm it. If
+    the version cannot be read, it stays off. It shows as off until a version
+    is confirmed, and switches itself off when the version changes.
   - **Sync Home Assistant names to UniFi**: off by default. Renames on every
     automatic sync run, and is needed by the `sync_names` action. Home Assistant is then the master: matched
     UniFi Matter nodes get the Home Assistant name, replacing any name set in

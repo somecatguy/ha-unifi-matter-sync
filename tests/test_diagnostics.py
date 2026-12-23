@@ -11,10 +11,13 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.unifi_matter_sync.const import (
     CONF_WRITE_MODE,
+    OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_AUTO_SYNC,
     OPT_DIAGNOSTICS_NAMES,
     OPT_MANUAL_MAPPINGS,
     OPT_NOTIFY_SERVICE,
+    OPT_UNTESTED_WRITE_CONFIRMED,
+    OPT_UNTESTED_WRITE_VERSION,
     WRITE_MODE_API,
 )
 from custom_components.unifi_matter_sync.diagnostics import (
@@ -224,6 +227,38 @@ async def test_bundle_has_counts_and_states(
     assert diag["store_sizes"]["auto_paused"] is False
     assert "last_result" in diag["auto_sync"]
     assert diag["names_included"] is False
+
+
+async def test_write_toggle_counts_only_when_confirmed_for_this_version(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The raw toggle is not shown as on: only bound and confirmed counts."""
+    await hass.services.async_call("unifi_matter_sync", "sync", {}, blocking=True)
+    for extra, expected in (
+        ({}, False),
+        ({OPT_UNTESTED_WRITE_VERSION: "11.0.104"}, False),
+        ({OPT_UNTESTED_WRITE_CONFIRMED: "11.0.104"}, False),
+        (
+            {
+                OPT_UNTESTED_WRITE_VERSION: "11.0.99",
+                OPT_UNTESTED_WRITE_CONFIRMED: "11.0.99",
+            },
+            False,
+        ),
+        (
+            {
+                OPT_UNTESTED_WRITE_VERSION: "11.0.104",
+                OPT_UNTESTED_WRITE_CONFIRMED: "11.0.104",
+            },
+            True,
+        ),
+    ):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            options={OPT_ALLOW_UNTESTED_VERSION_WRITE: True, **extra},
+        )
+        diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+        assert diag["settings"]["allow_untested_version_write"] is expected, extra
 
 
 async def test_bundle_never_holds_the_fabric_id_or_names(
