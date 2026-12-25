@@ -2,7 +2,7 @@
 # It pins homeassistant==2026.10.4 (older than the 2026.11.x target runtime).
 pytest-homeassistant-custom-component==0.13.375
 pytest-cov==7.1.0
-ruff==0.17.7
+ruff==0.17.8
 mypy==2.4.1
 pyyaml
 pillow
