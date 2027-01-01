@@ -28,15 +28,19 @@ from .const import (
     CONF_WRITE_MODE,
     CONSOLE_MIN_UPTIME,
     DOMAIN,
+    FABRIC_ALERTS_DEFAULT,
     HEALTH_INTERVAL_DEFAULT,
     HEALTH_POLLING_DEFAULT,
+    HEALTH_READ_NODES_DEFAULT,
     OPT_ALLOW_UNTESTED_VERSION,
     OPT_ALLOW_UNTESTED_VERSION_WRITE,
     OPT_AUTO_SYNC,
     OPT_AUTO_SYNC_INTERVAL,
     OPT_DIAGNOSTICS_NAMES,
+    OPT_FABRIC_ALERTS,
     OPT_HEALTH_INTERVAL,
     OPT_HEALTH_POLLING,
+    OPT_HEALTH_READ_NODES,
     OPT_IGNORED_DEVICES,
     OPT_MANUAL_MAPPINGS,
     OPT_NOTIFY_SERVICE,
@@ -44,6 +48,7 @@ from .const import (
     WRITE_MODE_REPORT_ONLY,
 )
 from .coordinator import UnifiMatterSyncConfigEntry
+from .drift import network_fabrics
 from .health import ThreadHealthCoordinator
 from .models import MatchState
 from .scope import other_entries
@@ -83,6 +88,8 @@ TO_REDACT = {
     "parent_chain",
     "border_router",
     "mappings",
+    # Matter fabric labels are chosen by each controller's owner.
+    "label",
 }
 
 
@@ -108,6 +115,7 @@ def _health_counts(health: ThreadHealthCoordinator) -> dict[str, Any]:
     """Thread health polling state and counts only: no names, ids or addresses."""
     data = health.data
     networks = data.networks if data is not None else None
+    fabrics = network_fabrics(networks)
     return {
         "polling": health.enabled,
         "interval_minutes": int(health.interval.total_seconds() // 60),
@@ -123,6 +131,17 @@ def _health_counts(health: ThreadHealthCoordinator) -> dict[str, Any]:
         else None,
         "border_routers_online": sum(n.border_routers_online for n in networks)
         if networks is not None
+        else None,
+        # Counts and keywords only (drift.py).
+        "drift": data.drift.as_dict()
+        if data is not None and data.drift is not None
+        else None,
+        # Labels are redacted (TO_REDACT); vendor ids are public numbers.
+        "fabrics": [{"label": f.label, "vendor_id": f.vendor_id} for f in fabrics]
+        if fabrics is not None
+        else None,
+        "unknown_fabrics": len(data.unknown_fabrics)
+        if data is not None and data.unknown_fabrics is not None
         else None,
     }
 
@@ -149,6 +168,10 @@ def _settings(entry: UnifiMatterSyncConfigEntry) -> dict[str, Any]:
         "health_interval_minutes": options.get(
             OPT_HEALTH_INTERVAL, HEALTH_INTERVAL_DEFAULT
         ),
+        "health_read_nodes": bool(
+            options.get(OPT_HEALTH_READ_NODES, HEALTH_READ_NODES_DEFAULT)
+        ),
+        "fabric_alerts": bool(options.get(OPT_FABRIC_ALERTS, FABRIC_ALERTS_DEFAULT)),
         "allow_untested_version": bool(options.get(OPT_ALLOW_UNTESTED_VERSION, False)),
         "allow_untested_version_write": bool(
             options.get(OPT_ALLOW_UNTESTED_VERSION_WRITE, False)
@@ -257,6 +280,9 @@ async def async_get_config_entry_diagnostics(
                 "last_missing": len(store.last_missing),
                 "auto_paused": store.auto_pause is not None,
                 "write_latched": store.write_latch is not None,
+                "known_fabrics": len(store.known_fabrics)
+                if store.known_fabrics is not None
+                else None,
             },
             "names_included": include_names,
             "entry": {
