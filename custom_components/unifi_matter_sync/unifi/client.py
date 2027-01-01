@@ -51,6 +51,7 @@ from .api import (
     MatterShareCode,
     ParentKind,
     ThreadBorderRouter,
+    ThreadFabric,
     ThreadNetwork,
     UnifiAddInProgress,
     UnifiAddOutcomeUnknown,
@@ -306,6 +307,57 @@ def _as_datetime(value: Any) -> datetime | None:
     return None
 
 
+_CONTROLLER = re.compile(r"[A-Z0-9_]{1,32}")
+_THREAD_VERSION = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}")
+# A Thread network lists a handful of fabrics; more is an unexpected shape.
+MAX_FABRICS = 32
+_VENDOR_ID_MAX = 0xFFFF
+# Longer digit strings are not a channel or vendor id (and int() of a very
+# long one raises).
+_SHORT_DIGITS = 8
+
+
+def _short_int(text: str) -> int | None:
+    """Return int(text) for a few ASCII digits only, so it can never raise."""
+    return _ascii_int(text) if len(text) <= _SHORT_DIGITS else None
+
+
+def _as_channel(value: Any) -> int | None:
+    """Return a Thread channel (11 to 26) from an int or ASCII digits."""
+    if isinstance(value, str):
+        value = _short_int(value)
+    channel = _as_opt_int(value)
+    return channel if channel is not None and 11 <= channel <= 26 else None
+
+
+def _as_controller(value: Any) -> str | None:
+    """Return a controller keyword, None when unset, OTHER when unusable."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and _CONTROLLER.fullmatch(value):
+        return value
+    return "OTHER"
+
+
+def _as_thread_version(value: Any) -> str | None:
+    """Return a Thread version as digits and dots, None when unusable."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value) if 0 <= value <= 999 else None
+    if isinstance(value, str) and _THREAD_VERSION.fullmatch(value.strip()):
+        return value.strip()
+    return None
+
+
+def _as_vendor_id(value: Any) -> int | None:
+    """Return a Matter vendor id (0 to 0xFFFF) from an int or ASCII digits."""
+    if isinstance(value, str):
+        value = _short_int(value)
+    vendor = _as_opt_int(value)
+    return vendor if vendor is not None and 0 <= vendor <= _VENDOR_ID_MAX else None
+
+
 def _as_count(value: Any) -> int | None:
     if isinstance(value, list):
         return len(value)
@@ -352,6 +404,10 @@ def parse_matter_node(record: object) -> MatterNode:
     to a keyed tag of its last four digits; the value itself is not kept.
     A record without an integer node_id is an unexpected shape, and a status
     outside endpoints.KNOWN_NODE_STATUSES is unknown: both latch write mode.
+    Every other field is optional and never raises: an unusable value reads
+    as None. The client id is read from client_id, then thread_client_id
+    (the name some tooling uses). Addresses, MACs and extended addresses are
+    never read.
     """
     if not isinstance(record, Mapping):
         raise UnifiWriteUnsupported("unexpected_response")
@@ -361,9 +417,10 @@ def parse_matter_node(record: object) -> MatterNode:
     status = record.get("status")
     if not isinstance(status, str) or status not in endpoints.KNOWN_NODE_STATUSES:
         raise UnifiWriteUnsupported(f"unknown_status:{sanitize_status(status)}")
-    client_id = record.get("client_id")
+    client_id = _first(record, "client_id", "thread_client_id")
     if isinstance(client_id, int) and not isinstance(client_id, bool):
         client_id = str(client_id)
+    has_identify = record.get("has_identify")
     return MatterNode(
         node_id=node_id,
         client_id=_as_opt_str(client_id),
@@ -375,6 +432,9 @@ def parse_matter_node(record: object) -> MatterNode:
         setup_code_tag=masked_code_tag(record.get("setup_code")),
         name=_as_opt_str(record.get("name")),
         display_name=_as_opt_str(record.get("display_name")),
+        channel=_as_channel(record.get("channel")),
+        controller=_as_controller(record.get("controller")),
+        has_identify=has_identify if isinstance(has_identify, bool) else None,
     )
 
 
@@ -517,14 +577,43 @@ def parse_border_router(record: object) -> ThreadBorderRouter | None:
         host_name=_as_opt_str(_first(record, "hostname", "host_name")),
         fresh=fresh if isinstance(fresh, bool) else None,
         last_seen=_as_datetime(record.get("last_seen")),
+        thread_version=_as_thread_version(
+            _first(record, "thread_version", "threadVersion")
+        ),
     )
+
+
+def parse_thread_fabric(record: object) -> ThreadFabric | None:
+    """Map one fabric record of a Thread network. None for an unusable element.
+
+    Only the label, the vendor id and the vendor name are read; a fabric id,
+    node id, root key or address is never read.
+    """
+    if not isinstance(record, Mapping):
+        return None
+    fabric = ThreadFabric(
+        label=_as_opt_str(_first(record, "label", "fabric_label", "fabricLabel")),
+        vendor_id=_as_vendor_id(_first(record, "vendor_id", "vendorId", "vendorID")),
+        vendor_name=_as_opt_str(_first(record, "vendor_name", "vendorName")),
+    )
+    if fabric.label is None and fabric.vendor_id is None and fabric.vendor_name is None:
+        return None
+    return fabric
+
+
+def _parse_fabrics(value: Any) -> tuple[ThreadFabric, ...] | None:
+    """Return the fabrics of a network, None when there is no usable list."""
+    if not isinstance(value, list) or len(value) > MAX_FABRICS:
+        return None
+    return tuple(f for item in value if (f := parse_thread_fabric(item)))
 
 
 def parse_thread_network(record: object) -> ThreadNetwork | None:
     """Map one thread-networks record. Returns None for an unusable element.
 
-    Only the name, extended PAN id, channel, device count and border routers
-    are read; the network key, mesh local prefix and addresses are not.
+    Only the name, extended PAN id, channel, device count, border routers
+    and fabrics are read; the network key, mesh local prefix and addresses
+    are not.
     """
     if not isinstance(record, Mapping):
         return None
@@ -537,13 +626,9 @@ def parse_thread_network(record: object) -> ThreadNetwork | None:
         if isinstance(routers_raw, list)
         else ()
     )
-    channel_raw = record.get("channel")
-    if isinstance(channel_raw, str):
-        channel_raw = _ascii_int(channel_raw)
-    channel = _as_opt_int(channel_raw)
     return ThreadNetwork(
         name=name,
-        channel=channel if channel is not None and 11 <= channel <= 26 else None,
+        channel=_as_channel(record.get("channel")),
         device_count=_as_count(
             _first(record, "device_count", "num_devices", "devices", "clients")
         ),
@@ -551,6 +636,7 @@ def parse_thread_network(record: object) -> ThreadNetwork | None:
         ext_pan_id=clean_ext_pan_id(
             _first(record, "extended_pan_id", "ext_pan_id", "extendedPanId", "xpan_id")
         ),
+        fabrics=_parse_fabrics(_first(record, "fabrics", "matter_fabrics")),
     )
 
 

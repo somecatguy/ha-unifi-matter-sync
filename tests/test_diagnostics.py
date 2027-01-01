@@ -162,6 +162,8 @@ SENSITIVE_KEYS = (
     "parent_chain",
     "border_router",
     "mappings",
+    # Matter fabric labels (thread_health.fabrics).
+    "label",
 )
 SENTINEL = "SECRET-SENTINEL-VALUE"
 

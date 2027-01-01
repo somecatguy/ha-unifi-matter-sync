@@ -268,6 +268,8 @@ _SETTINGS_SECTIONS = {
     "notify_service": "sync",
     "health_polling": "health",
     "health_interval_minutes": "health",
+    "health_read_nodes": "health",
+    "fabric_alerts": "health",
     "ignored_devices": "devices",
     "sleepy_models": "devices",
     "clear_pending": "devices",

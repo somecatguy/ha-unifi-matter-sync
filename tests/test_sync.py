@@ -192,6 +192,8 @@ async def test_untested_version_blocks_report(
     assert report.blocked_reason is None
     assert report.warnings
     assert report.missing_count == 1
+    # With the option on the issue goes: nothing is blocked any more.
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_UNTESTED_VERSION) is None
 
     fake_unifi.version = "11.0.104"
     await _press(hass, setup_integration)

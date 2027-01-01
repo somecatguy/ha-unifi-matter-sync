@@ -218,6 +218,7 @@ def test_legacy_ids_are_the_original_global_ids() -> None:
     assert not ids.owns_issue("write_unsupported_E2")
     assert not ids.owns_issue(f"missing_device_E2_{issue[-12:]}")
     assert not ids.owns_issue("matter_unavailable")
+    assert ids.owns_issue("unknown_fabric")
     assert ids.placeholders(reason="x") == {
         "reason": "x",
         "entry": "UniFi Matter Sync",
@@ -239,6 +240,8 @@ def test_entry_ids_carry_the_entry() -> None:
     assert not ids.owns_issue("certificate_changed")
     assert not ids.owns_issue("certificate_changed_E3")
     assert not ids.owns_issue("matter_unavailable")
+    assert ids.owns_issue("unknown_fabric_E2")
+    assert not ids.owns_issue("unknown_fabric")
     # A legacy entry never owns the other entry's ids and the other way round.
     assert not LEGACY_IDS.owns_issue(issue)
     assert not ids.owns_issue(LEGACY_IDS.missing_issue("6"))
