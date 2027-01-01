@@ -3,7 +3,7 @@
 pytest-homeassistant-custom-component==0.13.375
 pytest-cov==7.1.0
 ruff==0.17.7
-mypy==2.4.1
+mypy==2.5.0
 pyyaml
 pillow
 # The real Matter client, for tests/test_matter_client_contract.py. Keep this
