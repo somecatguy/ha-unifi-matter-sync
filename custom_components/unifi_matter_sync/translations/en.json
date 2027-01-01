@@ -267,6 +267,31 @@
         "name": "Run setup doctor"
       }
     },
+    "event": {
+      "missing_devices": {
+        "name": "Missing devices",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "missing_changed": "Missing devices changed",
+              "add_succeeded": "Add succeeded",
+              "add_failed": "Add failed"
+            }
+          }
+        }
+      },
+      "maintenance": {
+        "name": "Maintenance",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "fabric_removed": "Stale fabric removed",
+              "name_synced": "Names synced"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "missing_in_unifi": {
         "name": "Missing in UniFi"
