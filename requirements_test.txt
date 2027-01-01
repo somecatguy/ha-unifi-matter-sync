@@ -10,3 +10,6 @@ pillow
 # equal to the version in homeassistant/components/matter/manifest.json of the
 # Home Assistant core pinned above (2026.10.4 requires 1.4.0).
 matter-python-client==1.4.0
+# habluetooth 10 removed habluetooth.util.recover_adapter, which the test harness
+# above patches. Keep this equal to the version Home Assistant 2026.10.4 pins.
+habluetooth==7.1.2
